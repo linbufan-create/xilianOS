@@ -25,8 +25,9 @@ function Invoke-XosCommand([string]$Line) {
     return $uart.ReadTo("XL32 READY`r`n").Trim()
   }
   if ($uart.ReadTo("`r`n") -cne '') { throw 'Unexpected command prefix' }
-  if (!$Line) { return $uart.ReadTo('xos> ') }
-  return $uart.ReadTo("`r`nxos> ")
+  $prompt = [char]30 + "xos> "
+  if (!$Line) { return $uart.ReadTo($prompt) }
+  return $uart.ReadTo("`r`n$prompt")
 }
 function Assert-XosReply([string]$Line, [string]$Expected) {
   $reply = Invoke-XosCommand $Line
@@ -41,12 +42,12 @@ try {
   $uart.DiscardInBuffer()
   $null = Invoke-XosCommand ''
   $info = Invoke-XosCommand 'info'
-  if ($info -cne 'XilianOS 0.1 | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM') {
+  if ($info -cne 'XilianOS 0.2 | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM') {
     throw "Unexpected kernel: $info"
   }
   Write-Output $info
   if ($Test) {
-    Assert-XosReply 'help' 'help  info  sd  put TEXT  get  halt'
+    Assert-XosReply 'help' 'help  info  sd  ls [PATH]  cat PATH  put TEXT  get  halt'
     if (!$Attach) { Assert-XosReply 'get' '' }
     Assert-XosReply 'put Cyrene' 'Stored in RAM'
     Assert-XosReply ('put ' + ('x' * 60)) 'Line too long'
@@ -54,7 +55,20 @@ try {
     Assert-XosReply 'put xos> test' 'Stored in RAM'
     Assert-XosReply 'get' 'xos> test'
     Assert-XosReply 'invalid' 'Unknown command'
-    if ($CheckSD) { Assert-XosReply 'sd' 'SD LBA0: 512 bytes, CRC OK (read only)' }
+    Assert-XosReply 'cat' 'Usage: cat PATH'
+    if ($CheckSD) {
+      $status = Invoke-XosCommand 'sd'
+      if ($status -cnotmatch '^SD LBA0: 512 bytes, CRC OK \(read only\)\r\n(MBR p[1-4]|Superfloppy) FAT32 LBA=\d+ sectors=\d+$') {
+        throw "Mount failed: $status"
+      }
+      Write-Output $status
+      $listing = Invoke-XosCommand 'ls'
+      if ($listing -cnotmatch '^(\(empty\)|(<DIR>|\d+) )' -or $listing.Contains('Filesystem read failed')) {
+        throw 'Directory read failed'
+      }
+      Write-Output 'ok ls'
+      Assert-XosReply 'cat /XOS|INVALID' 'Invalid path'
+    }
     Assert-XosReply 'halt' "Returning to ROM`r`nXL32 DONE"
     Write-Output 'XILIANOS BOOT PASS'
   } else {
