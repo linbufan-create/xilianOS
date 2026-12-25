@@ -1,0 +1,27 @@
+# Build a statically linked XilianOS ELF32 app. No conversion to a flat binary.
+param([string]$Source = "$PSScriptRoot/../apps/hello.c",
+      [string]$Output = "$PSScriptRoot/../build/HELLO.ELF")
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$dir = Join-Path $root ('build/obj_app_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dir | Out-Null
+$ld = Get-Command ld.lld -ErrorAction SilentlyContinue
+$argsLd = @()
+if ($ld) {
+  $linker = $ld.Source
+} else {
+  $sysroot = & rustc --print sysroot
+  if ($LASTEXITCODE) { throw 'Install ld.lld or Rust for Windows x64' }
+  $linker = Join-Path $sysroot 'lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe'
+  $argsLd = @('-flavor','gnu')
+}
+$flags = @('--target=i386-none-elf','-march=i386','-std=c11','-Oz','-ffreestanding',
+           '-msoft-float','-mno-sse','-mno-mmx','-fno-pic','-fno-pie','-fno-stack-protector',
+           '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-Wall','-Wextra')
+& clang @flags -I "$root/apps" -c (Resolve-Path -LiteralPath $Source).Path -o "$dir/app.o"
+if ($LASTEXITCODE) { throw 'Application compilation failed' }
+& $linker @argsLd -m elf_i386 -static --gc-sections -T "$root/apps/app.ld" -o "$dir/app.elf" "$dir/app.o"
+if ($LASTEXITCODE) { throw 'Application link failed' }
+if ((Get-Item "$dir/app.elf").Length -gt 131072) { throw 'ELF exceeds 128 KiB' }
+Copy-Item -LiteralPath "$dir/app.elf" -Destination $Output
+Write-Output (Resolve-Path -LiteralPath $Output).Path

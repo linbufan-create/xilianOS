@@ -1,11 +1,11 @@
-# XilianOS 0.2
+# XilianOS 0.3-dev
 
 A single-task, 32-bit serial operating environment for Xilian-32 on the Tang Nano 20K.
 Inspired by Cyrene.
 
 The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [read-only FAT32 implementation](kernel/fs.c)
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
-No filesystem writes, multitasking, memory isolation or execution of files from SD.
+The shell loads trusted static ELF32 applications. No filesystem writes, multitasking or memory isolation.
 
 ## Connect to an already programmed board
 
@@ -27,6 +27,8 @@ Commands take at most 63 printable ASCII characters including the command itself
 | ls | List the root directory |
 | ls /DOCS | List a directory, showing file sizes in bytes and available short aliases |
 | cat /DOCS/README.TXT | Print text from a file |
+| run :demo World | Load and call the bundled ELF32 demo |
+| run /HELLO.ELF World | Load an executable from FAT32 and return to the shell |
 | put TEXT | Replace the volatile RAM note (up to 59 characters) |
 | get | Display the note |
 | halt | Return to the ROM loader and close the terminal |
@@ -38,7 +40,51 @@ Paths start at root. Spaces in a path are literal, with no surrounding quotes.
 Use a short alias if a long name does not fit. Non-ASCII characters display as
 question marks. Output normalizes newlines and replaces control bytes except tabs.
 The console shows at most 128 entries or 8192 bytes of file data per command.
-A 256-sector read budget bounds work on damaged media. A budget overrun reports a read error.
+For listing and text display a 256-sector read budget bounds work on damaged media. A budget overrun reports a read error.
+
+## ELF32 applications
+
+Only run trusted code. Applications share SDRAM and hardware access with the kernel.
+There are no Linux syscalls, process protection, dynamic linker, or execution timeout.
+A fault or HLT returns to the ROM, and a hung app may require a board reset.
+
+If the board boots v0.2 from flash, attach and issue `halt` first. Then use the
+commands below to build and temporarily upload this development kernel at XL32 READY.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
+```
+
+Try `run :demo World` without a card. The kernel passes the complete embedded
+ELF file through the same validator and segment loader as a file from FAT32.
+To use the SD path, place build/HELLO.ELF in the FAT32 root using a card reader
+while the board is off. After booting the development kernel use
+`run /HELLO.ELF "two words"`. Output includes `Hello from ELF32 two words`
+and `Exit 0`. The parser accepts eight words including the path and double quotes
+around a complete word. The console line limit still applies.
+
+Use [hello.c](apps/hello.c) as a starting point. Build a separate app from the repo root:
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -Source apps/hello.c -Output build/MYAPP.ELF
+readelf -h -l build/MYAPP.ELF
+```
+
+- [ABI v1](apps/xos.h) calls the ELF entry as i386 cdecl with argc, a null-terminated
+  argv vector and the console API. Return a signed int to resume the shell.
+  The [linker script](apps/app.ld) uses xos_main as entry. Use the compact core's
+  instruction subset. ELF machine type alone does not guarantee CPU compatibility.
+- [The loader](kernel/elf32.c) accepts little-endian i386 ET_EXEC up to 128 KiB
+  and 16 program headers. It validates ordered, nonoverlapping PT_LOAD ranges
+  and a file-backed executable entry before copying any segment. It clears BSS
+  on each launch. PT_DYNAMIC, PT_INTERP and PT_TLS are unsupported.
+- The kernel ends before 0x40000. Files stage at 0x40000..0x5ffff. The application
+  region is [0x100000, 0x780000), with a downward stack from 0x7f0000.
+  The kernel retains the top 64 KiB. These are conventions, not hardware guards.
+  ELF reads have a separate 512-sector budget after open.
+- The implementation uses [xv6 format definitions](third_party/xv6/README.md).
+  References include the [ELF program header specification](https://gabi.xinuos.com/elf/07-pheader.html)
+  and [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
 
 ## Build and upload
 
@@ -93,3 +139,7 @@ pwsh -NoProfile -File tests/board.ps1 -Port COM4
 file with CRLF across clusters, prompt-like text, control bytes, an empty file,
 a missing path and an injected sector failure. Both tests finish in the loader.
 Reset to run the embedded kernel again.
+The board fixture also loads two separately linked ELF files, checks a negative exit
+status and repeated launches, and rejects invalid and unreadable files. These are
+synthetic FAT32 sectors on the actual CPU. Run `pwsh -NoProfile -File tests/elf32.ps1`
+with host GCC for independent header mutations and segment-copy checks.

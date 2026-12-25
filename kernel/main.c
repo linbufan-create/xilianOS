@@ -2,6 +2,7 @@
 // One foreground console. The XL33 startup clears BSS and supplies the stack.
 #include "tn20.h"
 #include "fs.h"
+#include "app.h"
 
 #define puts_serial tn20_puts
 static char note[64];
@@ -18,9 +19,12 @@ static int equal(const char *a, const char *b) {
 static int dispatch(char *line) {
   if (!*line) return 0;
   if (equal(line, "help")) {
-    puts_serial("help  info  sd  ls [PATH]  cat PATH  put TEXT  get  halt\r\n");
+    puts_serial("help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  put TEXT  get  halt\r\n");
   } else if (equal(line, "info")) {
-    puts_serial("XilianOS 0.2 | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM\r\n");
+    puts_serial("XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM\r\n");
+  } else if (equal(line, "run") || (line[0] == 'r' && line[1] == 'u' &&
+                                   line[2] == 'n' && line[3] == ' ')) {
+    run_app(line + 3);
   } else if (equal(line, "sd")) {
     fs_command(PROBE, "");
   } else if (equal(line, "ls") || (line[0] == 'l' && line[1] == 's' && line[2] == ' ')) {
@@ -52,7 +56,7 @@ int main(void) {
   char line[sizeof note];
   unsigned n = 0;
   int overflow = 0, cr = 0;
-  puts_serial("XilianOS 0.2\r\nType help for commands.\r\n\036xos> ");
+  puts_serial("XilianOS 0.3-dev\r\nType help for commands.\r\n\036xos> ");
   for (;;) {
     int c = tn20_getc();
     int skip = cr && c == 10;

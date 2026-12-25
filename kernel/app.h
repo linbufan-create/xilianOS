@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#ifndef XOS_RUN_H
+#define XOS_RUN_H
+void run_app(char *args);
+#endif

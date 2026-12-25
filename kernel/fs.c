@@ -173,3 +173,29 @@ void fs_command(enum action op, const char *path) {
   else if (r == FR_INVALID_NAME) tn20_puts("Invalid path\r\n");
   else if (r != FR_OK) tn20_puts("Filesystem read failed\r\n");
 }
+
+// Stage the whole ELF before validation. No open file survives application entry.
+int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size) {
+  FIL file;
+  if (!mount_card(0)) return 0;
+  FRESULT r = f_open(&file, path, FA_READ);
+  if (r != FR_OK) {
+    tn20_puts(r == FR_NO_FILE || r == FR_NO_PATH ? "Not found\r\n" : "Cannot open ELF\r\n");
+    return 0;
+  }
+  *size = f_size(&file);
+  if (*size > limit) {
+    f_close(&file);
+    tn20_puts("ELF exceeds 128 KiB\r\n");
+    return 0;
+  }
+  budget = 512;
+  UINT got = 0;
+  r = f_read(&file, buf, *size, &got);
+  f_close(&file);
+  if (r != FR_OK || got != *size) {
+    tn20_puts("ELF read failed\r\n");
+    return 0;
+  }
+  return 1;
+}

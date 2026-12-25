@@ -42,12 +42,15 @@ try {
   $uart.DiscardInBuffer()
   $null = Invoke-XosCommand ''
   $info = Invoke-XosCommand 'info'
-  if ($info -cne 'XilianOS 0.2 | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM') {
+  $legacy = $Attach -and !$Test -and $info -ceq 'XilianOS 0.2 | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM'
+  if ($legacy) {
+    Write-Host 'Flash version 0.2: use halt, then boot without -Attach for ELF support.'
+  } elseif ($info -cne 'XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM') {
     throw "Unexpected kernel: $info"
   }
   Write-Output $info
   if ($Test) {
-    Assert-XosReply 'help' 'help  info  sd  ls [PATH]  cat PATH  put TEXT  get  halt'
+    Assert-XosReply 'help' 'help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  put TEXT  get  halt'
     if (!$Attach) { Assert-XosReply 'get' '' }
     Assert-XosReply 'put Cyrene' 'Stored in RAM'
     Assert-XosReply ('put ' + ('x' * 60)) 'Line too long'
@@ -56,6 +59,10 @@ try {
     Assert-XosReply 'get' 'xos> test'
     Assert-XosReply 'invalid' 'Unknown command'
     Assert-XosReply 'cat' 'Usage: cat PATH'
+    Assert-XosReply 'run' 'Usage: run PATH [ARG ...] (max 8 words)'
+    Assert-XosReply 'run :demo test' "Hello from ELF32 test`r`nExit 0"
+    Assert-XosReply 'run :demo "two words"' "Hello from ELF32 two words`r`nExit 0"
+    Assert-XosReply 'get' 'xos> test'
     if ($CheckSD) {
       $status = Invoke-XosCommand 'sd'
       if ($status -cnotmatch '^SD LBA0: 512 bytes, CRC OK \(read only\)\r\n(MBR p[1-4]|Superfloppy) FAT32 LBA=\d+ sectors=\d+$') {
