@@ -1,4 +1,5 @@
 # Use the upstream ChaN release, pinned before extracting any source.
+param([switch]$Stage1)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $zip = "$root/build/ff16.zip"
@@ -9,7 +10,7 @@ if (!(Test-Path $zip)) {
 if ((Get-FileHash $zip).Hash -ne '99F7DC1F7E095356E4A9E3DBE29959090D8B948AFE2BBC5441E52FDF4B85449E') {
   throw 'Unexpected FatFs R0.16 archive hash'
 }
-$src = "$root/build/fatfs"
+$src = if ($Stage1) { "$root/build/fatboot" } else { "$root/build/fatfs" }
 New-Item -ItemType Directory -Force $src | Out-Null
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {
@@ -20,7 +21,8 @@ try {
   $archive.Dispose()
 }
 $config = Get-Content "$src/ffconf.h" -Raw
-foreach ($pair in 'FF_FS_READONLY 1','FF_FS_MINIMIZE 0','FF_CODE_PAGE 437','FF_USE_LFN 1','FF_FS_TINY 1') {
+$ro = [int]$Stage1.IsPresent
+foreach ($pair in "FF_FS_READONLY $ro",'FF_FS_NORTC 1','FF_FS_NOFSINFO 3','FF_FS_MINIMIZE 0','FF_CODE_PAGE 437','FF_USE_LFN 1','FF_FS_TINY 1') {
   $name,$value = $pair.Split(' ')
   $config = $config -replace "(?m)^#define\s+$name\s+\d+", "#define $name $value"
 }

@@ -3,9 +3,9 @@
 A single-task, 32-bit serial operating environment for Xilian-32 on the Tang Nano 20K.
 Inspired by Cyrene.
 
-The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [read-only FAT32 implementation](kernel/fs.c)
+The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kernel/fs.c)
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
-The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. The SD card stays read-only. There is no multitasking or memory isolation.
+The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. There is no multitasking or memory isolation.
 
 ## Connect to an already programmed board
 
@@ -24,6 +24,7 @@ Commands take at most 63 printable ASCII characters including the command itself
 | help | List commands |
 | info | Show version and compiled hardware target |
 | sd | Verify sector zero and show FAT32 partition, starting LBA and sector count |
+| save /ram/note NOTE.TXT | Create a new file on a compatible SD card using a write-enabled FPGA build |
 | mounts | Show fixed mount paths and access modes |
 | mkdir /ram/docs | Create a volatile directory |
 | write /ram/note hello | Create or replace a RAM file |
@@ -250,7 +251,7 @@ Stdin accepts up to 63 printable ASCII characters plus newline. Short reads
 preserve the unused suffix. The terminal handles the 0x1e-prefixed read prompt
 and sends EOT on redirected input exhaustion. Console output drops CR, translates
 LF to CRLF and replaces 0x1e with a question mark to protect terminal framing.
-Use a loop for file reads and handle short transfers. There is no SD write path.
+Use a loop for file reads and handle short transfers. Ordinary descriptors cannot write to SD.
 
 Common errors include -2 (missing file), -5 (I/O), -9 (invalid descriptor),
 -14 (bad buffer), -22 (invalid name), -24 (descriptor limit), -30 (unsupported
@@ -277,11 +278,11 @@ int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
 ## Build and upload
 
 Use PowerShell 7, NASM, Clang, GNU ar, objcopy, objdump and LLD (or Windows rust-lld).
-Use [Xilian-32 at bbb75fb](https://github.com/linbufan-create/xilian32/tree/bbb75fb45aaaa21bdb29ac97f9669230d28ef9dd).
+Use [Xilian-32 at 2a6cec4](https://github.com/linbufan-create/xilian32/tree/2a6cec4086df4d0fd4c2eba4d1d1cca883296b58).
 Scripts default to C:\Tools\x86_cpu_from_scratch. Pass -Hardware with a different checkout if needed.
 The first build downloads [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) into
 build/ff16.zip. [The preparation script](scripts/fatfs.ps1) checks SHA-256 before extracting,
-retains upstream notices, enables read-only long filename support with CP437 and keeps
+retains upstream notices, enables long filename support with CP437 and keeps
 one cluster count division from becoming an unsupported BSF instruction on the compact CPU.
 Keep the archive for offline rebuilds. See [LICENSE](LICENSE) and the dependency notices.
 
@@ -296,22 +297,84 @@ upload a temporary kernel, then open the console.
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 ```
 
-## Standalone startup
+## SD kernel boot
 
-With Gowin installed, run from the OS checkout to build an FPGA bitstream.
+The FPGA ROM still accepts a pROM guest of at most 32 KiB. It starts a small
+[read-only first stage](boot/stage1.c) at 0x2000. This stage reads XOSBOOT.BIN
+from the FAT32 root into 0x40000, validates it and copies a short
+[handoff routine](boot/handoff.asm) to 0x80000. The routine copies the payload
+over the first stage, resets ESP to 0x800000 and jumps to 0x2000. The SDK
+startup clears the new BSS. A missing file, read error, invalid header or CRC
+failure returns to XL32 READY. Use only trusted cards. CRC detects corruption
+and does not authenticate executable code.
+
+The [packer](scripts/pack_kernel.py) emits XOS1 magic followed by three
+little-endian 32-bit words (load address 0x2000, payload byte length and IEEE
+CRC32 of the payload), then the flat kernel. The format caps payloads at
+192 KiB and the build checks that BSS ends by 0x40000. The first stage limits
+FAT traversal to 1536 sector reads after opening the file. Fragmentation can
+therefore affect which files boot. Use Python 3 for packing.
+
+From the OS checkout with the matching hardware branch and Gowin installed:
 
 ```powershell
-pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -BootImage ./build/XilianOS.bin
+pwsh -NoProfile -File scripts/build_stage1.ps1
+pwsh -NoProfile -File scripts/build.ps1 -Pack
+pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -BootImage ./build/stage1.bin -SdWrite
 ```
 
-See the [board guide](https://github.com/linbufan-create/xilian32/blob/bbb75fb45aaaa21bdb29ac97f9669230d28ef9dd/docs/tn20_sd.md).
-Test the generated .fs using SRAM Program first. External flash programming replaces
-the board startup image. On reset the FPGA ROM copies the embedded image from pROM
-to SDRAM, checks CRC16, and enters at 0x2000 with ESP at 0x800000. The SDK clears
-BSS before main. No card or computer is required for the console to start.
-A halt or guest fault leaves the serial loader available until reset.
+The build generates a .fs file without programming the board. Use Gowin
+**SRAM Program** for a temporary configuration. The default without -SdWrite
+also boots a prepared SD card but blocks writes. To prepare the card using a
+reader, copy build/XOSBOOT.BIN into the FAT32 root with the board off.
+Alternatively, with the write-enabled bitstream running and the board at
+XL32 READY, create a new file through the board:
+
+```powershell
+pwsh -NoProfile -File scripts/provision_sd.ps1 -Install -Port COM4
+```
+
+Without -Install this only builds the [temporary provisioning guest](boot/provision.c).
+Installation requires an absent XOSBOOT.BIN. Wait for XOSBOOT.BIN VERIFIED and
+XL32 READY. Reload the same .fs into SRAM to test automatic startup without a
+serial kernel upload. Attach with scripts/boot.ps1 -Port COM4 -Attach.
+The halt command returns to the ROM. A power cycle discards an SRAM configuration
+and restores whatever was previously programmed in external Flash.
+
+## Creating files on FAT32
+
+The VFS exposes /sd as read-only to applications and ordinary shell commands.
+The explicit shell command below copies a nonempty RAM file to a **new** SD root
+file. A name collision returns Already exists. There is no overwrite, deletion,
+directory creation, append or in-place modification on the card.
+
+```text
+write /ram/note XilianOS-SD-test
+save /ram/note XOSTEST.TXT
+cat /sd/XOSTEST.TXT
+```
+
+- Use an uppercase 8.3 name with letters, digits or underscore. The maximum file
+  size is 192 KiB plus 16 bytes. Use a backed-up, clean, healthy SDHC/SDXC card
+  with an MBR FAT32 partition, two mirrored FATs and root cluster 2 contained
+  in one cluster with a free entry. The volume and partition lengths must match.
+  Read-only access also works on supported superfloppies. Writes do not.
+- [Publication](kernel/sd_publish.h) uses FatFs create-new and sync on an
+  [in-memory sector overlay](kernel/sd_overlay.h) with 512 slots in the inactive
+  app arena. It checks file contents, existing directory bytes, allocation
+  changes and affected FAT copies before physical writes. A fragmented
+  allocation may exceed the overlay or scan budget and fail before commit.
+- The commit writes data, secondary FAT, primary FAT, advisory FSInfo hints
+  if present, then the directory entry. It checks each sector by readback,
+  remounts and compares the whole file. A commit error disables further
+  publication for the session. Check the card offline before retrying.
+  FAT32 does not journal these changes. Removal or power loss can leak clusters,
+  split the FAT copies or damage a directory. Never interrupt an active write.
+  Trusted native programs retain direct port access on this CPU.
 
 ## Board checks
+
+See [SD boot checks](tests/sd_boot.md) for the tested artifacts and limitations.
 
 On a running kernel with a card inserted, run the first test. Omit -Attach at
 XL32 READY to upload first. Omit -CheckSD to skip physical media. The test
@@ -326,7 +389,7 @@ pwsh -NoProfile -File tests/board.ps1 -Port COM4
 [The fixture](tests/fixture.c) exercises a second primary partition, a fragmented
 file with CRLF across clusters, prompt-like text, control bytes, an empty file,
 a missing path and an injected sector failure. Both tests finish in the loader.
-Reset to run the embedded kernel again.
+Reload the SRAM bitstream to repeat the SD boot test.
 The board fixture also loads four separately linked ELF files, checks a negative exit
 status and repeated launches, and rejects invalid and unreadable files. It runs
 SYSCHECK.ELF from the fixture to read another file across a cluster boundary.
@@ -340,3 +403,8 @@ The board fixture also exercises mixed mounts, append and cross-block writes,
 descriptor cleanup, failed copy cleanup and ELF execution from RAMFS.
 Run `pwsh -NoProfile -File tests/ramfs.ps1` with GCC for full-pool and node
 exhaustion, rollback, zero filling and reuse in a host memory array.
+After `scripts/build.ps1 -Pack`, run `pwsh -NoProfile -File tests/publish.ps1`
+with GCC. The synthetic MBR disk tests the actual FatFs backend, header and CRC
+rejection, duplicate names, mismatched FATs, and a failed write at each commit
+position. These checks simulate returned I/O failures, not a torn sector or
+physical power loss.
