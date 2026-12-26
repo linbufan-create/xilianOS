@@ -13,7 +13,10 @@ static uint8_t closed[3];
 static char line[64];
 static unsigned pos, used;
 
-void syscall_begin(uint32_t end) {
+// Read by the assembly exit path. Every launch explicitly sets the ABI.
+int linux_mode;
+void syscall_begin(uint32_t end, int linux_abi) {
+  linux_mode = linux_abi;
   heap_base = heap_end = (end + 15u) & ~15u;
   memset(closed, 0, sizeof closed);
   pos = used = 0;
@@ -45,7 +48,13 @@ static int input(char *buf, unsigned count) {
 }
 
 // exit is handled directly in the gate to abandon the entire application stack.
-int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c) {
+int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
+                     uint32_t d, uint32_t e, uint32_t f) {
+  (void)d;
+  (void)e;
+  (void)f;
+  // Do not write native records to Linux buffers. Linux ABI adapters are pending.
+  if (linux_mode && (nr == XOS_STAT || nr == XOS_GETDENTS)) return -38;
   switch (nr) {
     case XOS_BRK:
       if (a >= heap_base && a <= APP_LIMIT) {

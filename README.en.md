@@ -41,6 +41,8 @@ Commands take at most 63 printable ASCII characters including the command itself
 | run :libc | Run the bundled C main, heap and printf example |
 | run :libc / | Enumerate up to 128 directory entries with readdir |
 | run :libc /TEST.TXT | Show size and read position, seek back to verify the first byte and report the end offset |
+| linux PATH [ARGS] | Start a trusted static ELF32 with the Linux i386 entry stack |
+| linux :abi alpha "two words" | Check the stack, registers, errno and exit status |
 | run :idt | Check programmable gates, nesting and system calls on an IDT-capable FPGA |
 | run :int80 | Check INT 80h register preservation, errors, heap and exit (expected status 42) |
 | run :sys | Check the heap, output and error returns, then deliberately exit with 42 |
@@ -143,7 +145,7 @@ readelf -h -l build/MYAPP.ELF
   and a file-backed executable entry before copying any segment. It clears BSS
   on each launch. PT_DYNAMIC, PT_INTERP and PT_TLS are unsupported.
 - The kernel ends before 0x40000. Files stage at 0x40000..0x5ffff. The application
-  region is [0x100000, 0x780000), with a downward stack from 0x7eff00.
+  region is [0x100000, 0x780000). The native `run` stack grows down from 0x7eff00.
   The next 256 bytes hold argv and argument strings.
   The kernel retains the top 64 KiB. These are conventions, not hardware guards.
   ELF reads have a separate 512-sector budget after open.
@@ -207,6 +209,41 @@ The [headers](libc/include/) define the supported subset.
 
 ## System calls on the compact core
 
+### Linux i386 static entry
+
+Use `run` for native cdecl applications. `linux PATH [ARGS]` jumps directly
+to the ELF entry with a 16-byte aligned ESP, zero EDX and EBP, and no return
+address. Use trusted code on a bitstream with INT 80h. Exit with syscall 1
+or 252 (exit_group). Both return the low 8 bits of the status to the shell.
+
+```text
+linux :abi
+linux :abi alpha "two words"
+linux /sd/ABI.ELF alpha "two words"
+```
+
+The first two commands run the [built-in standalone ELF](tests/linux_entry.s).
+Expect `i386 stack envp auxv regs errno OK` and `Exit 37`. A negative control,
+`linux :abi wrong`, returns 11. The SD example requires an existing file.
+Build `build/ABI.ELF` with `pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi`.
+Use `-Source` and `-Output` for a freestanding source with its own `_start`.
+
+The [initial stack](kernel/linux_stack.c) uses the top 4 KiB application page.
+ESP points to argc, followed by argv pointers and NULL, envp pointers and
+NULL, then auxv pairs ending in AT_NULL. Up to eight words include argv[0].
+The environment contains `PATH=/ram:/sd`, `HOME=/` and `LANG=C`. Auxiliary
+values include the mapped program headers, page size, entry, platform,
+executable path and synthetic user IDs. AT_RANDOM is omitted without an
+entropy source.
+
+Use a little-endian i386 static ET_EXEC. Its PT_LOAD segments must fit
+`[0x100000, 0x780000)` and one must include the entire file-backed program
+header table. No virtual address remapping, dynamic linker, TLS or process
+isolation is provided. Linux mode uses six INT 80h argument registers and
+raw negative errno returns, with raw brk semantics. Unsupported calls such
+as Linux stat, fstat and getdents return -ENOSYS. Native file records and
+signed exit values remain available through `run`.
+
 ### Programmable IDT
 
 The [kernel](kernel/idt.c) checks for 0x80 at port 0x99 and version 1 at
@@ -225,11 +262,12 @@ pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
 ```
 
 Optional `-LinuxProbe` needs WSL Ubuntu with GNU as, ld and i386 execution.
-It links a [standalone static ELF](tests/linux_i386.s) at segment base 0x100000.
-Linux runs the file first, then XilianOS runs the same bytes as HELLO.ELF on a
-synthetic FAT32 disk. Both must print `i386 write OK` and exit with 37.
-This tests only write and exit. It bypasses libc and the process entry stack.
-XilianOS uses its own application entry, address range and file structures.
+Ubuntu and XilianOS run the same [entry probe](tests/linux_entry.s) with
+quoted arguments. It checks the environment, auxv, register preservation,
+ENOSYS, EBADF and EFAULT. A [test-only observer](tests/trace_syscall.c) checks
+all six arguments at the kernel dispatcher. The fixture also runs a separate
+[write/exit ELF](tests/linux_i386.s) as HELLO.ELF on a synthetic FAT32 disk
+through both launch paths. Neither application needs libc.
 
 ### INT 80h
 
@@ -268,8 +306,8 @@ the kernel stack without a hardware privilege transition. Only run trusted progr
 
 The [Linux i386 numbers](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)
 and [register convention](https://man7.org/linux/man-pages/man2/syscall.2.html)
-inform this subset. EAX carries the number and then the result. EBX, ECX and EDX
-hold up to three arguments. Errors are negative errno values, with raw brk semantics.
+inform this subset. EAX carries the number and then the result. Native wrappers use EBX, ECX and EDX.
+The dispatcher also receives arguments four through six in ESI, EDI and EBP. Errors are negative errno values, with raw brk semantics.
 
 | Number | Wrapper (after the API pointer) | XilianOS behavior |
 | --- | --- | --- |

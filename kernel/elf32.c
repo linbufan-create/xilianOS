@@ -14,11 +14,12 @@ _Static_assert(sizeof(struct proghdr) == 32, "ELF32 program header layout");
 enum { ET_EXEC = 2, EM_386 = 3, PT_DYNAMIC = 2, PT_INTERP = 3, PT_TLS = 7 };
 enum { MAX_PHDRS = 16 };
 
-const char *elf32_load(const uint8_t *image, uint32_t size, uint8_t *arena,
-                       uint32_t *entry, uint32_t *end) {
+const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
+                          struct elf32_info *info, int require_phdr) {
   struct elfhdr h;
   struct proghdr ph[MAX_PHDRS];
-  *entry = 0;
+  uint32_t phdr = 0;
+  info->entry = 0;
   if (size < sizeof h || size > ELF_FILE_LIMIT) return "Invalid ELF size";
   memcpy(&h, image, sizeof h);
   if (h.magic != ELF_MAGIC || h.elf[0] != 1 || h.elf[1] != 1 ||
@@ -47,11 +48,15 @@ const char *elf32_load(const uint8_t *image, uint32_t size, uint8_t *arena,
     if (!p->memsz) continue;
     if (p->vaddr < next || p->vaddr >= APP_LIMIT || p->memsz > APP_LIMIT - p->vaddr)
       return "Invalid ELF memory range";
+    // Only publish an address backed by the entire file-resident table.
+    if (p->off <= h.phoff && h.phoff + h.phnum * sizeof ph[0] <= p->off + p->filesz)
+      phdr = p->vaddr + (h.phoff - p->off);
     next = p->vaddr + p->memsz;
     if ((p->flags & ELF_PROG_FLAG_EXEC) && h.entry >= p->vaddr &&
         h.entry - p->vaddr < p->filesz) executable_entry = 1;
   }
   if (!executable_entry) return "Invalid ELF entry";
+  if (require_phdr && !phdr) return "Linux requires mapped ELF program headers";
 
   for (unsigned i = 0; i < h.phnum; ++i) {
     const struct proghdr *p = &ph[i];
@@ -60,7 +65,15 @@ const char *elf32_load(const uint8_t *image, uint32_t size, uint8_t *arena,
     memcpy(dest, image + p->off, p->filesz);
     memset(dest + p->filesz, 0, p->memsz - p->filesz);
   }
-  *entry = h.entry;
-  *end = next;
+  *info = (struct elf32_info){h.entry, next, phdr, h.phnum};
   return 0;
+}
+
+const char *elf32_load(const uint8_t *image, uint32_t size, uint8_t *arena,
+                       uint32_t *entry, uint32_t *end) {
+  struct elf32_info info;
+  const char *error = elf32_prepare(image, size, arena, &info, 0);
+  *entry = info.entry;
+  if (!error) *end = info.end;
+  return error;
 }

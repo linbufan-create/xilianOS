@@ -1,8 +1,11 @@
 # Preserve the demo as an ELF, including both program headers.
-param([switch]$StatusTest, [switch]$SysTest, [switch]$LibDemo, [switch]$LibTest, [switch]$Int80, [switch]$Idt)
+param([switch]$StatusTest, [switch]$SysTest, [switch]$LibDemo, [switch]$LibTest, [switch]$Int80, [switch]$Idt, [switch]$LinuxAbi)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-if ($LibDemo) {
+if ($LinuxAbi) {
+  $elf = & "$PSScriptRoot/build_app.ps1" -LinuxAbi -Source "$root/tests/linux_entry.s" -Output "$root/build/ABI.ELF"
+  $name = 'abi'
+} elseif ($LibDemo) {
   $elf = & "$PSScriptRoot/build_app.ps1" -Libc -Source "$root/apps/libdemo.c" -Output "$root/build/LIBC.ELF"
   $name = 'libdemo'
 } elseif ($LibTest) {
