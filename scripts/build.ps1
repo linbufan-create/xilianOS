@@ -4,6 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 & "$PSScriptRoot/fatfs.ps1"
 & "$root/scripts/demo.ps1"
 & "$root/scripts/demo.ps1" -SysTest
+& "$root/scripts/demo.ps1" -Int80
 & "$root/scripts/demo.ps1" -LibDemo
 $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
              "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/kernel/fs.c",

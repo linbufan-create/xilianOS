@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Trusted programs share the machine with the kernel. No MMU or trap handler.
+// Trusted programs share the machine with the kernel. No MMU or privilege isolation.
 #include "tn20.h"
 #include "app.h"
 #include "syscall.h"
@@ -15,11 +15,16 @@ static const uint8_t libdemo[] = {
 #include "../build/libdemo.inc"
 };
 
+static const uint8_t intcheck[] = {
+#include "../build/intcheck.inc"
+};
+
 static const uint8_t syscheck[] = {
 #include "../build/syscheck.inc"
 };
 
 extern uint8_t __bss_end[];
+extern void int80_entry(void);
 _Static_assert(FILE_BASE + ELF_FILE_LIMIT <= APP_BASE, "ELF staging area");
 extern int app_enter(uint32_t entry, int argc, const char **argv, const struct xos_api *api);
 
@@ -31,6 +36,14 @@ __asm__(
   ".balign 4\n"
   "kernel_sp: .long 0\n"
   ".text\n"
+  ".global int80_entry\n"
+  "int80_entry:\n"
+  "  pushl %ecx\n"
+  "  pushl %edx\n"
+  "  call syscall_gate\n"
+  "  popl %edx\n"
+  "  popl %ecx\n"
+  "  iretl\n"
   ".global syscall_gate\n"
   "syscall_gate:\n"
   "  cmpl $1, %eax\n"
@@ -151,9 +164,17 @@ void run_app(char *args) {
     tn20_puts("Kernel too large for ELF staging\r\n");
     return;
   }
+  int int80 = tn20_in(0x99) == 0x80;
   const uint8_t *image = demo;
   uint32_t size = sizeof demo;
-  if (named(argv[0], ":libc")) {
+  if (named(argv[0], ":int80")) {
+    if (!int80) {
+      tn20_puts("INT 80h unavailable on this bitstream\r\n");
+      return;
+    }
+    image = intcheck;
+    size = sizeof intcheck;
+  } else if (named(argv[0], ":libc")) {
     image = libdemo;
     size = sizeof libdemo;
   } else if (named(argv[0], ":sys")) {
@@ -173,7 +194,16 @@ void run_app(char *args) {
   }
   at_line_start = 1;
   syscall_begin(end);
+  // Compact XL33 uses a fixed IDT base of zero. Publish the present bit last.
+  volatile uint32_t *gate = (volatile uint32_t *)0x400;
+  if (int80) {
+    uintptr_t target = (uintptr_t)int80_entry;
+    gate[1] = 0;
+    gate[0] = 0x00080000u | (target & 0xffffu);
+    gate[1] = (target & 0xffff0000u) | 0x8e00u;
+  }
   int status = app_enter(entry, argc, argv, &api);
+  if (int80) gate[1] = 0;
   fs_cleanup();
   show_status(status);
 }

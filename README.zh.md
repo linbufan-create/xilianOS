@@ -36,6 +36,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | run :libc | 运行捆绑的 C main、堆和 printf 示例 |
 | run :libc / | 使用 readdir 枚举最多 128 个目录项 |
 | run :libc /TEST.TXT | 显示大小和读取位置，回退以验证首字节并报告结束偏移 |
+| run :int80 | 用 INT 80h 检查寄存器、错误码、堆和退出路径，预期退出码为 42 |
 | run :sys | 检查堆、输出和错误返回，然后故意以 42 退出 |
 | run :sys - | 从标准输入读取一行并回显 |
 | run :sys /TEST.TXT | 检查独立文件偏移、关闭和描述符重用，不打印文件数据 |
@@ -74,7 +75,7 @@ rmdir /ram/work
 
 ## ELF32 应用程序
 
-只运行受信任的代码。应用程序与内核共享 SDRAM 和硬件访问。应用程序使用下面描述的星璃 OS 调用门。使用 int 0x80、动态链接或 Linux libc 的 Linux 二进制文件需要移植。没有进程隔离或超时。故障或 HLT 返回 ROM，挂起的应用可能需要板复位。
+只运行受信任的代码。应用程序与内核共享 SDRAM 和硬件访问。应用程序可以使用原有调用门，也可以在配套位流和内核上使用 `int 0x80`。XilianOS 的程序入口和文件结构有自己的约定，Linux 二进制程序仍需移植。没有进程隔离或超时。故障或 HLT 返回 ROM，挂起的应用可能需要板复位。
 
 如果板子从闪存启动 v0.2，先附加并发出 `halt`。然后使用以下命令在 XL32 READY 构建并临时上传此开发内核。
 
@@ -133,9 +134,25 @@ int main(int argc, char **argv) {
 
 ## 紧凑核心上的系统调用
 
+### INT 80h
+
+配合 Xilian-32 [6159da7](https://github.com/linbufan-create/xilian32/tree/6159da7633f30e8effb73c8b45b8e880ff183351) 和本版内核，`run :int80` 会执行真实的 `CD 80` 指令。自检会输出 `INT 80h OK`，测试标准错误输出和堆管理，再主动以 42 退出。用 `run :int80 -` 测试串口输入，或用 `run :int80 /ram/note` 访问已有文件。内置示例通过端口 `0x99` 检查硬件能力，旧位流会提示不支持。使用 `-Int80` 编译的 ELF 文件需要配套的位流和内核。
+
+使用 `-Int80` 可以让应用和配套 libc 都走中断入口。省略该参数时保留原有的间接调用。板级测试从 `XL32 READY` 开始，先临时上传内核，再用合成 FAT32 磁盘测试。两项测试均不改写 Flash 或 SD 卡内核。
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -Int80 -Libc -Source apps/libdemo.c -Output build/LIB80.ELF
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Int80
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Int80
+```
+
+[应用加载器](kernel/app.c)在 ELF 运行期间安装位于 `0x400` 的中断门，应用退出后清除有效位。CPU 在应用栈上保存 EIP、CS 和算术标志。入口代码保存 ECX、EDX，复用已有的内核栈切换和系统调用分发逻辑，通常通过 `IRETD` 返回。调用 `exit` 时直接回到 Shell。两种入口共用 12 个系统调用。当前为同级执行，没有硬件特权隔离。
+
+### 旧调用门和共享 ABI
+
 包含 [apps/syscall.h](apps/syscall.h) 并从 xos_main 传递 API 指针。原始 v1 字段保留在相同的偏移处。使用附加门的应用程序需要构建此扩展的内核。早期的仅 ELF 构建无法提供它。门是此 CPU 上的普通间接调用。它在没有硬件特权转换的情况下切换回内核堆栈。只运行受信任的程序。
 
-[Linux i386 编号](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)和[寄存器约定](https://man7.org/linux/man-pages/man2/syscall.2.html) informs this subset. EAX 携带编号，然后是结果。EBX、ECX 和 EDX 最多保存三个参数。错误是负 errno 值，具有原始 brk 语义。
+系统调用子集参考了 [Linux i386 编号](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)和[寄存器约定](https://man7.org/linux/man-pages/man2/syscall.2.html)。EAX 传入调用号并接收返回值。EBX、ECX 和 EDX 最多保存三个参数。错误是负 errno 值，具有原始 brk 语义。
 
 | 编号 | 包装器（API 指针后） | 星璃 OS 行为 |
 | --- | --- | --- |
@@ -181,7 +198,7 @@ int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
 
 ## 构建和上传
 
-使用 PowerShell 7、NASM、Clang、GNU ar、objcopy、objdump 和 LLD（或 Windows rust-lld）。使用 [Xilian-32 at 2a6cec4](https://github.com/linbufan-create/xilian32/tree/2a6cec4086df4d0fd4c2eba4d1d1cca883296b58)。脚本默认为 C:\Tools\x86_cpu_from_scratch。如果需要，使用 -Hardware 传递不同的检出。首次构建将 [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) 下载到 build/ff16.zip。[准备脚本](scripts/fatfs.ps1)在提取前检查 SHA-256，保留上游通知，启用 CP437 的长文件名支持，并防止一个簇计数除法成为紧凑 CPU 上不支持的 BSF 指令。保留归档以进行离线重建。参见 [LICENSE](LICENSE) 和依赖通知。
+使用 PowerShell 7、NASM、Clang、GNU ar、objcopy、objdump 和 LLD（或 Windows rust-lld）。使用 [Xilian-32 at 6159da7](https://github.com/linbufan-create/xilian32/tree/6159da7633f30e8effb73c8b45b8e880ff183351)。脚本默认为 C:\Tools\x86_cpu_from_scratch。如果需要，使用 -Hardware 传递不同的检出。首次构建将 [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) 下载到 build/ff16.zip。[准备脚本](scripts/fatfs.ps1)在提取前检查 SHA-256，保留上游通知，启用 CP437 的长文件名支持，并防止一个簇计数除法成为紧凑 CPU 上不支持的 BSF 指令。保留归档以进行离线重建。参见 [LICENSE](LICENSE) 和依赖通知。
 
 ```powershell
 pwsh -NoProfile -File scripts/build.ps1

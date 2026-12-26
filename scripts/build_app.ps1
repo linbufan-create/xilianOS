@@ -1,5 +1,5 @@
 # Build a statically linked XilianOS ELF32 app. No conversion to a flat binary.
-param([switch]$Libc, [string]$Source = "$PSScriptRoot/../apps/hello.c",
+param([switch]$Libc, [switch]$Int80, [string]$Source = "$PSScriptRoot/../apps/hello.c",
       [string]$Output = "$PSScriptRoot/../build/HELLO.ELF")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -20,6 +20,7 @@ if ($ld) {
 $flags = @('--target=i386-none-elf','-march=i386','-std=c11','-Oz','-ffreestanding',
            '-msoft-float','-mno-sse','-mno-mmx','-fno-pic','-fno-pie','-fno-stack-protector',
            '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-Wall','-Wextra')
+if ($Int80) { $flags += '-DXOS_INT80=1' }
 $includes = @('-I', "$root/apps")
 $extra = @()
 if ($Libc) {

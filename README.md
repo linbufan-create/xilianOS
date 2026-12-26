@@ -45,6 +45,7 @@ Commands take at most 63 printable ASCII characters including the command itself
 | run :libc | Run the bundled C main, heap and printf example |
 | run :libc / | Enumerate up to 128 directory entries with readdir |
 | run :libc /TEST.TXT | Show size and read position, seek back to verify the first byte and report the end offset |
+| run :int80 | Check INT 80h register preservation, errors, heap and exit (expected status 42) |
 | run :sys | Check the heap, output and error returns, then deliberately exit with 42 |
 | run :sys - | Read one line from stdin and echo it |
 | run :sys /TEST.TXT | Check independent file offsets, close and descriptor reuse without printing file data |
@@ -110,8 +111,8 @@ beyond mount policy and descriptor mode. Only run trusted applications.
 ## ELF32 applications
 
 Only run trusted code. Applications share SDRAM and hardware access with the kernel.
-Applications use the XilianOS call gate described below. Linux binaries that use
-int 0x80, dynamic linking or a Linux libc need a port. There is no process isolation or timeout.
+Applications can use the original call gate or INT 80h with a matching FPGA and kernel.
+Linux binaries still need a port. XilianOS has its own entry convention and file records. There is no process isolation or timeout.
 A fault or HLT returns to the ROM, and a hung app may require a board reset.
 
 If the board boots v0.2 from flash, attach and issue `halt` first. Then use the
@@ -209,6 +210,35 @@ The [headers](libc/include/) define the supported subset.
 
 ## System calls on the compact core
 
+### INT 80h
+
+With Xilian-32 [6159da7](https://github.com/linbufan-create/xilian32/tree/6159da7633f30e8effb73c8b45b8e880ff183351)
+and this kernel, `run :int80` tests the actual `CD 80` opcode. It prints
+`INT 80h OK`, writes to stderr, checks brk and deliberately exits with 42.
+Use `run :int80 -` for serial input or `run :int80 /ram/note` for a file.
+The built-in test checks port 0x99 and reports an unavailable gate on older
+hardware. ELF files built with `-Int80` require a compatible bitstream and kernel.
+
+Build with `-Int80` to select the interrupt path in both the app and the bundled
+libc. Without this flag the same source uses the legacy indirect call. Start
+the board checks at XL32 READY. The first uploads the kernel to SDRAM and
+the second uses a synthetic FAT32 disk. Neither updates Flash or the SD kernel.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -Int80 -Libc -Source apps/libdemo.c -Output build/LIB80.ELF
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Int80
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Int80
+```
+
+During an ELF launch [app.c](kernel/app.c) installs the flat interrupt gate at
+0x400 and clears its present bit on return. The CPU saves EIP, CS and arithmetic
+flags on the application stack. The handler preserves ECX and EDX, switches
+to the kernel stack through the existing dispatcher, then returns by IRETD.
+Exit discards the application stack. Both entry paths share all 12 calls.
+This is same-level execution without hardware privilege separation.
+
+### Legacy gate and shared ABI
+
 Include [apps/syscall.h](apps/syscall.h) and pass the API pointer from xos_main.
 The original v1 fields remain at the same offsets. Applications using the appended
 gate require a kernel built with this extension. The earlier ELF-only build cannot
@@ -284,7 +314,7 @@ int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
 ## Build and upload
 
 Use PowerShell 7, NASM, Clang, GNU ar, objcopy, objdump and LLD (or Windows rust-lld).
-Use [Xilian-32 at 2a6cec4](https://github.com/linbufan-create/xilian32/tree/2a6cec4086df4d0fd4c2eba4d1d1cca883296b58).
+Use [Xilian-32 at 6159da7](https://github.com/linbufan-create/xilian32/tree/6159da7633f30e8effb73c8b45b8e880ff183351).
 Scripts default to C:\Tools\x86_cpu_from_scratch. Pass -Hardware with a different checkout if needed.
 The first build downloads [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) into
 build/ff16.zip. [The preparation script](scripts/fatfs.ps1) checks SHA-256 before extracting,
