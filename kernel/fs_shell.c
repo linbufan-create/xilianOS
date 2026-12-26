@@ -80,6 +80,7 @@ static void report(int rc) {
     case -28: s = "RAMFS full"; break;
     case -30: s = "Read-only filesystem"; break;
     case -36: s = "Name too long"; break;
+    case -84: s = "SD commit uncertain. Check card before retry"; break;
     case -39: s = "Directory not empty"; break;
   }
   tn20_puts(s);
@@ -137,9 +138,28 @@ static int text(const char *path, const char *s, int append) {
   return rc < 0 ? rc : 0;
 }
 
+static int save(const char *path, const char *name) {
+  if (!xos_ram_path(path)) return -22;
+  uint8_t *buf = (uint8_t *)0x100000;
+  int fd = fs_open(path, 0);
+  if (fd < 0) return fd;
+  struct file *f = fs_file(fd);
+  unsigned size = f->ops->size(f);
+  unsigned pos = 0;
+  if (size <= 0x30010u) {
+    while (pos < size) {
+      int n = fs_read(fd, buf + pos, size - pos);
+      if (n <= 0) break;
+      pos += n;
+    }
+  }
+  fs_close(fd);
+  return pos == size ? fs_publish(name, buf, size) : -22;
+}
+
 int fs_shell(char *line) {
-  enum { MKDIR, RMDIR, REMOVE, WRITE, APPEND, COPY, MOUNTS };
-  static const char *const words[] = {"mkdir", "rmdir", "rm", "write", "append", "cp", "mounts"};
+  enum { MKDIR, RMDIR, REMOVE, WRITE, APPEND, COPY, SAVE, MOUNTS };
+  static const char *const words[] = {"mkdir", "rmdir", "rm", "write", "append", "cp", "save", "mounts"};
   for (unsigned i = 0; i < sizeof words / sizeof *words; ++i) {
     char *p = line;
     const char *q = words[i];
@@ -156,7 +176,8 @@ int fs_shell(char *line) {
       if (!*s || !s[1]) tn20_puts("Missing text or destination\r\n");
       else {
         *s++ = 0;
-        report(i == COPY ? copy(p, s) : text(p, s, i == APPEND));
+        if (i == SAVE) report(save(p, s));
+        else report(i == COPY ? copy(p, s) : text(p, s, i == APPEND));
       }
     }
     return 1;

@@ -1,18 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read-only FAT32 backend. Never remount while FatFs objects are live.
+// FAT32 reads plus an explicit create-only publication path. Never remount while FatFs objects are live.
+#ifndef XILIAN32_SD_H
 #include "sd.h"
+#endif
 #include <string.h>
+#ifdef XOS_STAGE1
+#include "../build/fatboot/ff.h"
+#include "../build/fatboot/diskio.h"
+#else
 #include "../build/fatfs/ff.h"
 #include "../build/fatfs/diskio.h"
+#endif
 #include "vfs.h"
 
-#if !FF_FS_READONLY || FF_MAX_SS != 512 || FF_MIN_SS != 512
-#error XilianOS requires read-only FatFs with 512-byte sectors
+#if FF_MAX_SS != 512 || FF_MIN_SS != 512
+#error XilianOS requires FatFs with 512-byte sectors
 #endif
 
 static FATFS volume;
 static uint8_t mbr[512];
 static uint32_t base, span, budget;
+
+#if !FF_FS_READONLY
+#include "sd_overlay.h"
+#endif
 
 char *strchr(const char *s, int ch) {
   while (*s && *s != (char)ch) ++s;
@@ -20,6 +31,9 @@ char *strchr(const char *s, int ch) {
 }
 
 DSTATUS disk_status(BYTE drive) {
+#if !FF_FS_READONLY
+  if (!drive && span && staging) return 0;
+#endif
   return drive || !span ? STA_NOINIT : STA_PROTECT;
 }
 
@@ -32,6 +46,11 @@ DRESULT disk_read(BYTE drive, BYTE *dst, LBA_t lba, UINT count) {
   while (count--) {
     if (!budget) return RES_ERROR;
     --budget;
+#if !FF_FS_READONLY
+    int slot = staging ? find_sector(lba) : -1;
+    if (slot >= 0) memcpy(dst, changes[slot].data, 512);
+    else
+#endif
     if (sd_read_block(base + lba, dst)) return RES_ERROR;
     ++lba;
     dst += 512;
@@ -103,10 +122,12 @@ static int mount_card(int report) {
   return 0;
 }
 
+#ifndef XOS_STAGE1
 void fat_probe(void) { mount_card(1); }
 
 static union { FIL file; DIR dir; } objects[4];
 static unsigned open_count;
+#include "sd_publish.h"
 
 static int fs_error(FRESULT r) {
   if (r == FR_NO_FILE || r == FR_NO_PATH) return -2;
@@ -187,3 +208,4 @@ static int fat_read(struct file *f, void *buf, unsigned count) {
 const struct fs_ops fat_ops = {
   fat_stat, fat_open, fat_close, fat_size, fat_next, fat_read, NULL, NULL, NULL
 };
+#endif

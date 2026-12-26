@@ -3,6 +3,7 @@
 #include "tn20.h"
 #include "string.h"
 #define XILIAN32_SD_H
+#define XOS_NO_MEDIA_WRITE
 static const uint8_t elf_file[] = {
 #include "../build/demo.inc"
 };
