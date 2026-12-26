@@ -10,5 +10,6 @@ struct stat {
   uint32_t st_size;
   unsigned st_mode;
 };
+int mkdir(const char *, unsigned);
 int stat(const char *, struct stat *);
 #endif

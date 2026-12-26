@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// One command owns the disk and FatFs work area until it closes its objects.
+// Read-only FAT32 backend. Never remount while FatFs objects are live.
 #include "sd.h"
 #include <string.h>
 #include "../build/fatfs/ff.h"
 #include "../build/fatfs/diskio.h"
-#include "fs.h"
+#include "vfs.h"
 
 #if !FF_FS_READONLY || FF_MAX_SS != 512 || FF_MIN_SS != 512
 #error XilianOS requires read-only FatFs with 512-byte sectors
@@ -103,117 +103,10 @@ static int mount_card(int report) {
   return 0;
 }
 
-static void printable(unsigned c) {
-  tn20_putc(c >= 32 && c < 127 ? (char)c : '?');
-}
+void fat_probe(void) { mount_card(1); }
 
-static FRESULT list(const char *path) {
-  DIR dir;
-  FILINFO entry;
-  FRESULT r = f_opendir(&dir, *path ? path : "/");
-  if (r != FR_OK) return r;
-  for (unsigned i = 0; ; ++i) {
-    r = f_readdir(&dir, &entry);
-    if (r != FR_OK || !entry.fname[0]) {
-      if (!i && r == FR_OK) tn20_puts("(empty)\r\n");
-      break;
-    }
-    if (i == 128) {
-      tn20_puts("[listing limited to 128 entries]\r\n");
-      break;
-    }
-    if (entry.fattrib & AM_DIR) tn20_puts("<DIR>");
-    else number(entry.fsize);
-    tn20_putc(' ');
-    for (const char *p = entry.fname; *p; ++p) printable((uint8_t)*p);
-    if (entry.altname[0]) {
-      tn20_puts(" [");
-      for (const char *p = entry.altname; *p; ++p) printable((uint8_t)*p);
-      tn20_putc(']');
-    }
-    tn20_puts("\r\n");
-  }
-  f_closedir(&dir);
-  return r;
-}
-
-static FRESULT cat(const char *path) {
-  FIL file;
-  uint8_t buf[512];
-  FRESULT r = f_open(&file, path, FA_READ);
-  if (r != FR_OK) return r;
-  int newline = 0, cr = 0;
-  for (unsigned i = 0; i < 16 && !f_eof(&file); ++i) {
-    UINT n;
-    r = f_read(&file, buf, sizeof buf, &n);
-    if (r != FR_OK || !n) break;
-    for (unsigned j = 0; j < n; ++j) {
-      unsigned c = buf[j];
-      newline = c == '\n' || c == '\r';
-      if (newline) {
-        if (!cr || c != '\n') tn20_puts("\r\n");
-      } else if (c == '\t') tn20_putc('\t');
-      else printable(c);
-      cr = c == '\r';
-    }
-  }
-  if (!newline) tn20_puts("\r\n");
-  if (r == FR_OK && !f_eof(&file)) tn20_puts("[truncated at 8192 bytes]\r\n");
-  f_close(&file);
-  return r;
-}
-
-void fs_command(enum action op, const char *path) {
-  if (op == SHOW && !*path) {
-    tn20_puts("Usage: cat PATH\r\n");
-    return;
-  }
-  if (!mount_card(op == PROBE) || op == PROBE) return;
-  FRESULT r = op == LIST ? list(path) : cat(path);
-  if (r == FR_NO_FILE || r == FR_NO_PATH) tn20_puts("Not found\r\n");
-  else if (r == FR_INVALID_NAME) tn20_puts("Invalid path\r\n");
-  else if (r != FR_OK) tn20_puts("Filesystem read failed\r\n");
-}
-
-// Stage the whole ELF before validation. No open file survives application entry.
-int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size) {
-  FIL file;
-  if (!mount_card(0)) return 0;
-  FRESULT r = f_open(&file, path, FA_READ);
-  if (r != FR_OK) {
-    tn20_puts(r == FR_NO_FILE || r == FR_NO_PATH ? "Not found\r\n" : "Cannot open ELF\r\n");
-    return 0;
-  }
-  *size = f_size(&file);
-  if (*size > limit) {
-    f_close(&file);
-    tn20_puts("ELF exceeds 128 KiB\r\n");
-    return 0;
-  }
-  budget = 512;
-  UINT got = 0;
-  r = f_read(&file, buf, *size, &got);
-  f_close(&file);
-  if (r != FR_OK || got != *size) {
-    tn20_puts("ELF read failed\r\n");
-    return 0;
-  }
-  return 1;
-}
-
-// All open descriptions share one mount. Remounting invalidates FatFs objects.
-struct handle {
-  unsigned type;
-  uint32_t pos;
-  union { FIL file; DIR dir; } obj;
-};
-
-static struct handle files[4];
+static union { FIL file; DIR dir; } objects[4];
 static unsigned open_count;
-
-int fs_active(unsigned fd) {
-  return fd >= 3 && fd < 7 && files[fd - 3].type;
-}
 
 static int fs_error(FRESULT r) {
   if (r == FR_NO_FILE || r == FR_NO_PATH) return -2;
@@ -221,7 +114,7 @@ static int fs_error(FRESULT r) {
   return -5;
 }
 
-int fs_stat(const char *path, struct xos_stat *st) {
+static int fat_stat(const char *path, struct xos_stat *st) {
   if (!open_count && !mount_card(-1)) return -5;
   if (path[0] == '/' && !path[1]) {
     st->type = XOS_DT_DIR;
@@ -237,81 +130,60 @@ int fs_stat(const char *path, struct xos_stat *st) {
   return 0;
 }
 
-int fs_open(const char *path, int directory) {
-  unsigned fd = 3;
-  while (fs_active(fd)) ++fd;
-  if (fd == 7) return -24;
+static int fat_open(struct file *f, const char *path) {
   struct xos_stat st;
-  int rc = fs_stat(path, &st);
+  int rc = fat_stat(path, &st);
   if (rc) return rc;
+  int directory = f->flags == XOS_O_DIRECTORY;
   if (directory && st.type != XOS_DT_DIR) return -20;
   if (!directory && st.type == XOS_DT_DIR) return -21;
-  struct handle *h = &files[fd - 3];
+  f->object = &objects[f->slot];
   budget = 256;
-  FRESULT r = directory ? f_opendir(&h->obj.dir, path) : f_open(&h->obj.file, path, FA_READ);
+  FRESULT r = directory ? f_opendir(f->object, path) : f_open(f->object, path, FA_READ);
   if (r != FR_OK) return fs_error(r);
-  h->type = st.type;
-  h->pos = 0;
   ++open_count;
-  return (int)fd;
+  return 0;
 }
 
-int fs_getdents(unsigned fd, struct xos_dirent *ent) {
-  if (!fs_active(fd)) return -9;
-  struct handle *h = &files[fd - 3];
-  if (h->type != XOS_DT_DIR) return -20;
-  FILINFO info;
-  budget = 64;
-  FRESULT r = f_readdir(&h->obj.dir, &info);
-  if (r != FR_OK) return fs_error(r);
-  if (!info.fname[0]) return 0;
-  memset(ent, 0, sizeof *ent);
-  ent->type = (info.fattrib & AM_DIR) ? XOS_DT_DIR : XOS_DT_REG;
-  for (unsigned i = 0; i + 1 < sizeof ent->name && info.fname[i]; ++i)
-    ent->name[i] = info.fname[i];
-  return sizeof *ent;
-}
-
-int fs_lseek(unsigned fd, int offset, unsigned whence) {
-  if (!fs_active(fd)) return -9;
-  struct handle *h = &files[fd - 3];
-  if (h->type != XOS_DT_REG) return -29;
-  if (whence > 2) return -22;
-  uint32_t start = whence == 0 ? 0 : whence == 1 ? h->pos : f_size(&h->obj.file);
-  if (offset < 0 && 0u - (uint32_t)offset > start) return -22;
-  uint32_t next = start + (uint32_t)offset;
-  if ((offset > 0 && next < start) || next > INT32_MAX) return -75;
-  // FatFs clips read-only seeks at EOF. Keep the logical position independently.
-  h->pos = next;
-  return (int)next;
-}
-
-int fs_read(unsigned fd, void *buf, unsigned count) {
-  if (!fs_active(fd)) return -9;
-  struct handle *h = &files[fd - 3];
-  if (h->type != XOS_DT_REG) return -21;
-  FIL *file = &h->obj.file;
-  if (h->pos >= f_size(file)) return 0;
-  if (count > 4096) count = 4096;
-  budget = 256;
-  if (f_tell(file) != h->pos &&
-      (f_lseek(file, h->pos) != FR_OK || f_tell(file) != h->pos)) return -5;
-  UINT got = 0;
-  FRESULT r = f_read(file, buf, count, &got);
-  h->pos += got;
-  return r == FR_OK || got ? (int)got : -5;
-}
-
-int fs_close(unsigned fd) {
-  if (!fs_active(fd)) return -9;
-  struct handle *h = &files[fd - 3];
-  FRESULT r = h->type == XOS_DT_DIR ? f_closedir(&h->obj.dir) : f_close(&h->obj.file);
-  h->type = 0;
+static int fat_close(struct file *f) {
+  FRESULT r = f->flags == XOS_O_DIRECTORY ? f_closedir(f->object) : f_close(f->object);
   --open_count;
   return r == FR_OK ? 0 : -5;
 }
 
-void fs_cleanup(void) {
-  for (unsigned fd = 3; fd < 7; ++fd)
-    if (fs_active(fd)) fs_close(fd);
+static unsigned fat_size(struct file *f) { return f_size((FIL *)f->object); }
+
+// Shell and loader cap total sector reads. Store remaining + 1 to distinguish
+// exhaustion from the default per-call syscall policy (zero).
+static int fat_next(struct file *f, struct xos_dirent *ent, struct listing *extra) {
+  FILINFO info;
+  budget = f->budget ? f->budget - 1 : 64;
+  FRESULT r = f_readdir(f->object, &info);
+  if (f->budget) f->budget = budget + 1;
+  if (r != FR_OK) return fs_error(r);
+  if (!info.fname[0]) return 0;
+  ent->type = (info.fattrib & AM_DIR) ? XOS_DT_DIR : XOS_DT_REG;
+  for (unsigned i = 0; i + 1 < sizeof ent->name && info.fname[i]; ++i)
+    ent->name[i] = info.fname[i];
+  if (extra) {
+    extra->size = info.fsize;
+    _Static_assert(sizeof info.altname <= sizeof extra->alias, "short alias");
+    memcpy(extra->alias, info.altname, sizeof info.altname);
+  }
+  return sizeof *ent;
 }
+
+static int fat_read(struct file *f, void *buf, unsigned count) {
+  FIL *file = f->object;
+  budget = f->budget ? f->budget - 1 : 256;
+  if (f_tell(file) != f->pos &&
+      (f_lseek(file, f->pos) != FR_OK || f_tell(file) != f->pos)) return -5;
+  UINT got = 0;
+  FRESULT r = f_read(file, buf, count, &got);
+  if (f->budget) f->budget = budget + 1;
+  return r == FR_OK || got ? (int)got : -5;
+}
+
+const struct fs_ops fat_ops = {
+  fat_stat, fat_open, fat_close, fat_size, fat_next, fat_read, NULL, NULL, NULL
+};

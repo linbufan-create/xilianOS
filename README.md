@@ -5,7 +5,7 @@ Inspired by Cyrene.
 
 The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [read-only FAT32 implementation](kernel/fs.c)
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
-The shell loads trusted static ELF32 applications. No filesystem writes, multitasking or memory isolation.
+The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. The SD card stays read-only. There is no multitasking or memory isolation.
 
 ## Connect to an already programmed board
 
@@ -24,7 +24,14 @@ Commands take at most 63 printable ASCII characters including the command itself
 | help | List commands |
 | info | Show version and compiled hardware target |
 | sd | Verify sector zero and show FAT32 partition, starting LBA and sector count |
-| ls | List the root directory |
+| mounts | Show fixed mount paths and access modes |
+| mkdir /ram/docs | Create a volatile directory |
+| write /ram/note hello | Create or replace a RAM file |
+| append /ram/note ! | Append text, creating the file if absent |
+| cp /sd/HELLO.ELF /ram/hello | Copy into a new RAM file |
+| rm /ram/note | Remove a RAM file |
+| rmdir /ram/docs | Remove an empty RAM directory |
+| ls | List the SD root directory |
 | ls /DOCS | List a directory, showing file sizes in bytes and available short aliases |
 | cat /DOCS/README.TXT | Print text from a file |
 | run :demo World | Load and call the bundled ELF32 demo |
@@ -39,7 +46,7 @@ Commands take at most 63 printable ASCII characters including the command itself
 | get | Display the note |
 | halt | Return to the ROM loader and close the terminal |
 
-Each filesystem command remounts the first usable FAT32 primary partition
+Each SD command remounts the first usable FAT32 primary partition
 (MBR type 0x0B or 0x0C), or a FAT32 volume directly at LBA 0. Use an SDHC/SDXC
 card with 512-byte sectors. GPT, extended partitions, exFAT and NTFS are unsupported.
 Paths start at root. Spaces in a path are literal, with no surrounding quotes.
@@ -47,6 +54,51 @@ Use a short alias if a long name does not fit. Non-ASCII characters display as
 question marks. Output normalizes newlines and replaces control bytes except tabs.
 The console shows at most 128 entries or 8192 bytes of file data per command.
 For listing and text display a 256-sector read budget bounds work on damaged media. A budget overrun reports a read error.
+
+## VFS and RAMFS
+
+The [VFS](kernel/vfs.c) owns four shared descriptors (3 through 6), access modes,
+file positions and dispatch to [two backends](kernel/vfs.h). Shell commands,
+the ELF loader and program syscalls use the same interface. Use `mounts` to
+show the fixed routes. The `sd` command probes whether the card is present.
+
+| Path | Storage | Lifetime |
+| --- | --- | --- |
+| /ram | [RAMFS](kernel/ramfs.c), read/write without a card | Until the kernel restarts |
+| /sd | [FAT32](kernel/fs.c), read-only | Physical microSD |
+| / and unprefixed paths | Legacy aliases for the FAT32 root | Physical microSD |
+
+The two absolute mount names match whole components, case sensitively.
+Root enumeration retains SD contents. Use `ls /ram` to see volatile files.
+Use `/sd/ram` to reach a real SD directory named ram. There is no working directory.
+RAMFS accepts nested directories and case-sensitive printable ASCII names up to
+63 bytes per component, excluding slash, backslash, dot and dot-dot components.
+The command line still has a 63-byte total limit. For write, append and cp, the
+first path ends at the first space. Text is stored without an added newline.
+
+```text
+mkdir /ram/work
+write /ram/work/note Xilian
+append /ram/work/note OS
+cat /ram/work/note
+run :libc /ram/work/note
+rm /ram/work/note
+rmdir /ram/work
+```
+
+With a trusted HELLO.ELF on the card, try `cp /sd/HELLO.ELF /ram/demo` and
+`run /ram/demo World`. Copy requires a new destination and removes an incomplete
+copy on error. Applications can also create files in /ram, exit, and leave them
+for the shell or the next program. Closing an open file releases its descriptor.
+Removing an open object returns EBUSY. Nonempty directories return ENOTEMPTY.
+
+The 640 KiB data pool uses 160 blocks of 4096 bytes at [0x60000, 0x100000),
+between ELF staging and the app arena. Kernel BSS holds metadata for 63 files
+and directories plus the mount root. Empty files consume no blocks. A write
+past EOF zero-fills the gap. Each write checks total space before allocating,
+so ENOSPC preserves the file and cursor for that call. An earlier successful
+truncate or write is independent. There are no ownership checks or permissions
+beyond mount policy and descriptor mode. Only run trusted applications.
 
 ## ELF32 applications
 
@@ -130,14 +182,16 @@ int main(int argc, char **argv) {
 
 The [headers](libc/include/) define the supported subset.
 
-- Streams are unbuffered. Use fopen with r or rb, fread, fgets, fgetc, ftell,
+- Streams are unbuffered. fopen accepts r, w, a and their update (+) and binary
+  (b) variants. Only /ram accepts writable modes. Use fread, fgets, fgetc, ftell,
   fseek, rewind, feof, ferror, clearerr and fclose. File input preserves CR and LF.
-  fwrite, fputs and formatted output target the console only.
+  fwrite, fputs and fprintf can target the console or a writable RAM file.
+  For append mode every write goes to the current end even after seeking.
 - printf, fprintf and snprintf support %d, %i, %u, %x, %X, %s, %c and %%,
   decimal field widths up to 4096 and numeric zero padding. There is no precision,
   length modifier or floating-point formatting.
 - open, read, write, close and lseek operate on descriptors. stat supplies size
-  and synthesized read-only mode bits. For directories use opendir, readdir and
+  and synthesized mode bits. Use mkdir, unlink and rmdir in /ram. For directories use opendir, readdir and
   closedir. Copy names before the next readdir on that stream. Set errno to zero
   before reading to distinguish end of directory from an error on a null return.
 - The allocator uses 16-byte alignment, splits and coalesces free blocks and
@@ -163,13 +217,20 @@ hold up to three arguments. Errors are negative errno values, with raw brk seman
 | --- | --- | --- |
 | 1 | xos_exit(status) | Discard the app stack, close files, show signed status and resume the shell |
 | 3 | xos_read(fd, buf, count) | Read a line on 0 or up to 4096 bytes per file read. Returns bytes read, 0 at EOF |
-| 4 | xos_write(fd, buf, count) | Write text on 1 or 2 to the same UART. Returns input bytes consumed |
-| 5 | xos_open(path, flags) | Use 0 for a read-only file or XOS_O_DIRECTORY for a directory. Four shared slots (fd 3 through 6) have independent cursors |
+| 4 | xos_write(fd, buf, count) | Write to UART on 1 or 2, or write bytes to a writable RAM file |
+| 5 | xos_open(path, flags) | Use 0 for read-only, XOS_O_DIRECTORY for directories or RAM flags below. Four shared slots (fd 3 through 6) have independent cursors |
 | 6 | xos_close(fd) | Close a descriptor. Slots 0 through 2 stay reserved even after close |
+| 10 | xos_unlink(path) | Remove a closed RAM file |
 | 19 | xos_lseek(fd, offset, whence) | Return the new signed 32-bit file position relative to start (0), current (1) or end (2) |
+| 39 | xos_mkdir(path, mode) | Create a RAM directory. Mode is ignored |
+| 40 | xos_rmdir(path) | Remove an empty, closed RAM directory |
 | 45 | xos_brk(address) | Return the resulting break. Pass 0 to query. Invalid requests return the old break |
 | 106 | xos_stat(path, st) | Fill an XilianOS size/type record and return 0 |
 | 141 | xos_getdents(fd, ent) | Return one XilianOS directory record in bytes, or 0 at end |
+
+For RAM files use O_RDONLY, O_WRONLY or O_RDWR with optional O_CREAT, O_EXCL
+(with O_CREAT), O_TRUNC or O_APPEND (both require write access). See
+[fcntl.h](libc/include/fcntl.h) or the XOS_O_ equivalents for direct syscalls.
 
 The [record layouts](apps/fileabi.h) are specific to XilianOS. Paths are at most
 255 bytes before the terminator. Seek past EOF is allowed. The next read returns
@@ -183,7 +244,7 @@ The [break](https://man7.org/linux/man-pages/man2/brk.2.html) starts at the
 is 0x780000. Growing the heap zeroes new bytes. Pointers must fit within the
 application image/heap or the application stack and argument region. Checks
 on syscall buffers cannot protect memory against direct machine instructions.
-Both normal return and explicit exit release files before the next application.
+Both normal return and explicit exit close descriptors. RAM files remain available.
 
 Stdin accepts up to 63 printable ASCII characters plus newline. Short reads
 preserve the unused suffix. The terminal handles the 0x1e-prefixed read prompt
@@ -275,3 +336,7 @@ metadata, directory iteration, simultaneous handles, seeks across fragmented dat
 EOF, errors and read-only enforcement. On failure its exit code is the source line.
 These are synthetic FAT32 sectors on the actual CPU. Run `pwsh -NoProfile -File tests/elf32.ps1`
 with host GCC for independent header mutations and segment-copy checks.
+The board fixture also exercises mixed mounts, append and cross-block writes,
+descriptor cleanup, failed copy cleanup and ELF execution from RAMFS.
+Run `pwsh -NoProfile -File tests/ramfs.ps1` with GCC for full-pool and node
+exhaustion, rollback, zero filling and reuse in a host memory array.

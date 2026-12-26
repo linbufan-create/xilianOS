@@ -10,18 +10,35 @@ FILE *const stdout = &streams[1];
 FILE *const stderr = &streams[2];
 
 FILE *fopen(const char *path, const char *mode) {
-  if (strcmp(mode, "r") && strcmp(mode, "rb")) {
-    errno = EROFS;
+  char kind = *mode;
+  if (!kind || !strchr("rwa", kind)) {
+    errno = EINVAL;
     return NULL;
   }
-  int fd = xos_open(xlc_api, path, 0);
+  ++mode;
+  int binary = *mode == 'b';
+  if (binary) ++mode;
+  int update = *mode == '+';
+  if (update) ++mode;
+  if (!binary && *mode == 'b') ++mode;
+  if (*mode) {
+    errno = EINVAL;
+    return NULL;
+  }
+  unsigned flags = update ? XOS_O_RDWR : kind == 'r' ? 0 : XOS_O_WRONLY;
+  if (kind == 'w') flags |= XOS_O_CREAT | XOS_O_TRUNC;
+  if (kind == 'a') flags |= XOS_O_CREAT | XOS_O_APPEND;
+  // Reserve the stream before a potentially destructive O_TRUNC.
+  FILE *f = calloc(1, sizeof *f);
+  if (!f) return NULL;
+  int fd = xos_open(xlc_api, path, flags);
   if (fd < 0) {
+    free(f);
     errno = -fd;
     return NULL;
   }
-  FILE *f = calloc(1, sizeof *f);
-  if (f) f->fd = fd;
-  else close(fd);
+  f->fd = fd;
+  if (kind == 'a' && !update) lseek(fd, 0, SEEK_END);
   return f;
 }
 int fclose(FILE *f) {

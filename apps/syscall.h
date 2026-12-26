@@ -5,7 +5,8 @@
 #include "fileabi.h"
 
 enum { XOS_EXIT = 1, XOS_READ = 3, XOS_WRITE = 4, XOS_OPEN = 5,
-       XOS_CLOSE = 6, XOS_LSEEK = 19, XOS_BRK = 45, XOS_STAT = 106, XOS_GETDENTS = 141 };
+       XOS_CLOSE = 6, XOS_UNLINK = 10, XOS_LSEEK = 19, XOS_MKDIR = 39,
+       XOS_RMDIR = 40, XOS_BRK = 45, XOS_STAT = 106, XOS_GETDENTS = 141 };
 
 // i386 register convention, entered with a near call on the compact CPU.
 static inline int xos_call(const struct xos_api *os, int nr,
@@ -22,6 +23,15 @@ static inline int xos_read(const struct xos_api *os, int fd, void *p, unsigned n
 }
 static inline int xos_open(const struct xos_api *os, const char *path, unsigned flags) {
   return xos_call(os, XOS_OPEN, (uintptr_t)path, flags, 0);
+}
+static inline int xos_unlink(const struct xos_api *os, const char *path) {
+  return xos_call(os, XOS_UNLINK, (uintptr_t)path, 0, 0);
+}
+static inline int xos_mkdir(const struct xos_api *os, const char *path, unsigned mode) {
+  return xos_call(os, XOS_MKDIR, (uintptr_t)path, mode, 0);
+}
+static inline int xos_rmdir(const struct xos_api *os, const char *path) {
+  return xos_call(os, XOS_RMDIR, (uintptr_t)path, 0, 0);
 }
 static inline int xos_close(const struct xos_api *os, int fd) {
   return xos_call(os, XOS_CLOSE, fd, 0, 0);

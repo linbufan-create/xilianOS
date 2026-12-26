@@ -60,16 +60,20 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c) {
       if (c < sizeof(struct xos_dirent)) return -22;
       if (!valid(b, sizeof(struct xos_dirent))) return -14;
       return fs_getdents(a, (struct xos_dirent *)b);
+    case XOS_UNLINK:
+    case XOS_MKDIR:
+    case XOS_RMDIR:
     case XOS_STAT:
     case XOS_OPEN:
       if (nr == XOS_STAT && !valid(b, sizeof(struct xos_stat))) return -14;
-      if (nr == XOS_OPEN && b && b != XOS_O_DIRECTORY) return -30;
       for (unsigned i = 0; i < 256; ++i) {
         if (!valid(a + i, 1)) return -14;
         if (!((const char *)a)[i]) {
           if (!i) return -2;
           if (nr == XOS_STAT) return fs_stat((const char *)a, (struct xos_stat *)b);
-          return fs_open((const char *)a, b == XOS_O_DIRECTORY);
+          if (nr == XOS_MKDIR) return fs_mkdir((const char *)a);
+          if (nr != XOS_OPEN) return fs_remove((const char *)a, nr == XOS_RMDIR);
+          return fs_open((const char *)a, b);
         }
       }
       return -36;
@@ -81,9 +85,10 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c) {
     case XOS_WRITE:
     case XOS_READ:
       if (a < 3 && closed[a]) return -9;
-      if (nr == XOS_WRITE && a != 1 && a != 2) return -9;
+      if (nr == XOS_WRITE && (!a || (a >= 3 && !fs_active(a)))) return -9;
       if (nr == XOS_READ && a && !fs_active(a)) return -9;
       if (!valid(b, c)) return -14;
+      if (a >= 3 && nr == XOS_WRITE) return fs_write(a, (const void *)b, c);
       if (!c) return 0;
       if (nr == XOS_READ)
         return a ? fs_read(a, (void *)b, c) : input((char *)b, c);
