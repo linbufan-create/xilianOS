@@ -42,6 +42,7 @@ Commands take at most 63 printable ASCII characters including the command itself
 | run :libc / | Enumerate up to 128 directory entries with readdir |
 | run :libc /TEST.TXT | Show size and read position, seek back to verify the first byte and report the end offset |
 | linux PATH [ARGS] | Start a trusted static ELF32 with the Linux i386 entry stack |
+| linux :memory /ram | Check anonymous pages, vector I/O and process information |
 | linux :files /ram | Exercise Linux descriptors and directory records on RAMFS |
 | linux :files /sd/XOSTEST.TXT readonly | Check an existing SD file without printing its contents |
 | linux :abi alpha "two words" | Check the stack, registers, errno and exit status |
@@ -246,6 +247,44 @@ raw negative errno returns, with raw brk semantics. Unsupported calls
 return -ENOSYS. Native file records and
 signed exit values remain available through `run`.
 
+### Linux i386 memory, vector I/O and process information
+
+Run `linux :memory /ram` to start the [standalone ELF](tests/linux_memory.c).
+It opens `/ram/stage3` exclusively and unlinks it while open. An existing
+file with that name is left untouched and the test stops. Expect
+`i386 memory OK` followed by `Exit 0`. For the serial input check, use
+`linux :memory /ram input` and enter `abc` at the stdin prompt.
+
+| i386 number | Call | XilianOS behavior |
+|---|---|---|
+| 192 | mmap2 | Private anonymous read/write memory only. Use prot 3, flags 0x22, fd -1 and page offset 0 |
+| 91 | munmap | Page-aligned start and a nonzero length rounded up to 4 KiB. A partial unmap preserves both neighbors |
+| 145, 146 | readv, writev | Up to 1024 i386 pointer/length pairs. Skip empty buffers, stop on short transfers and return bytes already transferred on a later error |
+| 20, 64, 224 | getpid, getppid, gettid | One task with PID and TID 1, parent 0 |
+| 65, 132, 147 | getpgrp, getpgid, getsid | Group and session 1. PID arguments accept 0 or 1 |
+| 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid and 32-bit variants | All return 1000, matching auxv and file records |
+| 122 | uname | Six 65-byte fields identifying XilianOS and i386 |
+| 76, 191, 340 | getrlimit, ugetrlimit, prlimit64 | Read-only stack (448 KiB), descriptor (32) and address space (0x6f0000 bytes) limits for this task |
+
+The [allocator](kernel/linux_memory.c) uses free physical SDRAM between
+the heap and 0x780000. It tries a page-aligned hint, then searches downward.
+Every allocation is zeroed before use. A conflicting `brk` returns the old
+break. Running out of contiguous pages returns -ENOMEM. File mappings, shared
+mappings, MAP_FIXED and protection changes are unsupported. Each Linux launch
+starts with an empty map. The kernel checks syscall buffers against live
+pages, but direct CPU accesses after munmap cannot be trapped on this core.
+
+The [dispatcher](kernel/syscall.c) snapshots the iovec table before reading,
+so a destination can overlap a later descriptor. Total lengths above INT32_MAX
+return -EINVAL. A console read stops after one line. File I/O shares offsets
+with scalar reads and writes, including through dup. SD files remain read-only.
+
+Run `pwsh -NoProfile -File tests/maps.ps1` with GCC for exhaustion, holes,
+heap collisions and reuse. The `-LinuxProbe` board test below runs the same
+MEMORY.ELF on WSL Ubuntu and the FPGA. The board also checks its fixed limits,
+page reuse across launches and serial input. This freestanding test does
+not require a Linux libc.
+
 ### Linux i386 filesystem interface
 
 `linux` selects the [file ABI adapter](kernel/linux_fs.c). Native `run` keeps
@@ -377,7 +416,7 @@ EIO. A directory step has a 64-sector budget. All handles close at app exit.
 
 The [break](https://man7.org/linux/man-pages/man2/brk.2.html) starts at the
 16-byte aligned end of the highest loaded segment, including BSS. The maximum
-is 0x780000. Growing the heap zeroes new bytes. Pointers must fit within the
+is 0x780000. Growing the heap zeroes new bytes. Native pointers must fit within the
 application image/heap or the application stack and argument region. Checks
 on syscall buffers cannot protect memory against direct machine instructions.
 Both normal return and explicit exit close descriptors. RAM files remain available.

@@ -45,7 +45,7 @@ uint32_t linux_stack(uint32_t *page, const struct elf32_info *info,
   uint32_t aux[] = {
     AT_PHDR, info->phdr, AT_PHENT, 32, AT_PHNUM, info->phnum,
     AT_PAGESZ, LINUX_PAGE_SIZE, AT_BASE, 0, AT_FLAGS, 0, AT_ENTRY, info->entry,
-    AT_UID, 1000, AT_EUID, 1000, AT_GID, 1000, AT_EGID, 1000,
+    AT_UID, LINUX_ID, AT_EUID, LINUX_ID, AT_GID, LINUX_ID, AT_EGID, LINUX_ID,
     AT_PLATFORM, platform, AT_HWCAP, 0, AT_SECURE, 0,
     AT_EXECFN, execfn, AT_NULL, 0
   };

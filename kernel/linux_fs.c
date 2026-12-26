@@ -2,10 +2,11 @@
 // Linux i386 wire layouts. Keep native VFS records and the four hardware-backed
 // VFS slots separate from per-process descriptor numbers and descriptor flags.
 #include "linux_fs.h"
+#include "linux_abi.h"
 #include "vfs.h"
 #include <string.h>
 
-enum { FD_COUNT = 32, O_LARGEFILE = 0x8000, O_CLOEXEC = 0x80000 };
+enum { FD_COUNT = LINUX_FD_COUNT, O_LARGEFILE = 0x8000, O_CLOEXEC = 0x80000 };
 struct descriptor { int raw; unsigned cloexec; };
 struct description {
   unsigned flags, ino, parent, cookie, high_water;
@@ -199,8 +200,8 @@ int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
     put32(p + 12, ino);
     put32(p + 16, mode);
     put32(p + 20, links);
-    put32(p + 24, 1000);
-    put32(p + 28, 1000);
+    put32(p + 24, LINUX_ID);
+    put32(p + 28, LINUX_ID);
     put32(p + 32, rdev);
     put32(p + 44, size);
     put32(p + 52, 4096);
@@ -210,8 +211,8 @@ int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
     put32(p + 4, ino);
     put16(p + 8, mode);
     put16(p + 10, links);
-    put16(p + 12, 1000);
-    put16(p + 14, 1000);
+    put16(p + 12, LINUX_ID);
+    put16(p + 14, LINUX_ID);
     put32(p + 16, rdev);
     put32(p + 20, size);
     put32(p + 24, 4096);

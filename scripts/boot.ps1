@@ -110,6 +110,7 @@ try {
     }
     if ($Int80 -or $Idt) {
       if (!$Attach) {
+        Assert-XosReply 'linux :memory /ram' "i386 memory OK`r`nExit 0"
         Assert-XosReply 'linux :files /ram' "i386 files OK`r`nExit 0"
         Assert-XosReply 'ls /ram' '(empty)'
       }

@@ -9,6 +9,10 @@
 #include "fs.h"
 #include "../apps/xos.h"
 
+static const uint8_t memory_demo[] = {
+#include "../build/linux_memory.inc"
+};
+
 static const uint8_t files_demo[] = {
 #include "../build/linux_files.inc"
 };
@@ -216,7 +220,10 @@ void run_app(char *args, int linux_abi) {
     tn20_puts("INT 80h unavailable on this bitstream\r\n");
     return;
   }
-  if (linux_abi && named(argv[0], ":files")) {
+  if (linux_abi && named(argv[0], ":memory")) {
+    image = memory_demo;
+    size = sizeof memory_demo;
+  } else if (linux_abi && named(argv[0], ":files")) {
     image = files_demo;
     size = sizeof files_demo;
   } else if (linux_abi && named(argv[0], ":abi")) {

@@ -4,6 +4,7 @@
 #include "elf32.h"
 #include "vfs.h"
 #include "linux_fs.h"
+#include "linux_memory.h"
 #include "tn20.h"
 #include "../apps/syscall.h"
 #include <string.h>
@@ -18,16 +19,20 @@ static unsigned pos, used;
 int linux_mode;
 void syscall_begin(uint32_t end, int linux_abi) {
   linux_mode = linux_abi;
-  if (linux_mode) linux_fd_begin();
+  if (linux_mode) {
+    linux_fd_begin();
+    linux_maps_begin();
+  }
   heap_base = heap_end = (end + 15u) & ~15u;
   memset(closed, 0, sizeof closed);
   pos = used = 0;
 }
 
 static int valid(uint32_t p, unsigned n) {
+  if (linux_mode) return linux_buffer_valid(heap_end, p, n);
   if (!n) return 1;
-  if (p < APP_BASE || p >= 0x7f0000u) return 0;
-  if (p >= APP_LIMIT) return n <= 0x7f0000u - p;
+  if (p < APP_BASE || p >= LINUX_STACK_TOP) return 0;
+  if (p >= APP_LIMIT) return n <= LINUX_STACK_TOP - p;
   return p < heap_end && n <= heap_end - p;
 }
 
@@ -49,13 +54,104 @@ static int input(char *buf, unsigned count) {
   return (int)count;
 }
 
+static int transfer(unsigned nr, unsigned fd, uint32_t buf, unsigned len) {
+  if (fd < 3 && closed[fd]) return -9;
+  if (nr == XOS_WRITE && (!fd || (fd >= 3 && !fs_active(fd)))) return -9;
+  if (nr == XOS_READ && fd && !fs_active(fd)) return -9;
+  if (!valid(buf, len)) return -14;
+  if (fd >= 3 && nr == XOS_WRITE) return fs_write(fd, (const void *)buf, len);
+  if (!len) return 0;
+  if (nr == XOS_READ)
+    return fd ? fs_read(fd, (void *)buf, len) : input((char *)buf, len);
+  console_write((const char *)buf, len);
+  return (int)len;
+}
+
+struct iovec32 { uint32_t base, len; };
+static int vector_io(int write, unsigned fd, uint32_t addr, unsigned count) {
+  // A read may overwrite later iovecs. Snapshot the table before doing I/O.
+  static struct iovec32 vec[1024];
+  int raw = linux_resolve(fd);
+  if (raw < 0) return raw;
+  if (raw < 3) {
+    if ((write && raw == 0) || (!write && raw != 0)) return -9;
+  } else {
+    struct file *file = fs_file(raw);
+    if (!file || (write ? !(file->flags & 3) : (file->flags & 3) == XOS_O_WRONLY))
+      return -9;
+    if (file->flags == XOS_O_DIRECTORY) return -21;
+  }
+  if (count > sizeof vec / sizeof vec[0]) return -22;
+  if (!count) return 0;
+  unsigned bytes = count * sizeof vec[0];
+  if (!valid(addr, bytes)) return -14;
+  memcpy(vec, (const void *)addr, bytes);
+  unsigned total = 0;
+  for (unsigned i = 0; i < count; ++i) {
+    if (vec[i].len > INT32_MAX - total) return -22;
+    total += vec[i].len;
+  }
+  int done = 0;
+  for (unsigned i = 0; i < count; ++i) {
+    if (!vec[i].len) continue;
+    int n = transfer(write ? XOS_WRITE : XOS_READ, raw, vec[i].base, vec[i].len);
+    if (n < 0) return done ? done : n;
+    done += n;
+    if ((unsigned)n < vec[i].len || (!raw && pos == used)) break;
+  }
+  return done;
+}
+
+static int uname32(uint32_t addr) {
+  static const char fields[6][65] = {
+    "XilianOS", "xilian", "0.3-dev", "Xilian-32", "i386", ""
+  };
+  if (!valid(addr, sizeof fields)) return -14;
+  memcpy((void *)addr, fields, sizeof fields);
+  return 0;
+}
+
+// Both soft and hard limits reflect the fixed single-task layout.
+static int get_limit(unsigned resource, uint32_t addr, int wide) {
+  uint32_t value;
+  switch (resource) {
+    case 3: value = LINUX_STACK_TOP - APP_LIMIT; break; // RLIMIT_STACK
+    case 7: value = LINUX_FD_COUNT; break; // RLIMIT_NOFILE
+    case 9: value = LINUX_STACK_TOP - APP_BASE; break; // RLIMIT_AS
+    default: return -22;
+  }
+  if (wide && !addr) return 0; // prlimit64 can omit both pointers
+  uint32_t pair[4] = {value, wide ? 0 : value, value, 0};
+  unsigned bytes = wide ? 16 : 8;
+  if (!valid(addr, bytes)) return -14;
+  memcpy((void *)addr, pair, bytes);
+  return 0;
+}
+
 // exit is handled directly in the gate to abandon the entire application stack.
 int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
                      uint32_t d, uint32_t e, uint32_t f) {
-  (void)f;
   unsigned stat_bytes = sizeof(struct xos_stat);
   if (linux_mode) {
+    // Split getuid from the sparse credential cases. A combined switch
+    // compiles to BT, unavailable on the compact CPU.
+    volatile unsigned legacy_nr = nr;
+    if (legacy_nr == 24) return LINUX_ID;
     switch (nr) {
+      case 20: case 65: case 224: return 1; // pid, pgrp, tid
+      case 64: return 0; // no parent task
+      case 132: case 147: return a <= 1 ? 1 : -3; // getpgid, getsid
+      case 47: case 49: case 50:
+      case 199: case 200: case 201: case 202: return LINUX_ID;
+      case 122: return uname32(a);
+      case 76: case 191: return get_limit(a, b, 0);
+      case 340: // prlimit64(pid, resource, new_limit, old_limit)
+        if (a > 1) return -3;
+        if (c) return -95;
+        return get_limit(b, d, 1);
+      case 91: return linux_munmap(heap_end, a, b);
+      case 192: return linux_mmap2(heap_end, a, b, c, d, (int)e, f);
+      case 145: case 146: return vector_io(nr == 146, a, b, c);
       case 41: case 63: case 330: return linux_dup(a, b, c, nr);
       case 55: case 221: return linux_fcntl(a, b, c);
       case XOS_CLOSE: return linux_close(a);
@@ -93,7 +189,8 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
   }
   switch (nr) {
     case XOS_BRK:
-      if (a >= heap_base && a <= APP_LIMIT) {
+      if (a >= heap_base && a <= APP_LIMIT &&
+          (!linux_mode || a <= heap_end || linux_can_grow(heap_end, a))) {
         if (a > heap_end) memset((void *)heap_end, 0, a - heap_end);
         heap_end = a;
       }
@@ -136,16 +233,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       return 0;
     case XOS_WRITE:
     case XOS_READ:
-      if (a < 3 && closed[a]) return -9;
-      if (nr == XOS_WRITE && (!a || (a >= 3 && !fs_active(a)))) return -9;
-      if (nr == XOS_READ && a && !fs_active(a)) return -9;
-      if (!valid(b, c)) return -14;
-      if (a >= 3 && nr == XOS_WRITE) return fs_write(a, (const void *)b, c);
-      if (!c) return 0;
-      if (nr == XOS_READ)
-        return a ? fs_read(a, (void *)b, c) : input((char *)b, c);
-      console_write((const char *)b, c);
-      return (int)c;
+      return transfer(nr, a, b, c);
     default: return -38;
   }
 }

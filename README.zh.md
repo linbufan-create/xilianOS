@@ -37,6 +37,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | run :libc / | 使用 readdir 枚举最多 128 个目录项 |
 | run :libc /TEST.TXT | 显示大小和读取位置，回退以验证首字节并报告结束偏移 |
 | linux PATH [ARGS] | 以 Linux i386 初始栈启动受信任的静态 ELF32 |
+| linux :memory /ram | 检查匿名页、向量 I/O 和进程信息 |
 | linux :files /ram | 在 RAMFS 上检查 Linux 文件描述符和目录记录 |
 | linux :files /sd/XOSTEST.TXT readonly | 只读检查卡上已有文件，不显示内容 |
 | linux :abi alpha "two words" | 在板上检查启动栈、寄存器、错误码和退出状态 |
@@ -155,6 +156,27 @@ linux /sd/ABI.ELF alpha "two words"
 
 程序须为小端 i386 静态 ET_EXEC，所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接、TLS 或进程隔离。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
 
+### Linux i386 内存、向量 I/O 与进程信息
+
+运行 `linux :memory /ram` 启动[独立 ELF 测试](tests/linux_memory.c)。程序以排他方式创建 `/ram/stage3`，打开后立即删除目录项。如有同名文件，测试会停止并保留原文件。成功时输出 `i386 memory OK` 和 `Exit 0`。要测试串口输入，运行 `linux :memory /ram input`，在 stdin 提示后输入 `abc` 并回车。
+
+| i386 编号 | 调用 | XilianOS 行为 |
+|---|---|---|
+| 192 | mmap2 | 仅支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
+| 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
+| 145, 146 | readv, writev | 最多 1024 组 i386 地址与长度。跳过空缓冲区，遇到短传输停止，后续出错时返回已传输的字节数 |
+| 20, 64, 224 | getpid, getppid, gettid | 单任务，PID 和 TID 为 1，父进程号为 0 |
+| 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0 或 1 |
+| 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid 及其 32 位版本 | 均返回 1000，与 auxv 和文件记录一致 |
+| 122 | uname | 返回 6 个各占 65 字节的字段，系统名为 XilianOS，机器类型为 i386 |
+| 76, 191, 340 | getrlimit, ugetrlimit, prlimit64 | 只读查询本任务的栈上限 448 KiB、描述符上限 32 和地址空间上限 0x6f0000 字节 |
+
+[页分配器](kernel/linux_memory.c)使用堆顶与 0x780000 之间的物理 SDRAM。优先尝试按页对齐的建议地址，找不到时从高地址向下搜索。每次分配都会清零。若 `brk` 与映射冲突，返回原堆顶。连续页不足返回 -ENOMEM。暂不支持文件映射、共享映射、MAP_FIXED 和修改保护属性。每次启动 Linux 程序都会重置映射表。内核会检查系统调用缓冲区是否跨入已释放的页，当前精简核无法拦截程序直接访问已释放地址的机器指令。
+
+[系统调用分发器](kernel/syscall.c)先复制 iovec 表，再向目标缓冲区写入数据，允许目标覆盖后续描述符。总长度超过 INT32_MAX 返回 -EINVAL。串口读取最多取一行。向量调用与普通读写共用文件偏移，dup 得到的描述符也共享偏移。SD 文件保持只读。
+
+使用 GCC 运行 `pwsh -NoProfile -File tests/maps.ps1` 检查内存耗尽、空洞、堆冲突及重用。下方 `-LinuxProbe` 测试在 WSL Ubuntu 和 FPGA 上执行同一份 MEMORY.ELF，板上另测固定资源上限、跨程序页面重用和串口输入。该程序无需 Linux libc。
+
 ### Linux i386 文件系统接口
 
 `linux` 使用[文件 ABI 适配层](kernel/linux_fs.c)，`run` 保留原生结构和文件描述符规则。下表中的编号来自 [Linux i386 系统调用表](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)。
@@ -234,7 +256,7 @@ pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Int80
 
 [记录布局](apps/fileabi.h)是星璃 OS 特有的。路径在终止符之前最多 255 字节。允许 seek 超过 EOF。下一次读取返回零，直到光标移回文件中。实际的 FAT 链遍历推迟到读取，并共享其 256 扇区 I/O 预算。因此，在大型碎片文件上的远距 seek 可以成功，而随后的读取失败并返回 EIO。目录步骤有 64 扇区预算。所有句柄在应用退出时关闭。
 
-[断点](https://man7.org/linux/man-pages/man2/brk.2.html)从最高加载段的 16 字节对齐结束处开始，包括 BSS。最大值是 0x780000。增长堆会将新字节清零。指针必须在应用程序映像/堆或应用程序堆栈和参数区域内。系统调用缓冲区上的检查无法保护内存免受直接机器指令的影响。正常返回和显式退出都关闭描述符。RAM 文件仍然可用。
+[断点](https://man7.org/linux/man-pages/man2/brk.2.html)从最高加载段的 16 字节对齐结束处开始，包括 BSS。最大值是 0x780000。增长堆会将新字节清零。原生程序的指针必须在应用程序映像/堆或应用程序堆栈和参数区域内。系统调用缓冲区上的检查无法保护内存免受直接机器指令的影响。正常返回和显式退出都关闭描述符。RAM 文件仍然可用。
 
 Stdin 接受最多 63 个可打印 ASCII 字符加换行。短读取保留未使用的后缀。终端处理 0x1e 前缀的读取提示，并在重定向输入耗尽时发送 EOT。控制台输出丢弃 CR，将 LF 转换为 CRLF，并将 0x1e 替换为问号以保护终端帧。使用循环进行文件读取并处理短传输。普通描述符无法写入 SD。
 

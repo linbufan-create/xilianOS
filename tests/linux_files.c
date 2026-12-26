@@ -66,6 +66,9 @@ int check_files(int argc, char **argv) {
     unsigned size = get32(st+20);
     CHECK(SEEK(fd, 0, 2) == (int)size && !READ(fd, 1));
     CHECK(!SEEK(fd, 0, 0) && READ(fd, 1) == (size ? 1 : 0));
+    u32 vec[] = {PTR(data), 1, PTR(data + 1), 3};
+    CHECK(!SEEK(fd, 0, 0));
+    CHECK(call(145, fd, PTR(vec), 2) == (int)(size < 4 ? size : 4));
     CHECK(!CLOSE(fd));
     CHECK(WRITE(1, "i386 readonly OK\n") == 17);
     return 0;
@@ -117,6 +120,9 @@ int check_files(int argc, char **argv) {
   u32 result[2] = {0, 1};
   CHECK(!seek64(alias, result) && result[0] == size-2 && !result[1]);
   if (sd) {
+    u32 vec[] = {PTR(data), 2, PTR(data + 2), 2};
+    CHECK(SEEK(alias, 510, 0) == 510 && call(145, alias, PTR(vec), 2) == 4);
+    CHECK(data[0] == 'A' && data[1] == 13 && data[2] == 10 && data[3] == 'x');
     CHECK(SEEK(alias, 510, 0) == 510 && READ(alias, 4) == 4);
     CHECK(data[0] == 'A' && data[1] == 13 && data[2] == 10 && data[3] == 'x');
   } else {
