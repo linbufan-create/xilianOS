@@ -1,0 +1,13 @@
+param([string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+& "$PSScriptRoot/fatfs.ps1"
+& "$root/scripts/demo.ps1"
+& "$root/scripts/demo.ps1" -SysTest
+$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c", "$root/kernel/fs.c",
+             "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
+$image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
+if (!$image -or !(Test-Path -LiteralPath $image)) { throw 'No kernel image' }
+New-Item -ItemType Directory -Force "$root/build" | Out-Null
+Copy-Item -LiteralPath $image -Destination "$root/build/XilianOS.bin"
+Write-Output "$root/build/XilianOS.bin"

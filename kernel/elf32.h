@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#ifndef XOS_ELF32_H
+#define XOS_ELF32_H
+#include <stdint.h>
+
+#define ELF_FILE_LIMIT 0x20000u
+#define APP_BASE 0x100000u
+#define APP_LIMIT 0x780000u
+
+// image and arena must be disjoint. arena represents [APP_BASE, APP_LIMIT).
+// A non-null error string means no part of the application has been installed.
+const char *elf32_load(const uint8_t *image, uint32_t size, uint8_t *arena,
+                       uint32_t *entry, uint32_t *end);
+#endif
