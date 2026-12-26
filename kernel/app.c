@@ -5,8 +5,13 @@
 #include "idt.h"
 #include "syscall.h"
 #include "elf32.h"
+#include "linux_stack.h"
 #include "fs.h"
 #include "../apps/xos.h"
+
+static const uint8_t abi_demo[] = {
+#include "../build/abi.inc"
+};
 
 static const uint8_t demo[] = {
 #include "../build/demo.inc"
@@ -31,7 +36,8 @@ static const uint8_t syscheck[] = {
 extern uint8_t __bss_end[];
 extern void int80_entry(void);
 _Static_assert(FILE_BASE + ELF_FILE_LIMIT <= APP_BASE, "ELF staging area");
-extern int app_enter(uint32_t entry, int argc, const char **argv, const struct xos_api *api);
+extern int app_enter(uint32_t entry, int argc, const char **argv, const struct xos_api *api,
+                     uint32_t linux_sp);
 
 // Save the kernel stack, call the app with a 16-byte aligned call site and
 // restore the callee-saved registers even when the app uses the full register set.
@@ -51,6 +57,16 @@ __asm__(
   "  iretl\n"
   ".global syscall_gate\n"
   "syscall_gate:\n"
+  "  cmpl $0, linux_mode\n"
+  "  je 2f\n"
+  "  cmpl $252, %eax\n"
+  "  je 3f\n"
+  "  cmpl $1, %eax\n"
+  "  jne 1f\n"
+  "3:\n"
+  "  movzbl %bl, %eax\n"
+  "  jmp app_done\n"
+  "2:\n"
   "  cmpl $1, %eax\n"
   "  jne 1f\n"
   "  movl %ebx, %eax\n"
@@ -59,7 +75,10 @@ __asm__(
   "  pushl %ebp\n"
   "  movl %esp, %ebp\n"
   "  movl kernel_sp, %esp\n"
-  "  subl $12, %esp\n"
+  // Seven cdecl words align the kernel call site. The saved EBP is arg 6.
+  "  pushl (%ebp)\n"
+  "  pushl %edi\n"
+  "  pushl %esi\n"
   "  pushl %edx\n"
   "  pushl %ecx\n"
   "  pushl %ebx\n"
@@ -75,6 +94,19 @@ __asm__(
   "  pushl %edi\n"
   "  movl %esp, %edx\n"
   "  movl %esp, kernel_sp\n"
+  "  cmpl $0, 36(%edx)\n"
+  "  je 4f\n"
+  // Linux _start sees argc at ESP, without a return PC or XilianOS API.
+  "  movl 20(%edx), %eax\n"
+  "  movl 36(%edx), %esp\n"
+  "  xorl %ebp, %ebp\n"
+  "  xorl %ebx, %ebx\n"
+  "  xorl %ecx, %ecx\n"
+  "  xorl %esi, %esi\n"
+  "  xorl %edi, %edi\n"
+  "  xorl %edx, %edx\n"
+  "  jmp *%eax\n"
+  "4:\n"
   "  movl $0x7eff00, %esp\n"
   "  pushl %edx\n"
   "  pushl 32(%edx)\n"
@@ -151,10 +183,13 @@ static int named(const char *a, const char *b) {
   return *a == *b;
 }
 
-void run_app(char *args) {
-  // Place argv and strings in the reserved top 256 bytes of the app stack.
-  const char **argv = (const char **)0x7eff00;
-  char *copy = (char *)0x7eff40;
+void run_app(char *args, int linux_abi) {
+  // Native arguments live in the app stack. Keep Linux inputs off the page
+  // that linux_stack clears before writing strings and pointer vectors.
+  const char *words[9];
+  char text[64];
+  const char **argv = linux_abi ? words : (const char **)0x7eff00;
+  char *copy = linux_abi ? text : (char *)0x7eff40;
   unsigned i = 0;
   do {
     if (i == 64) return;
@@ -162,52 +197,68 @@ void run_app(char *args) {
   } while (args[i++]);
   int argc = split(copy, argv);
   if (argc <= 0 || !*argv[0]) {
-    tn20_puts("Usage: run PATH [ARG ...] (max 8 words)\r\n");
+    tn20_puts(linux_abi ? "Usage: linux PATH [ARG ...] (max 8 words)\r\n" :
+              "Usage: run PATH [ARG ...] (max 8 words)\r\n");
     return;
   }
   if ((uintptr_t)__bss_end > FILE_BASE) {
     tn20_puts("Kernel too large for ELF staging\r\n");
     return;
   }
-  int probe = named(argv[0], ":idt");
+  int probe = !linux_abi && named(argv[0], ":idt");
   const uint8_t *image = demo;
   uint32_t size = sizeof demo;
-  if (probe) {
+  if (linux_abi && tn20_in(0x99) != 0x80) {
+    tn20_puts("INT 80h unavailable on this bitstream\r\n");
+    return;
+  }
+  if (linux_abi && named(argv[0], ":abi")) {
+    image = abi_demo;
+    size = sizeof abi_demo;
+  } else if (probe) {
     if (!idt_available()) {
       tn20_puts("Programmable IDT unavailable on this bitstream\r\n");
       return;
     }
     image = idtcheck;
     size = sizeof idtcheck;
-  } else if (named(argv[0], ":int80")) {
+  } else if (!linux_abi && named(argv[0], ":int80")) {
     if (tn20_in(0x99) != 0x80) {
       tn20_puts("INT 80h unavailable on this bitstream\r\n");
       return;
     }
     image = intcheck;
     size = sizeof intcheck;
-  } else if (named(argv[0], ":libc")) {
+  } else if (!linux_abi && named(argv[0], ":libc")) {
     image = libdemo;
     size = sizeof libdemo;
-  } else if (named(argv[0], ":sys")) {
+  } else if (!linux_abi && named(argv[0], ":sys")) {
     image = syscheck;
     size = sizeof syscheck;
-  } else if (!named(argv[0], ":demo")) {
+  } else if (linux_abi || !named(argv[0], ":demo")) {
     uint8_t *buffer = (uint8_t *)FILE_BASE;
     if (!fs_read_image(argv[0], buffer, ELF_FILE_LIMIT, &size)) return;
     image = buffer;
   }
-  uint32_t entry, end;
-  const char *error = elf32_load(image, size, (uint8_t *)APP_BASE, &entry, &end);
+  struct elf32_info info;
+  const char *error = elf32_prepare(image, size, (uint8_t *)APP_BASE, &info, linux_abi);
   if (error) {
     tn20_puts(error);
     tn20_puts("\r\n");
     return;
   }
+  uint32_t sp = 0;
+  if (linux_abi) {
+    sp = linux_stack((uint32_t *)LINUX_STACK_PAGE, &info, argc, argv);
+    if (!sp) {
+      tn20_puts("Invalid Linux initial stack\r\n");
+      return;
+    }
+  }
   at_line_start = 1;
-  syscall_begin(end);
+  syscall_begin(info.end, linux_abi);
   idt_begin(int80_entry, probe);
-  int status = app_enter(entry, argc, argv, &api);
+  int status = app_enter(info.entry, argc, argv, &api, sp);
   idt_end();
   fs_cleanup();
   show_status(status);

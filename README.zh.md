@@ -36,6 +36,8 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | run :libc | 运行捆绑的 C main、堆和 printf 示例 |
 | run :libc / | 使用 readdir 枚举最多 128 个目录项 |
 | run :libc /TEST.TXT | 显示大小和读取位置，回退以验证首字节并报告结束偏移 |
+| linux PATH [ARGS] | 以 Linux i386 初始栈启动受信任的静态 ELF32 |
+| linux :abi alpha "two words" | 在板上检查启动栈、寄存器、错误码和退出状态 |
 | run :idt | 在可编程 IDT 位流上检查中断门、陷阱门、嵌套和系统调用 |
 | run :int80 | 用 INT 80h 检查寄存器、错误码、堆和退出路径，预期退出码为 42 |
 | run :sys | 检查堆、输出和错误返回，然后故意以 42 退出 |
@@ -95,7 +97,7 @@ readelf -h -l build/MYAPP.ELF
 
 - [ABI v1](apps/xos.h) 以 i386 cdecl 调用 ELF 入口，带有 argc、空终止的 argv 向量以及控制台 API。返回带符号的 int 以恢复 shell。[链接器脚本](apps/app.ld)使用 xos_main 作为入口。使用紧凑核心的指令子集。仅 ELF 机器类型不能保证 CPU 兼容性。
 - [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 128 KiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。不支持 PT_DYNAMIC、PT_INTERP 和 PT_TLS。
-- 内核在 0x40000 之前结束。文件暂存在 0x40000..0x5ffff。应用区域是 [0x100000, 0x780000)，堆栈从 0x7eff00 向下增长。接下来的 256 字节保存 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。ELF 读取在打开后有单独的 512 扇区预算。
+- 内核在 0x40000 之前结束。文件暂存在 0x40000..0x5ffff。应用区域是 [0x100000, 0x780000)，原生 `run` 的堆栈从 0x7eff00 向下增长。接下来的 256 字节保存原生 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。ELF 读取在打开后有单独的 512 扇区预算。
 - 实现使用 [xv6 格式定义](third_party/xv6/README.md)。参考资料包括 [ELF 程序头规范](https://gabi.xinuos.com/elf/07-pheader.html)和 [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c)。
 
 ## 使用捆绑的 libc 编写 C 应用程序
@@ -135,6 +137,22 @@ int main(int argc, char **argv) {
 
 ## 紧凑核心上的系统调用
 
+### Linux i386 静态程序入口
+
+`run` 保留原生 cdecl 入口和 XilianOS API。`linux PATH [ARGS]` 以 16 字节对齐的 ESP 直接跳转到 ELF 入口，EDX 和 EBP 初值为 0。入口栈上没有返回地址。只对使用配套 INT 80h 位流的受信任程序启用此路径。程序必须使用 `exit` 或 `exit_group` 退出。
+
+```text
+linux :abi
+linux :abi alpha "two words"
+linux /sd/ABI.ELF alpha "two words"
+```
+
+前两条使用[内置的独立 ELF](tests/linux_entry.s)，预期输出 `i386 stack envp auxv regs errno OK` 和 `Exit 37`。`linux :abi wrong` 故意传入错误参数，预期 `Exit 11`。第三条要求卡上已有相应文件。以 `pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi` 生成 `build/ABI.ELF`，也可以用 `-Source` 和 `-Output` 指定自带 `_start` 的无运行库源码和目标文件。
+
+[初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。包含程序名在内最多 8 个参数。环境固定为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
+
+程序须为小端 i386 静态 ET_EXEC，所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接、TLS 或进程隔离。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。Linux 文件记录格式尚未接入，`stat`、`fstat`、`getdents` 等未支持的调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+
 ### 可编程 IDT
 
 [内核中断表](kernel/idt.c)在端口 `0x99` 返回 `0x80` 且 `0x9A` 返回 `1` 时启用。每次启动 ELF 前，内核用 `LIDT` 装入一张 256 项的表，界限为 2047。应用返回或调用 `exit` 后，内核清除所有门的有效位并重新装载内核表。只有固定门的旧位流仍使用 `0x400`。
@@ -148,7 +166,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Idt
 pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
 ```
 
-[Linux i386 探测程序](tests/linux_i386.s)以 `0x100000` 为段基址静态链接，不读取进程启动栈，不依赖 libc。测试将同一个 ELF 先交给 Linux，再放到合成 FAT32 卷的 HELLO.ELF 中交给 XilianOS，要求两端都输出 `i386 write OK` 并返回 37。覆盖范围仅限这条 `write` 和 `exit` 路径。XilianOS 仍有自己的应用入口、地址范围和文件结构，尚不提供通用 Linux 进程 ABI。
+可选的 `-LinuxProbe` 分别在 Ubuntu 和板上运行同一份[入口测试](tests/linux_entry.s)，检查带空格的参数、环境、辅助向量、寄存器恢复、ENOSYS、EBADF 和 EFAULT。[测试专用观察代码](tests/trace_syscall.c)在内核分发入口核对全部六个实参，不进入常规内核。另将[独立的 write/exit 程序](tests/linux_i386.s)放入合成 FAT32 卷的 HELLO.ELF，检查原生和 Linux 两个入口。程序不依赖 libc，测试不修改实卡。
 
 ### INT 80h
 
@@ -168,7 +186,7 @@ pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Int80
 
 包含 [apps/syscall.h](apps/syscall.h) 并从 xos_main 传递 API 指针。原始 v1 字段保留在相同的偏移处。使用附加门的应用程序需要构建此扩展的内核。早期的仅 ELF 构建无法提供它。门是此 CPU 上的普通间接调用。它在没有硬件特权转换的情况下切换回内核堆栈。只运行受信任的程序。
 
-系统调用子集参考了 [Linux i386 编号](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)和[寄存器约定](https://man7.org/linux/man-pages/man2/syscall.2.html)。EAX 传入调用号并接收返回值。EBX、ECX 和 EDX 最多保存三个参数。错误是负 errno 值，具有原始 brk 语义。
+系统调用子集参考了 [Linux i386 编号](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)和[寄存器约定](https://man7.org/linux/man-pages/man2/syscall.2.html)。EAX 传入调用号并接收返回值。原生封装使用 EBX、ECX 和 EDX。内核还接收 ESI、EDI 和 EBP 中的第 4 至第 6 个参数。错误是负 errno 值，具有原始 brk 语义。
 
 | 编号 | 包装器（API 指针后） | 星璃 OS 行为 |
 | --- | --- | --- |

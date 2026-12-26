@@ -79,7 +79,7 @@ try {
   }
   Write-Output $info
   if ($Test) {
-    Assert-XosReply 'help' "help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT"
+    Assert-XosReply 'help' "help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT"
     if (!$Attach) {
       Assert-XosReply 'get' ''
       Assert-XosReply 'ls /ram' '(empty)'
@@ -103,11 +103,15 @@ try {
     Assert-XosReply 'invalid' 'Unknown command'
     Assert-XosReply 'cat' 'Usage: cat PATH'
     Assert-XosReply 'run' 'Usage: run PATH [ARG ...] (max 8 words)'
+    Assert-XosReply 'linux' 'Usage: linux PATH [ARG ...] (max 8 words)'
     Assert-XosReply 'run :libc' "Xilian libc: 11 characters`r`nExit 0"
     if ($Idt) {
       Assert-XosReply 'run :idt' "IDT OK: INT3 INTO 80 81 FF`r`nExit 0"
     }
     if ($Int80 -or $Idt) {
+      Assert-XosReply 'linux :abi alpha "two words"' "i386 stack envp auxv regs errno OK`r`nExit 37"
+      Assert-XosReply 'linux :abi wrong' 'Exit 11'
+      Assert-XosReply 'linux :abi' "i386 stack envp auxv regs errno OK`r`nExit 37"
       Assert-XosReply 'run :int80' "INT 80h OK`r`nstderr`r`nbrk OK`r`nExit 42"
     }
     Assert-XosReply 'run :sys' "stderr`r`nbrk OK`r`nExit 42"

@@ -1,8 +1,10 @@
 # Build a statically linked XilianOS ELF32 app. No conversion to a flat binary.
-param([switch]$Libc, [switch]$Int80, [string]$Source = "$PSScriptRoot/../apps/hello.c",
+param([switch]$LinuxAbi, [switch]$Libc, [switch]$Int80, [string]$Source = "$PSScriptRoot/../apps/hello.c",
       [string]$Output = "$PSScriptRoot/../build/HELLO.ELF")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($LinuxAbi -and !$PSBoundParameters.ContainsKey('Source')) { $Source = "$root/tests/linux_entry.s" }
+if ($LinuxAbi -and !$PSBoundParameters.ContainsKey('Output')) { $Output = "$root/build/ABI.ELF" }
 if ($Libc -and !$PSBoundParameters.ContainsKey('Source')) { $Source = "$root/apps/libdemo.c" }
 if ($Libc -and !$PSBoundParameters.ContainsKey('Output')) { $Output = "$root/build/LIBC.ELF" }
 $dir = Join-Path $root ('build/obj_app_' + [guid]::NewGuid().ToString('N'))
@@ -21,6 +23,11 @@ $flags = @('--target=i386-none-elf','-march=i386','-std=c11','-Oz','-ffreestandi
            '-msoft-float','-mno-sse','-mno-mmx','-fno-pic','-fno-pie','-fno-stack-protector',
            '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-Wall','-Wextra')
 if ($Int80) { $flags += '-DXOS_INT80=1' }
+if ($LinuxAbi) {
+  if ($Libc -or $Int80) { throw 'Linux entry cannot use the native runtime' }
+  $flags[0] = '--target=i386-linux-gnu'
+  if ($Source -match '\.s$') { $flags = @('--target=i386-linux-gnu','-march=i386') }
+}
 $includes = @('-I', "$root/apps")
 $extra = @()
 if ($Libc) {
@@ -37,7 +44,8 @@ if ($Libc) {
 }
 & clang @flags @includes -c (Resolve-Path -LiteralPath $Source).Path -o "$dir/app.o"
 if ($LASTEXITCODE) { throw 'Application compilation failed' }
-& $linker @argsLd -m elf_i386 -static --gc-sections -T "$root/apps/app.ld" -o "$dir/app.elf" "$dir/app.o" @extra
+$layout = if ($LinuxAbi) { @('--image-base=0x100000','--fatal-warnings','-e','_start') } else { @('-T',"$root/apps/app.ld") }
+& $linker @argsLd -m elf_i386 -static --gc-sections @layout -o "$dir/app.elf" "$dir/app.o" @extra
 if ($LASTEXITCODE) { throw 'Application link failed' }
 if ((Get-Item "$dir/app.elf").Length -gt 131072) { throw 'ELF exceeds 128 KiB' }
 Copy-Item -LiteralPath "$dir/app.elf" -Destination $Output

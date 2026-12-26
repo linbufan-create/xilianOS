@@ -11,8 +11,10 @@ if ($Idt) { $Int80 = $true }
 & "$root/scripts/demo.ps1" -LibDemo
 & "$root/scripts/demo.ps1" -Int80
 & "$root/scripts/demo.ps1" -Idt
+& "$root/scripts/demo.ps1" -LinuxAbi
 & "$root/scripts/demo.ps1" -LibTest -Int80:$Int80
 $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
+             "$root/kernel/linux_stack.c",
              "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/tests/fixture.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
@@ -60,6 +62,13 @@ if ($LinuxProbe) {
   # Optional second boot. Reuse the HELLO.ELF clusters on the synthetic disk.
   Push-Location $root
   try {
+    $entry = & wsl -d Ubuntu --exec env -i LANG=C HOME=/ PATH=/ram:/sd ./build/ABI.ELF alpha 'two words'
+    if ($LASTEXITCODE -ne 37 -or $entry -cne 'i386 stack envp auxv regs errno OK') {
+      throw "Linux startup reference failed: $entry"
+    }
+    Write-Output "Linux entry: $entry, exit 37, SHA256 $((Get-FileHash build/ABI.ELF).Hash)"
+    $bad = & wsl -d Ubuntu --exec env -i LANG=C ./build/ABI.ELF wrong
+    if ($LASTEXITCODE -ne 11 -or $bad) { throw 'Linux argument negative control failed' }
     & wsl -d Ubuntu --exec as --32 tests/linux_i386.s -o build/i386.o
     if ($LASTEXITCODE) { throw 'Linux assembly failed' }
     & wsl -d Ubuntu --exec ld -m elf_i386 -static -Ttext-segment=0x100000 -o build/I386.ELF build/i386.o
@@ -71,14 +80,21 @@ if ($LinuxProbe) {
     Set-Content build/i386.inc ($bytes -join ',') -Encoding ascii
     Set-Content build/fixture_linux.c @('#define XOS_LINUX_PROBE', '#include "../tests/fixture.c"') -Encoding ascii
     $probeSources = $sources -replace '/tests/fixture.c$', '/build/fixture_linux.c'
+    $probeSources = $probeSources -replace '/kernel/syscall.c$', '/tests/trace_syscall.c'
     $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $probeSources
     & pwsh -NoProfile -File "$Hardware/scripts/send_tn20.ps1" -Port $Port -File $image -Mode32
     if ($LASTEXITCODE) { throw 'Probe upload failed' }
-    $log = ('run /HELLO.ELF','halt' | & pwsh -NoProfile -File "$root/scripts/boot.ps1" -Port $Port -Attach) -join "`n"
+    $checks = 'linux :abi alpha "two words"','linux :abi wrong','linux /HELLO.ELF','run /HELLO.ELF','halt'
+    $log = ($checks | & pwsh -NoProfile -File "$root/scripts/boot.ps1" -Port $Port -Attach) -join "`n"
     Write-Output $log
-    if ($LASTEXITCODE -or !$log.Replace("`r","").Contains("i386 write OK`nExit 37`n")) {
+    $log = $log.Replace("`r","")
+    if ($LASTEXITCODE -or !$log.Contains("ABI six arguments OK`ni386 stack envp auxv regs errno OK`nExit 37`n") -or
+        !$log.Contains("linux :abi wrong`nExit 11`n") -or
+        !$log.Contains("linux /HELLO.ELF`ni386 write OK`nExit 37`n") -or
+        !$log.Contains("run /HELLO.ELF`ni386 write OK`nExit 37`n")) {
       throw 'XilianOS i386 probe failed'
     }
+    Write-Output 'XILIANOS I386 ENTRY PASS'
     Write-Output 'XILIANOS I386 WRITE EXIT PASS'
   } finally {
     Pop-Location

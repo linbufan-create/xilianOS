@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../kernel/elf32.h"
+#include "../kernel/linux_stack.h"
 
 static const uint8_t original[] = {
 #include "../build/demo.inc"
@@ -24,6 +25,68 @@ static void reject(unsigned off, uint32_t value) {
   assert(entry == 0);
   // An invalid second segment must not cause the first to be installed.
   assert(arena[0] == 0xa5 && arena[4096] == 0xa5);
+}
+
+static uint32_t page[LINUX_PAGE_SIZE / 4];
+
+static const char *string_at(uint32_t addr) {
+  assert(addr >= LINUX_STACK_PAGE && addr < LINUX_STACK_PAGE + LINUX_PAGE_SIZE);
+  return (const char *)page + (addr - LINUX_STACK_PAGE);
+}
+
+static void test_startup(void) {
+  struct elf32_info info;
+  memcpy(image, original, sizeof image);
+  // Offset 53 excludes the first byte of the program table, not the entry.
+  word(56, 53);
+  word(60, APP_BASE + 53);
+  uint32_t n;
+  memcpy(&n, original + 68, 4);
+  word(68, n - 53);
+  word(72, n - 53);
+  assert(!strcmp(elf32_prepare(image, sizeof image, arena, &info, 1),
+                 "Linux requires mapped ELF program headers"));
+  assert(!info.entry && arena[53] == 0xa5 && arena[4096] == 0xa5);
+  assert(!elf32_prepare(image, sizeof image, arena, &info, 0));
+  assert(!info.phdr);
+  assert(!elf32_prepare(original, sizeof original, arena, &info, 1));
+  assert(info.phdr == APP_BASE + 52 && info.phnum == 2);
+
+  const char *argv[] = {"program", "", "two words", "a", "b", "c", "d", "e"};
+  uint32_t sp = linux_stack(page, &info, 8, argv);
+  assert(sp >= LINUX_STACK_PAGE && !(sp & 15));
+  unsigned k = (sp - LINUX_STACK_PAGE) / 4;
+  assert(page[k++] == 8);
+  for (int i = 0; i < 8; ++i) assert(!strcmp(string_at(page[k++]), argv[i]));
+  assert(!page[k++]);
+  assert(!strcmp(string_at(page[k++]), "PATH=/ram:/sd"));
+  assert(!strcmp(string_at(page[k++]), "HOME=/"));
+  assert(!strcmp(string_at(page[k++]), "LANG=C"));
+  assert(!page[k++]);
+  unsigned mask = 0;
+  while (page[k]) {
+    unsigned tag = page[k++], value = page[k++];
+    assert(tag < 32 && !(mask & (1u << tag)));
+    mask |= 1u << tag;
+    switch (tag) {
+      case 3: assert(value == APP_BASE + 52); break;
+      case 4: assert(value == 32); break;
+      case 5: assert(value == 2); break;
+      case 6: assert(value == 4096); break;
+      case 9: assert(value == info.entry); break;
+      case 15: assert(!strcmp(string_at(value), "i386")); break;
+      case 31: assert(!strcmp(string_at(value), argv[0])); break;
+    }
+  }
+  assert(!page[k + 1] && (mask & 0x80008278u) == 0x80008278u);
+  assert(!linux_stack(page, &info, 0, argv));
+  assert(!linux_stack(page, &info, 9, argv));
+  char huge[4097];
+  memset(huge, 'x', sizeof huge);
+  huge[4096] = 0;
+  argv[0] = huge;
+  assert(!linux_stack(page, &info, 1, argv));
+  puts("XILIANOS LINUX STACK HOST PASS");
 }
 
 int main(void) {
@@ -51,6 +114,7 @@ int main(void) {
   reject(104, 0xffffffff);
   reject(112, 3);
   reject(60, 0x2000); // kernel
+  test_startup();
   assert(!elf32_load(original, sizeof original, arena, &entry, &end));
   assert(end == APP_BASE + 4104);
   assert(entry >= APP_BASE && entry < APP_BASE + 4096);
