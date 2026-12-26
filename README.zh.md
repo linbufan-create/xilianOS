@@ -36,6 +36,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | run :libc | 运行捆绑的 C main、堆和 printf 示例 |
 | run :libc / | 使用 readdir 枚举最多 128 个目录项 |
 | run :libc /TEST.TXT | 显示大小和读取位置，回退以验证首字节并报告结束偏移 |
+| run :idt | 在可编程 IDT 位流上检查中断门、陷阱门、嵌套和系统调用 |
 | run :int80 | 用 INT 80h 检查寄存器、错误码、堆和退出路径，预期退出码为 42 |
 | run :sys | 检查堆、输出和错误返回，然后故意以 42 退出 |
 | run :sys - | 从标准输入读取一行并回显 |
@@ -75,7 +76,7 @@ rmdir /ram/work
 
 ## ELF32 应用程序
 
-只运行受信任的代码。应用程序与内核共享 SDRAM 和硬件访问。应用程序可以使用原有调用门，也可以在配套位流和内核上使用 `int 0x80`。XilianOS 的程序入口和文件结构有自己的约定，Linux 二进制程序仍需移植。没有进程隔离或超时。故障或 HLT 返回 ROM，挂起的应用可能需要板复位。
+只运行受信任的代码。应用程序与内核共享 SDRAM 和硬件访问。应用程序可以使用原有调用门，也可以在配套位流和内核上使用 `int 0x80`。XilianOS 的程序入口和文件结构有自己的约定，一般的 Linux 二进制程序仍需移植。没有进程隔离或超时。故障或 HLT 返回 ROM，挂起的应用可能需要板复位。
 
 如果板子从闪存启动 v0.2，先附加并发出 `halt`。然后使用以下命令在 XL32 READY 构建并临时上传此开发内核。
 
@@ -134,9 +135,24 @@ int main(int argc, char **argv) {
 
 ## 紧凑核心上的系统调用
 
+### 可编程 IDT
+
+[内核中断表](kernel/idt.c)在端口 `0x99` 返回 `0x80` 且 `0x9A` 返回 `1` 时启用。每次启动 ELF 前，内核用 `LIDT` 装入一张 256 项的表，界限为 2047。应用返回或调用 `exit` 后，内核清除所有门的有效位并重新装载内核表。只有固定门的旧位流仍使用 `0x400`。
+
+`run :idt` 为[测试 ELF](apps/idtcheck.c)临时安装额外的门。程序用 `SIDT` 核对表描述符，检查 `INT3` 嵌套 `INT 81h`、`INTO` 的两个分支和 `INT FFh`，通过 `INT 80h` 输出并退出。普通应用只安装系统调用门。未安装的向量触发板级故障，返回 ROM。
+
+在 `XL32 READY` 下执行以下测试。第二条命令的 `-LinuxProbe` 可省略，启用时需要 WSL Ubuntu、GNU as 和 ld，以及能运行 i386 ELF 的 Linux 内核。
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Idt
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
+```
+
+[Linux i386 探测程序](tests/linux_i386.s)以 `0x100000` 为段基址静态链接，不读取进程启动栈，不依赖 libc。测试将同一个 ELF 先交给 Linux，再放到合成 FAT32 卷的 HELLO.ELF 中交给 XilianOS，要求两端都输出 `i386 write OK` 并返回 37。覆盖范围仅限这条 `write` 和 `exit` 路径。XilianOS 仍有自己的应用入口、地址范围和文件结构，尚不提供通用 Linux 进程 ABI。
+
 ### INT 80h
 
-配合 Xilian-32 [6159da7](https://github.com/linbufan-create/xilian32/tree/6159da7633f30e8effb73c8b45b8e880ff183351) 和本版内核，`run :int80` 会执行真实的 `CD 80` 指令。自检会输出 `INT 80h OK`，测试标准错误输出和堆管理，再主动以 42 退出。用 `run :int80 -` 测试串口输入，或用 `run :int80 /ram/note` 访问已有文件。内置示例通过端口 `0x99` 检查硬件能力，旧位流会提示不支持。使用 `-Int80` 编译的 ELF 文件需要配套的位流和内核。
+配合 Xilian-32 [8310258](https://github.com/linbufan-create/xilian32/tree/8310258ef0ec74837566d41ba0f2ed94f919a123) 和本版内核，`run :int80` 会执行真实的 `CD 80` 指令。自检会输出 `INT 80h OK`，测试标准错误输出和堆管理，再主动以 42 退出。用 `run :int80 -` 测试串口输入，或用 `run :int80 /ram/note` 访问已有文件。内置示例通过端口 `0x99` 检查硬件能力，旧位流会提示不支持。使用 `-Int80` 编译的 ELF 文件需要配套的位流和内核。
 
 使用 `-Int80` 可以让应用和配套 libc 都走中断入口。省略该参数时保留原有的间接调用。板级测试从 `XL32 READY` 开始，先临时上传内核，再用合成 FAT32 磁盘测试。两项测试均不改写 Flash 或 SD 卡内核。
 
@@ -146,7 +162,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Int80
 pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Int80
 ```
 
-[应用加载器](kernel/app.c)在 ELF 运行期间安装位于 `0x400` 的中断门，应用退出后清除有效位。CPU 在应用栈上保存 EIP、CS 和算术标志。入口代码保存 ECX、EDX，复用已有的内核栈切换和系统调用分发逻辑，通常通过 `IRETD` 返回。调用 `exit` 时直接回到 Shell。两种入口共用 12 个系统调用。当前为同级执行，没有硬件特权隔离。
+[应用加载器](kernel/app.c)在 ELF 运行期间启用 `0x80` 系统调用门。CPU 在应用栈上保存 EIP、CS 和算术标志。入口代码保存 ECX、EDX，复用已有的内核栈切换和系统调用分发逻辑，通常通过 `IRETD` 返回。调用 `exit` 时直接回到 Shell。两种入口共用 12 个系统调用。当前为同级执行，没有硬件特权隔离。
 
 ### 旧调用门和共享 ABI
 
@@ -198,7 +214,7 @@ int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
 
 ## 构建和上传
 
-使用 PowerShell 7、NASM、Clang、GNU ar、objcopy、objdump 和 LLD（或 Windows rust-lld）。使用 [Xilian-32 at 6159da7](https://github.com/linbufan-create/xilian32/tree/6159da7633f30e8effb73c8b45b8e880ff183351)。脚本默认为 C:\Tools\x86_cpu_from_scratch。如果需要，使用 -Hardware 传递不同的检出。首次构建将 [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) 下载到 build/ff16.zip。[准备脚本](scripts/fatfs.ps1)在提取前检查 SHA-256，保留上游通知，启用 CP437 的长文件名支持，并防止一个簇计数除法成为紧凑 CPU 上不支持的 BSF 指令。保留归档以进行离线重建。参见 [LICENSE](LICENSE) 和依赖通知。
+使用 PowerShell 7、NASM、Clang、GNU ar、objcopy、objdump 和 LLD（或 Windows rust-lld）。使用 [Xilian-32 at 8310258](https://github.com/linbufan-create/xilian32/tree/8310258ef0ec74837566d41ba0f2ed94f919a123)。脚本默认为 C:\Tools\x86_cpu_from_scratch。如果需要，使用 -Hardware 传递不同的检出。首次构建将 [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) 下载到 build/ff16.zip。[准备脚本](scripts/fatfs.ps1)在提取前检查 SHA-256，保留上游通知，启用 CP437 的长文件名支持，并防止一个簇计数除法成为紧凑 CPU 上不支持的 BSF 指令。保留归档以进行离线重建。参见 [LICENSE](LICENSE) 和依赖通知。
 
 ```powershell
 pwsh -NoProfile -File scripts/build.ps1

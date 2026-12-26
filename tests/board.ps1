@@ -1,16 +1,18 @@
 # Board must be at XL32 READY. Use a sparse synthetic disk instead of the SD card.
-param([Parameter(Mandatory)][string]$Port, [switch]$Int80,
+param([Parameter(Mandatory)][string]$Port, [switch]$Int80, [switch]$Idt, [switch]$LinuxProbe,
       [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($Idt) { $Int80 = $true }
 & "$root/scripts/fatfs.ps1"
 & "$root/scripts/demo.ps1"
 & "$root/scripts/demo.ps1" -StatusTest
 & "$root/scripts/demo.ps1" -SysTest
 & "$root/scripts/demo.ps1" -LibDemo
 & "$root/scripts/demo.ps1" -Int80
+& "$root/scripts/demo.ps1" -Idt
 & "$root/scripts/demo.ps1" -LibTest -Int80:$Int80
-$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
+$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
              "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/tests/fixture.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
@@ -26,9 +28,13 @@ $commands = 'sd','ls','cat message.txt','cat empty.txt','cat broken.txt','cat ab
 if ($Int80) {
   $commands = @('run :int80','run :int80 message.txt verify','run :int80 -','int80 stdin') + $commands
 }
+if ($Idt) { $commands = @('run :idt') + $commands }
 $result = ($commands | & pwsh -NoProfile -File "$root/scripts/boot.ps1" -Port $Port -Attach) -join "`n"
 if ($LASTEXITCODE) { throw 'Console failed' }
 $result = $result.Replace("`r","")
+if ($Idt -and !$result.Contains("IDT OK: INT3 INTO 80 81 FF`nExit 0")) {
+  throw "IDT failure: $result"
+}
 if ($Int80) {
   foreach ($marker in "INT 80h OK`nstderr`nbrk OK`nExit 42","INT 80h OK`nfile OK`nExit 0","int80 stdin`nExit 0") {
     if (!$result.Contains($marker)) { throw "INT 80h failure: $result" }
@@ -50,3 +56,31 @@ if (([regex]::Matches($result,"file OK`nExit 0").Count -ne (2 + [int]$Int80.IsPr
 if ($result -match '(?m)^\d+ bad$') { throw 'Failed copy leaked a file' }
 Write-Output 'XILIANOS VFS RAMFS PASS'
 Write-Output 'XILIANOS FAT32 FIXTURE PASS'
+if ($LinuxProbe) {
+  # Optional second boot. Reuse the HELLO.ELF clusters on the synthetic disk.
+  Push-Location $root
+  try {
+    & wsl -d Ubuntu --exec as --32 tests/linux_i386.s -o build/i386.o
+    if ($LASTEXITCODE) { throw 'Linux assembly failed' }
+    & wsl -d Ubuntu --exec ld -m elf_i386 -static -Ttext-segment=0x100000 -o build/I386.ELF build/i386.o
+    if ($LASTEXITCODE) { throw 'Linux link failed' }
+    $linux = & wsl -d Ubuntu --exec ./build/I386.ELF
+    if ($LASTEXITCODE -ne 37 -or $linux -cne 'i386 write OK') { throw 'Linux i386 reference failed' }
+    $bytes = [IO.File]::ReadAllBytes("$root/build/I386.ELF")
+    Write-Output "Linux i386: $linux, exit 37, SHA256 $((Get-FileHash build/I386.ELF).Hash)"
+    Set-Content build/i386.inc ($bytes -join ',') -Encoding ascii
+    Set-Content build/fixture_linux.c @('#define XOS_LINUX_PROBE', '#include "../tests/fixture.c"') -Encoding ascii
+    $probeSources = $sources -replace '/tests/fixture.c$', '/build/fixture_linux.c'
+    $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $probeSources
+    & pwsh -NoProfile -File "$Hardware/scripts/send_tn20.ps1" -Port $Port -File $image -Mode32
+    if ($LASTEXITCODE) { throw 'Probe upload failed' }
+    $log = ('run /HELLO.ELF','halt' | & pwsh -NoProfile -File "$root/scripts/boot.ps1" -Port $Port -Attach) -join "`n"
+    Write-Output $log
+    if ($LASTEXITCODE -or !$log.Replace("`r","").Contains("i386 write OK`nExit 37`n")) {
+      throw 'XilianOS i386 probe failed'
+    }
+    Write-Output 'XILIANOS I386 WRITE EXIT PASS'
+  } finally {
+    Pop-Location
+  }
+}

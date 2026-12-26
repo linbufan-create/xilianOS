@@ -41,6 +41,7 @@ Commands take at most 63 printable ASCII characters including the command itself
 | run :libc | Run the bundled C main, heap and printf example |
 | run :libc / | Enumerate up to 128 directory entries with readdir |
 | run :libc /TEST.TXT | Show size and read position, seek back to verify the first byte and report the end offset |
+| run :idt | Check programmable gates, nesting and system calls on an IDT-capable FPGA |
 | run :int80 | Check INT 80h register preservation, errors, heap and exit (expected status 42) |
 | run :sys | Check the heap, output and error returns, then deliberately exit with 42 |
 | run :sys - | Read one line from stdin and echo it |
@@ -108,7 +109,7 @@ beyond mount policy and descriptor mode. Only run trusted applications.
 
 Only run trusted code. Applications share SDRAM and hardware access with the kernel.
 Applications can use the original call gate or INT 80h with a matching FPGA and kernel.
-Linux binaries still need a port. XilianOS has its own entry convention and file records. There is no process isolation or timeout.
+Most Linux binaries still need a port. XilianOS has its own entry convention and file records. There is no process isolation or timeout.
 A fault or HLT returns to the ROM, and a hung app may require a board reset.
 
 If the board boots v0.2 from flash, attach and issue `halt` first. Then use the
@@ -206,9 +207,33 @@ The [headers](libc/include/) define the supported subset.
 
 ## System calls on the compact core
 
+### Programmable IDT
+
+The [kernel](kernel/idt.c) checks for 0x80 at port 0x99 and version 1 at
+0x9A. Before an ELF launch it loads a 256-entry table with LIDT (limit 2047).
+After return or exit it disables all gates and reloads the kernel table.
+Older INT 80h bitstreams keep using the fixed gate at 0x400.
+
+`run :idt` temporarily enables additional gates for the [test ELF](apps/idtcheck.c).
+It reads SIDT, nests INT 81h inside INT3, exercises both INTO paths and INT FFh,
+then writes and exits through INT 80h. Normal launches install only the syscall
+gate. An absent gate faults to ROM. Start both checks at XL32 READY.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Idt
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
+```
+
+Optional `-LinuxProbe` needs WSL Ubuntu with GNU as, ld and i386 execution.
+It links a [standalone static ELF](tests/linux_i386.s) at segment base 0x100000.
+Linux runs the file first, then XilianOS runs the same bytes as HELLO.ELF on a
+synthetic FAT32 disk. Both must print `i386 write OK` and exit with 37.
+This tests only write and exit. It bypasses libc and the process entry stack.
+XilianOS uses its own application entry, address range and file structures.
+
 ### INT 80h
 
-With Xilian-32 [6159da7](https://github.com/linbufan-create/xilian32/tree/6159da7633f30e8effb73c8b45b8e880ff183351)
+With Xilian-32 [8310258](https://github.com/linbufan-create/xilian32/tree/8310258ef0ec74837566d41ba0f2ed94f919a123)
 and this kernel, `run :int80` tests the actual `CD 80` opcode. It prints
 `INT 80h OK`, writes to stderr, checks brk and deliberately exits with 42.
 Use `run :int80 -` for serial input or `run :int80 /ram/note` for a file.
@@ -226,8 +251,8 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Int80
 pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Int80
 ```
 
-During an ELF launch [app.c](kernel/app.c) installs the flat interrupt gate at
-0x400 and clears its present bit on return. The CPU saves EIP, CS and arithmetic
+During an ELF launch [app.c](kernel/app.c) enables the INT 80h syscall
+gate until the application exits. The CPU saves EIP, CS and arithmetic
 flags on the application stack. The handler preserves ECX and EDX, switches
 to the kernel stack through the existing dispatcher, then returns by IRETD.
 Exit discards the application stack. Both entry paths share all 12 calls.
@@ -310,7 +335,7 @@ int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
 ## Build and upload
 
 Use PowerShell 7, NASM, Clang, GNU ar, objcopy, objdump and LLD (or Windows rust-lld).
-Use [Xilian-32 at 6159da7](https://github.com/linbufan-create/xilian32/tree/6159da7633f30e8effb73c8b45b8e880ff183351).
+Use [Xilian-32 at 8310258](https://github.com/linbufan-create/xilian32/tree/8310258ef0ec74837566d41ba0f2ed94f919a123).
 Scripts default to C:\Tools\x86_cpu_from_scratch. Pass -Hardware with a different checkout if needed.
 The first build downloads [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) into
 build/ff16.zip. [The preparation script](scripts/fatfs.ps1) checks SHA-256 before extracting,

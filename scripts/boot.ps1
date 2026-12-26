@@ -5,6 +5,7 @@ param(
   [switch]$Attach,
   [switch]$Test,
   [switch]$Int80,
+  [switch]$Idt,
   [switch]$CheckSD
 )
 $ErrorActionPreference = 'Stop'
@@ -103,7 +104,10 @@ try {
     Assert-XosReply 'cat' 'Usage: cat PATH'
     Assert-XosReply 'run' 'Usage: run PATH [ARG ...] (max 8 words)'
     Assert-XosReply 'run :libc' "Xilian libc: 11 characters`r`nExit 0"
-    if ($Int80) {
+    if ($Idt) {
+      Assert-XosReply 'run :idt' "IDT OK: INT3 INTO 80 81 FF`r`nExit 0"
+    }
+    if ($Int80 -or $Idt) {
       Assert-XosReply 'run :int80' "INT 80h OK`r`nstderr`r`nbrk OK`r`nExit 42"
     }
     Assert-XosReply 'run :sys' "stderr`r`nbrk OK`r`nExit 42"

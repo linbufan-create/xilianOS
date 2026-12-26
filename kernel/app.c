@@ -2,6 +2,7 @@
 // Trusted programs share the machine with the kernel. No MMU or privilege isolation.
 #include "tn20.h"
 #include "app.h"
+#include "idt.h"
 #include "syscall.h"
 #include "elf32.h"
 #include "fs.h"
@@ -13,6 +14,10 @@ static const uint8_t demo[] = {
 
 static const uint8_t libdemo[] = {
 #include "../build/libdemo.inc"
+};
+
+static const uint8_t idtcheck[] = {
+#include "../build/idtcheck.inc"
 };
 
 static const uint8_t intcheck[] = {
@@ -164,11 +169,18 @@ void run_app(char *args) {
     tn20_puts("Kernel too large for ELF staging\r\n");
     return;
   }
-  int int80 = tn20_in(0x99) == 0x80;
+  int probe = named(argv[0], ":idt");
   const uint8_t *image = demo;
   uint32_t size = sizeof demo;
-  if (named(argv[0], ":int80")) {
-    if (!int80) {
+  if (probe) {
+    if (!idt_available()) {
+      tn20_puts("Programmable IDT unavailable on this bitstream\r\n");
+      return;
+    }
+    image = idtcheck;
+    size = sizeof idtcheck;
+  } else if (named(argv[0], ":int80")) {
+    if (tn20_in(0x99) != 0x80) {
       tn20_puts("INT 80h unavailable on this bitstream\r\n");
       return;
     }
@@ -194,16 +206,9 @@ void run_app(char *args) {
   }
   at_line_start = 1;
   syscall_begin(end);
-  // Compact XL33 uses a fixed IDT base of zero. Publish the present bit last.
-  volatile uint32_t *gate = (volatile uint32_t *)0x400;
-  if (int80) {
-    uintptr_t target = (uintptr_t)int80_entry;
-    gate[1] = 0;
-    gate[0] = 0x00080000u | (target & 0xffffu);
-    gate[1] = (target & 0xffff0000u) | 0x8e00u;
-  }
+  idt_begin(int80_entry, probe);
   int status = app_enter(entry, argc, argv, &api);
-  if (int80) gate[1] = 0;
+  idt_end();
   fs_cleanup();
   show_status(status);
 }
