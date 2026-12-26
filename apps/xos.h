@@ -9,6 +9,7 @@
 struct xos_api {
   uint32_t version;
   void (*puts)(const char *text);
+  void (*gate)(void);
 };
 
 int xos_main(int argc, const char *const argv[], const struct xos_api *os);

@@ -56,16 +56,16 @@ static int mount_card(int report) {
   int rc = sd_init();
   if (rc) {
     if (rc != 1) sd_release();
-    tn20_puts("SD unavailable\r\n");
+    if (report >= 0) tn20_puts("SD unavailable\r\n");
     return 0;
   }
   if (sd_read_block(0, mbr)) {
-    tn20_puts("SD read failed\r\n");
+    if (report >= 0) tn20_puts("SD read failed\r\n");
     return 0;
   }
-  if (report) tn20_puts("SD LBA0: 512 bytes, CRC OK (read only)\r\n");
+  if (report > 0) tn20_puts("SD LBA0: 512 bytes, CRC OK (read only)\r\n");
   if (mbr[510] != 0x55 || mbr[511] != 0xaa) {
-    tn20_puts("Invalid boot signature\r\n");
+    if (report >= 0) tn20_puts("Invalid boot signature\r\n");
     return 0;
   }
   budget = 256;
@@ -80,11 +80,11 @@ static int mount_card(int report) {
     if ((!raw && !base) || !span || span - 1 > UINT32_MAX - base) continue;
     FRESULT r = f_mount(&volume, "", 1);
     if (r == FR_DISK_ERR) {
-      tn20_puts("Volume read failed\r\n");
+      if (report >= 0) tn20_puts("Volume read failed\r\n");
       return 0;
     }
     if (r != FR_OK || volume.fs_type != FS_FAT32 || volume.volbase != 0) continue;
-    if (report) {
+    if (report > 0) {
       if (raw) tn20_puts("Superfloppy");
       else {
         tn20_puts("MBR p");
@@ -98,7 +98,7 @@ static int mount_card(int report) {
     }
     return 1;
   }
-  tn20_puts("No supported FAT32 volume\r\n");
+  if (report >= 0) tn20_puts("No supported FAT32 volume\r\n");
   return 0;
 }
 
@@ -198,4 +198,49 @@ int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size
     return 0;
   }
   return 1;
+}
+
+// All open descriptions share one mount. Remounting invalidates FatFs objects.
+static FIL files[4];
+static uint8_t in_use[4];
+static unsigned open_count;
+
+int fs_active(unsigned fd) {
+  return fd >= 3 && fd < 7 && in_use[fd - 3];
+}
+
+int fs_open(const char *path) {
+  unsigned fd = 3;
+  while (fs_active(fd)) ++fd;
+  if (fd == 7) return -24;
+  if (!open_count && !mount_card(-1)) return -5;
+  budget = 256;
+  FRESULT r = f_open(&files[fd - 3], path, FA_READ);
+  if (r == FR_NO_FILE || r == FR_NO_PATH) return -2;
+  if (r == FR_INVALID_NAME) return -22;
+  if (r != FR_OK) return -5;
+  in_use[fd - 3] = 1;
+  ++open_count;
+  return (int)fd;
+}
+
+int fs_read(unsigned fd, void *buf, unsigned count) {
+  if (!fs_active(fd)) return -9;
+  if (count > 4096) count = 4096;
+  budget = 64;
+  UINT got = 0;
+  FRESULT r = f_read(&files[fd - 3], buf, count, &got);
+  return r == FR_OK || got ? (int)got : -5;
+}
+
+int fs_close(unsigned fd) {
+  if (!fs_active(fd)) return -9;
+  in_use[fd - 3] = 0;
+  --open_count;
+  return f_close(&files[fd - 3]) == FR_OK ? 0 : -5;
+}
+
+void fs_cleanup(void) {
+  for (unsigned fd = 3; fd < 7; ++fd)
+    if (fs_active(fd)) fs_close(fd);
 }

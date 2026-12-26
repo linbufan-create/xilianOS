@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Single active application. No hardware isolation on this CPU.
+#include "syscall.h"
+#include "elf32.h"
+#include "fs.h"
+#include "tn20.h"
+#include "../apps/syscall.h"
+#include <string.h>
+
+static uint32_t heap_base, heap_end;
+// A variable-index bit mask can compile to BT, absent on the compact core.
+static uint8_t closed[3];
+static char line[64];
+static unsigned pos, used;
+
+void syscall_begin(uint32_t end) {
+  heap_base = heap_end = (end + 15u) & ~15u;
+  memset(closed, 0, sizeof closed);
+  pos = used = 0;
+}
+
+static int valid(uint32_t p, unsigned n) {
+  if (!n) return 1;
+  if (p < APP_BASE || p >= 0x7f0000u) return 0;
+  if (p >= APP_LIMIT) return n <= 0x7f0000u - p;
+  return p < heap_end && n <= heap_end - p;
+}
+
+static int input(char *buf, unsigned count) {
+  if (pos == used) {
+    pos = used = 0;
+    tn20_puts("\036read> ");
+    for (;;) {
+      int c = tn20_getc();
+      if (!used && c == 4) return 0;
+      if (c == '\r' || c == '\n') break;
+      if (used < sizeof line - 1) line[used++] = (char)c;
+    }
+    line[used++] = '\n';
+  }
+  if (count > used - pos) count = used - pos;
+  memcpy(buf, line + pos, count);
+  pos += count;
+  return (int)count;
+}
+
+// exit is handled directly in the gate to abandon the entire application stack.
+int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c) {
+  switch (nr) {
+    case XOS_BRK:
+      if (a >= heap_base && a <= APP_LIMIT) {
+        if (a > heap_end) memset((void *)heap_end, 0, a - heap_end);
+        heap_end = a;
+      }
+      return (int)heap_end;
+    case XOS_OPEN:
+      if (b) return -30; // EROFS
+      for (unsigned i = 0; i < 256; ++i) {
+        if (!valid(a + i, 1)) return -14;
+        if (!((const char *)a)[i]) return i ? fs_open((const char *)a) : -2;
+      }
+      return -36;
+    case XOS_CLOSE:
+      if (a >= 3) return fs_close(a);
+      if (closed[a]) return -9;
+      closed[a] = 1;
+      return 0;
+    case XOS_WRITE:
+    case XOS_READ:
+      if (a < 3 && closed[a]) return -9;
+      if (nr == XOS_WRITE && a != 1 && a != 2) return -9;
+      if (nr == XOS_READ && a && !fs_active(a)) return -9;
+      if (!valid(b, c)) return -14;
+      if (!c) return 0;
+      if (nr == XOS_READ)
+        return a ? fs_read(a, (void *)b, c) : input((char *)b, c);
+      console_write((const char *)b, c);
+      return (int)c;
+    default: return -38;
+  }
+}

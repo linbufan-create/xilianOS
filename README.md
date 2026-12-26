@@ -28,6 +28,9 @@ Commands take at most 63 printable ASCII characters including the command itself
 | ls /DOCS | List a directory, showing file sizes in bytes and available short aliases |
 | cat /DOCS/README.TXT | Print text from a file |
 | run :demo World | Load and call the bundled ELF32 demo |
+| run :sys | Check the heap, output and error returns, then deliberately exit with 42 |
+| run :sys - | Read one line from stdin and echo it |
+| run :sys /TEST.TXT | Check independent file offsets, close and descriptor reuse without printing file data |
 | run /HELLO.ELF World | Load an executable from FAT32 and return to the shell |
 | put TEXT | Replace the volatile RAM note (up to 59 characters) |
 | get | Display the note |
@@ -45,7 +48,8 @@ For listing and text display a 256-sector read budget bounds work on damaged med
 ## ELF32 applications
 
 Only run trusted code. Applications share SDRAM and hardware access with the kernel.
-There are no Linux syscalls, process protection, dynamic linker, or execution timeout.
+Applications use the XilianOS call gate described below. Linux binaries that use
+int 0x80, dynamic linking or libc need a port. There is no process isolation or timeout.
 A fault or HLT returns to the ROM, and a hung app may require a board reset.
 
 If the board boots v0.2 from flash, attach and issue `halt` first. Then use the
@@ -79,12 +83,70 @@ readelf -h -l build/MYAPP.ELF
   and a file-backed executable entry before copying any segment. It clears BSS
   on each launch. PT_DYNAMIC, PT_INTERP and PT_TLS are unsupported.
 - The kernel ends before 0x40000. Files stage at 0x40000..0x5ffff. The application
-  region is [0x100000, 0x780000), with a downward stack from 0x7f0000.
+  region is [0x100000, 0x780000), with a downward stack from 0x7eff00.
+  The next 256 bytes hold argv and argument strings.
   The kernel retains the top 64 KiB. These are conventions, not hardware guards.
   ELF reads have a separate 512-sector budget after open.
 - The implementation uses [xv6 format definitions](third_party/xv6/README.md).
   References include the [ELF program header specification](https://gabi.xinuos.com/elf/07-pheader.html)
   and [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
+
+## System calls on the compact core
+
+Include [apps/syscall.h](apps/syscall.h) and pass the API pointer from xos_main.
+The original v1 fields remain at the same offsets. Applications using the appended
+gate require a kernel built with this extension. The earlier ELF-only build cannot
+provide it. The gate is an ordinary indirect call on this CPU. It switches back to
+the kernel stack without a hardware privilege transition. Only run trusted programs.
+
+The [Linux i386 numbers](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)
+and [register convention](https://man7.org/linux/man-pages/man2/syscall.2.html)
+inform this subset. EAX carries the number and then the result. EBX, ECX and EDX
+hold up to three arguments. Errors are negative errno values, with raw brk semantics.
+
+| Number | Wrapper (after the API pointer) | XilianOS behavior |
+| --- | --- | --- |
+| 1 | xos_exit(status) | Discard the app stack, close files, show signed status and resume the shell |
+| 3 | xos_read(fd, buf, count) | Read a line on 0 or up to 4096 bytes per file read. Returns bytes read, 0 at EOF |
+| 4 | xos_write(fd, buf, count) | Write text on 1 or 2 to the same UART. Returns input bytes consumed |
+| 5 | xos_open(path, flags) | Flags must be 0. Each successful read-only FAT32 open gets an independent offset and fd 3 through 6 |
+| 6 | xos_close(fd) | Close a descriptor. Slots 0 through 2 stay reserved even after close |
+| 45 | xos_brk(address) | Return the resulting break. Pass 0 to query. Invalid requests return the old break |
+
+The [break](https://man7.org/linux/man-pages/man2/brk.2.html) starts at the
+16-byte aligned end of the highest loaded segment, including BSS. The maximum
+is 0x780000. Growing the heap zeroes new bytes. Pointers must fit within the
+application image/heap or the application stack and argument region. Checks
+on syscall buffers cannot protect memory against direct machine instructions.
+Both normal return and explicit exit release files before the next application.
+
+Stdin accepts up to 63 printable ASCII characters plus newline. Short reads
+preserve the unused suffix. The terminal handles the 0x1e-prefixed read prompt
+and sends EOT on redirected input exhaustion. Console output drops CR, translates
+LF to CRLF and replaces 0x1e with a question mark to protect terminal framing.
+Use a loop for file reads and handle short transfers. There is no SD write path.
+
+Common errors include -2 (missing file), -5 (I/O), -9 (invalid descriptor),
+-14 (bad buffer), -22 (invalid name), -24 (descriptor limit), -30 (unsupported
+open flags), -36 (path too long) and -38 (unknown call). See the
+[example and self-test](apps/syscheck.c) and [dispatcher](kernel/syscall.c).
+
+```c
+#include "syscall.h"
+
+int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
+  if (argc != 2) return 1;
+  int fd = xos_open(os, argv[1], 0);
+  if (fd < 0) return fd;
+  char buf[128];
+  int n;
+  while ((n = xos_read(os, fd, buf, sizeof buf)) > 0) {
+    if (xos_write(os, 1, buf, n) != n) xos_exit(os, 2);
+  }
+  xos_close(os, fd);
+  return n;
+}
+```
 
 ## Build and upload
 
@@ -139,7 +201,10 @@ pwsh -NoProfile -File tests/board.ps1 -Port COM4
 file with CRLF across clusters, prompt-like text, control bytes, an empty file,
 a missing path and an injected sector failure. Both tests finish in the loader.
 Reset to run the embedded kernel again.
-The board fixture also loads two separately linked ELF files, checks a negative exit
-status and repeated launches, and rejects invalid and unreadable files. These are
+The board fixture also loads three separately linked ELF files, checks a negative exit
+status and repeated launches, and rejects invalid and unreadable files. It runs
+SYSCHECK.ELF from the fixture to read another file across a cluster boundary.
+It checks descriptor exhaustion, exit cleanup, stdin echo, missing files and
+injected I/O errors. These are
 synthetic FAT32 sectors on the actual CPU. Run `pwsh -NoProfile -File tests/elf32.ps1`
 with host GCC for independent header mutations and segment-copy checks.

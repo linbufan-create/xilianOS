@@ -14,6 +14,13 @@ if (!$Attach) {
   if ($LASTEXITCODE) { throw 'Upload failed' }
 }
 $uart = [IO.Ports.SerialPort]::new($Port,562500,'None',8,'One')
+function Read-XosLine([string]$Label) {
+  if (![Console]::IsInputRedirected) { return (Read-Host $Label) }
+  # Read-Host can return endless empty lines at the end of a pipeline.
+  $text = [Console]::ReadLine()
+  if ($null -ne $text -and $Label -eq 'xos>') { Write-Host $text }
+  return $text
+}
 function Invoke-XosCommand([string]$Line) {
   # Pace the short UART FIFO, especially for pasted text.
   foreach ($ch in $Line.ToCharArray()) {
@@ -25,9 +32,29 @@ function Invoke-XosCommand([string]$Line) {
     return $uart.ReadTo("XL32 READY`r`n").Trim()
   }
   if ($uart.ReadTo("`r`n") -cne '') { throw 'Unexpected command prefix' }
-  $prompt = [char]30 + "xos> "
-  if (!$Line) { return $uart.ReadTo($prompt) }
-  return $uart.ReadTo("`r`n$prompt")
+  $reply = ''
+  while ($true) {
+    $reply += $uart.ReadTo([string][char]30)
+    $kind = $uart.ReadTo('> ')
+    if ($kind -ceq 'xos') { return ($reply -creplace "\r\n$", '') }
+    if ($kind -cne 'read') { throw "Unexpected prompt: $kind" }
+    if ($reply) { Write-Host -NoNewline $reply; $reply = '' }
+    do {
+      $inputLine = Read-XosLine 'stdin'
+      if ($null -eq $inputLine) { break }
+      if ($inputLine.Length -le 63 -and $inputLine -cnotmatch '[^ -~]') { break }
+      Write-Warning 'Expected up to 63 printable ASCII characters'
+    } while ($true)
+    if ($null -eq $inputLine) {
+      $uart.Write([string][char]4)
+      continue
+    }
+    foreach ($ch in $inputLine.ToCharArray()) {
+      $uart.Write([string]$ch)
+      Start-Sleep -Milliseconds 2
+    }
+    $uart.Write("`r")
+  }
 }
 function Assert-XosReply([string]$Line, [string]$Expected) {
   $reply = Invoke-XosCommand $Line
@@ -60,6 +87,7 @@ try {
     Assert-XosReply 'invalid' 'Unknown command'
     Assert-XosReply 'cat' 'Usage: cat PATH'
     Assert-XosReply 'run' 'Usage: run PATH [ARG ...] (max 8 words)'
+    Assert-XosReply 'run :sys' "stderr`r`nbrk OK`r`nExit 42"
     Assert-XosReply 'run :demo test' "Hello from ELF32 test`r`nExit 0"
     Assert-XosReply 'run :demo "two words"' "Hello from ELF32 two words`r`nExit 0"
     Assert-XosReply 'get' 'xos> test'
@@ -81,7 +109,8 @@ try {
   } else {
     Write-Host 'Type help for commands. Ctrl+C detaches.'
     while ($true) {
-      $line = Read-Host 'xos>'
+      $line = Read-XosLine 'xos>'
+      if ($null -eq $line) { break }
       if ($line -cmatch '[^ -~]') { Write-Warning 'Printable ASCII only'; continue }
       Write-Output (Invoke-XosCommand $line)
       if ($line -ceq 'halt') { break }

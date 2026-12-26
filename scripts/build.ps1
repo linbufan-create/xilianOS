@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 & "$PSScriptRoot/fatfs.ps1"
 & "$root/scripts/demo.ps1"
-$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/elf32.c", "$root/kernel/fs.c",
+& "$root/scripts/demo.ps1" -SysTest
+$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c", "$root/kernel/fs.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
 if (!$image -or !(Test-Path -LiteralPath $image)) { throw 'No kernel image' }

@@ -1,8 +1,11 @@
 # Preserve the demo as an ELF, including both program headers.
-param([switch]$StatusTest)
+param([switch]$StatusTest, [switch]$SysTest)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-if ($StatusTest) {
+if ($SysTest) {
+  $elf = & "$PSScriptRoot/build_app.ps1" -Source "$root/apps/syscheck.c" -Output "$root/build/SYSCHECK.ELF"
+  $name = 'syscheck'
+} elseif ($StatusTest) {
   $elf = & "$PSScriptRoot/build_app.ps1" -Source "$root/tests/status.c" -Output "$root/build/STATUS.ELF"
   $name = 'status'
 } else {

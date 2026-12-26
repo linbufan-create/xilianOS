@@ -2,12 +2,17 @@
 // Trusted programs share the machine with the kernel. No MMU or trap handler.
 #include "tn20.h"
 #include "app.h"
+#include "syscall.h"
 #include "elf32.h"
 #include "fs.h"
 #include "../apps/xos.h"
 
 static const uint8_t demo[] = {
 #include "../build/demo.inc"
+};
+
+static const uint8_t syscheck[] = {
+#include "../build/syscheck.inc"
 };
 
 extern uint8_t __bss_end[];
@@ -19,19 +24,44 @@ extern int app_enter(uint32_t entry, int argc, const char **argv, const struct x
 // restore the callee-saved registers even when the app uses the full register set.
 __asm__(
   ".text\n"
+  ".bss\n"
+  ".balign 4\n"
+  "kernel_sp: .long 0\n"
+  ".text\n"
+  ".global syscall_gate\n"
+  "syscall_gate:\n"
+  "  cmpl $1, %eax\n"
+  "  jne 1f\n"
+  "  movl %ebx, %eax\n"
+  "  jmp app_done\n"
+  "1:\n"
+  "  pushl %ebp\n"
+  "  movl %esp, %ebp\n"
+  "  movl kernel_sp, %esp\n"
+  "  subl $12, %esp\n"
+  "  pushl %edx\n"
+  "  pushl %ecx\n"
+  "  pushl %ebx\n"
+  "  pushl %eax\n"
+  "  call syscall_dispatch\n"
+  "  movl %ebp, %esp\n"
+  "  popl %ebp\n"
+  "  ret\n"
   "app_enter:\n"
   "  pushl %ebp\n"
   "  pushl %ebx\n"
   "  pushl %esi\n"
   "  pushl %edi\n"
   "  movl %esp, %edx\n"
-  "  movl $0x7f0000, %esp\n"
+  "  movl %esp, kernel_sp\n"
+  "  movl $0x7eff00, %esp\n"
   "  pushl %edx\n"
   "  pushl 32(%edx)\n"
   "  pushl 28(%edx)\n"
   "  pushl 24(%edx)\n"
   "  call *20(%edx)\n"
-  "  movl 12(%esp), %esp\n"
+  "app_done:\n"
+  "  movl kernel_sp, %esp\n"
   "  popl %edi\n"
   "  popl %esi\n"
   "  popl %ebx\n"
@@ -40,8 +70,8 @@ __asm__(
 );
 
 static int at_line_start;
-static void app_puts(const char *text) {
-  while (*text) {
+void console_write(const char *text, unsigned count) {
+  while (count--) {
     char c = *text++;
     if (c == '\r') continue;
     if (c == '\n') tn20_putc('\r');
@@ -50,7 +80,11 @@ static void app_puts(const char *text) {
   }
 }
 
-static const struct xos_api api = {XOS_ABI_VERSION, app_puts};
+static void app_puts(const char *text) {
+  while (*text) console_write(text++, 1);
+}
+
+static const struct xos_api api = {XOS_ABI_VERSION, app_puts, syscall_gate};
 
 static void show_status(int status) {
   if (!at_line_start) tn20_puts("\r\n");
@@ -92,8 +126,15 @@ static int split(char *p, const char **argv) {
 }
 
 void run_app(char *args) {
-  const char *argv[9];
-  int argc = split(args, argv);
+  // Place argv and strings in the reserved top 256 bytes of the app stack.
+  const char **argv = (const char **)0x7eff00;
+  char *copy = (char *)0x7eff40;
+  unsigned i = 0;
+  do {
+    if (i == 64) return;
+    copy[i] = args[i];
+  } while (args[i++]);
+  int argc = split(copy, argv);
   if (argc <= 0 || !*argv[0]) {
     tn20_puts("Usage: run PATH [ARG ...] (max 8 words)\r\n");
     return;
@@ -106,18 +147,25 @@ void run_app(char *args) {
   uint32_t size = sizeof demo;
   const char *a = argv[0], *b = ":demo";
   while (*a && *a == *b) { ++a; ++b; }
-  if (*a || *b) {
+  if (argv[0][0] == ':' && argv[0][1] == 's' && argv[0][2] == 'y' &&
+      argv[0][3] == 's' && !argv[0][4]) {
+    image = syscheck;
+    size = sizeof syscheck;
+  } else if (*a || *b) {
     uint8_t *buffer = (uint8_t *)FILE_BASE;
     if (!fs_read_image(argv[0], buffer, ELF_FILE_LIMIT, &size)) return;
     image = buffer;
   }
-  uint32_t entry;
-  const char *error = elf32_load(image, size, (uint8_t *)APP_BASE, &entry);
+  uint32_t entry, end;
+  const char *error = elf32_load(image, size, (uint8_t *)APP_BASE, &entry, &end);
   if (error) {
     tn20_puts(error);
     tn20_puts("\r\n");
     return;
   }
   at_line_start = 1;
-  show_status(app_enter(entry, argc, argv, &api));
+  syscall_begin(end);
+  int status = app_enter(entry, argc, argv, &api);
+  fs_cleanup();
+  show_status(status);
 }

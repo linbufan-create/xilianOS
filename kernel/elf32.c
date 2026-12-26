@@ -15,7 +15,7 @@ enum { ET_EXEC = 2, EM_386 = 3, PT_DYNAMIC = 2, PT_INTERP = 3, PT_TLS = 7 };
 enum { MAX_PHDRS = 16 };
 
 const char *elf32_load(const uint8_t *image, uint32_t size, uint8_t *arena,
-                       uint32_t *entry) {
+                       uint32_t *entry, uint32_t *end) {
   struct elfhdr h;
   struct proghdr ph[MAX_PHDRS];
   *entry = 0;
@@ -61,5 +61,6 @@ const char *elf32_load(const uint8_t *image, uint32_t size, uint8_t *arena,
     memset(dest + p->filesz, 0, p->memsz - p->filesz);
   }
   *entry = h.entry;
+  *end = next;
   return 0;
 }
