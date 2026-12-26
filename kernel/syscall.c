@@ -53,11 +53,24 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c) {
         heap_end = a;
       }
       return (int)heap_end;
+    case XOS_LSEEK:
+      if (a < 3) return closed[a] ? -9 : -29;
+      return fs_lseek(a, (int)b, c);
+    case XOS_GETDENTS:
+      if (c < sizeof(struct xos_dirent)) return -22;
+      if (!valid(b, sizeof(struct xos_dirent))) return -14;
+      return fs_getdents(a, (struct xos_dirent *)b);
+    case XOS_STAT:
     case XOS_OPEN:
-      if (b) return -30; // EROFS
+      if (nr == XOS_STAT && !valid(b, sizeof(struct xos_stat))) return -14;
+      if (nr == XOS_OPEN && b && b != XOS_O_DIRECTORY) return -30;
       for (unsigned i = 0; i < 256; ++i) {
         if (!valid(a + i, 1)) return -14;
-        if (!((const char *)a)[i]) return i ? fs_open((const char *)a) : -2;
+        if (!((const char *)a)[i]) {
+          if (!i) return -2;
+          if (nr == XOS_STAT) return fs_stat((const char *)a, (struct xos_stat *)b);
+          return fs_open((const char *)a, b == XOS_O_DIRECTORY);
+        }
       }
       return -36;
     case XOS_CLOSE:

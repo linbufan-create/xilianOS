@@ -28,6 +28,9 @@ Commands take at most 63 printable ASCII characters including the command itself
 | ls /DOCS | List a directory, showing file sizes in bytes and available short aliases |
 | cat /DOCS/README.TXT | Print text from a file |
 | run :demo World | Load and call the bundled ELF32 demo |
+| run :libc | Run the bundled C main, heap and printf example |
+| run :libc / | Enumerate up to 128 directory entries with readdir |
+| run :libc /TEST.TXT | Show size and read position, seek back to verify the first byte and report the end offset |
 | run :sys | Check the heap, output and error returns, then deliberately exit with 42 |
 | run :sys - | Read one line from stdin and echo it |
 | run :sys /TEST.TXT | Check independent file offsets, close and descriptor reuse without printing file data |
@@ -49,7 +52,7 @@ For listing and text display a 256-sector read budget bounds work on damaged med
 
 Only run trusted code. Applications share SDRAM and hardware access with the kernel.
 Applications use the XilianOS call gate described below. Linux binaries that use
-int 0x80, dynamic linking or libc need a port. There is no process isolation or timeout.
+int 0x80, dynamic linking or a Linux libc need a port. There is no process isolation or timeout.
 A fault or HLT returns to the ROM, and a hung app may require a board reset.
 
 If the board boots v0.2 from flash, attach and issue `halt` first. Then use the
@@ -91,6 +94,58 @@ readelf -h -l build/MYAPP.ELF
   References include the [ELF program header specification](https://gabi.xinuos.com/elf/07-pheader.html)
   and [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
 
+## Writing C applications with the bundled libc
+
+The [small static library](libc/) supplies a startup shim for ordinary C programs.
+Build [libdemo.c](apps/libdemo.c) or substitute your own source file.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -Libc -Source apps/libdemo.c -Output build/LIBC.ELF
+```
+
+The script builds libc.a with Clang and ar in an isolated build directory. LLD links
+the required functions into a standalone ELF32 file. No shared library is needed
+on the card. The bundled `run :libc` uses this same example without a card reader.
+Without `-Libc`, applications still supply their own xos_main.
+
+For example, this application reads one line from a FAT32 file passed as argv[1].
+Save it as first.c, build with `-Libc -Source first.c -Output build/FIRST.ELF`,
+copy the executable to the card and use `run /FIRST.ELF /TEST.TXT`.
+
+```c
+#include <stdio.h>
+#include <errno.h>
+
+int main(int argc, char **argv) {
+  if (argc != 2) return 1;
+  FILE *f = fopen(argv[1], "rb");
+  if (!f) return errno;
+  char line[96];
+  if (fgets(line, sizeof line, f)) printf("%s", line);
+  int error = ferror(f) ? errno : 0;
+  if (fclose(f) && !error) error = errno;
+  return error;
+}
+```
+
+The [headers](libc/include/) define the supported subset.
+
+- Streams are unbuffered. Use fopen with r or rb, fread, fgets, fgetc, ftell,
+  fseek, rewind, feof, ferror, clearerr and fclose. File input preserves CR and LF.
+  fwrite, fputs and formatted output target the console only.
+- printf, fprintf and snprintf support %d, %i, %u, %x, %X, %s, %c and %%,
+  decimal field widths up to 4096 and numeric zero padding. There is no precision,
+  length modifier or floating-point formatting.
+- open, read, write, close and lseek operate on descriptors. stat supplies size
+  and synthesized read-only mode bits. For directories use opendir, readdir and
+  closedir. Copy names before the next readdir on that stream. Set errno to zero
+  before reading to distinguish end of directory from an error on a null return.
+- The allocator uses 16-byte alignment, splits and coalesces free blocks and
+  releases the free tail with brk. Use malloc, calloc, realloc and free without
+  changing the break separately. Basic string and memory functions, exit and
+  single-task errno are included. Descriptor calls convert negative errors to
+  -1 and set errno. This is a freestanding subset for the XilianOS ABI.
+
 ## System calls on the compact core
 
 Include [apps/syscall.h](apps/syscall.h) and pass the API pointer from xos_main.
@@ -109,9 +164,19 @@ hold up to three arguments. Errors are negative errno values, with raw brk seman
 | 1 | xos_exit(status) | Discard the app stack, close files, show signed status and resume the shell |
 | 3 | xos_read(fd, buf, count) | Read a line on 0 or up to 4096 bytes per file read. Returns bytes read, 0 at EOF |
 | 4 | xos_write(fd, buf, count) | Write text on 1 or 2 to the same UART. Returns input bytes consumed |
-| 5 | xos_open(path, flags) | Flags must be 0. Each successful read-only FAT32 open gets an independent offset and fd 3 through 6 |
+| 5 | xos_open(path, flags) | Use 0 for a read-only file or XOS_O_DIRECTORY for a directory. Four shared slots (fd 3 through 6) have independent cursors |
 | 6 | xos_close(fd) | Close a descriptor. Slots 0 through 2 stay reserved even after close |
+| 19 | xos_lseek(fd, offset, whence) | Return the new signed 32-bit file position relative to start (0), current (1) or end (2) |
 | 45 | xos_brk(address) | Return the resulting break. Pass 0 to query. Invalid requests return the old break |
+| 106 | xos_stat(path, st) | Fill an XilianOS size/type record and return 0 |
+| 141 | xos_getdents(fd, ent) | Return one XilianOS directory record in bytes, or 0 at end |
+
+The [record layouts](apps/fileabi.h) are specific to XilianOS. Paths are at most
+255 bytes before the terminator. Seek past EOF is allowed. The next read returns
+zero until the cursor is moved back into the file. Actual FAT chain traversal
+is deferred until read and shares its 256-sector I/O budget. A distant seek on
+a large fragmented file can therefore succeed and the following read fail with
+EIO. A directory step has a 64-sector budget. All handles close at app exit.
 
 The [break](https://man7.org/linux/man-pages/man2/brk.2.html) starts at the
 16-byte aligned end of the highest loaded segment, including BSS. The maximum
@@ -150,7 +215,7 @@ int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
 
 ## Build and upload
 
-Use PowerShell 7, NASM, Clang, GNU objcopy/objdump and LLD (or Windows rust-lld).
+Use PowerShell 7, NASM, Clang, GNU ar, objcopy, objdump and LLD (or Windows rust-lld).
 Use [Xilian-32 at bbb75fb](https://github.com/linbufan-create/xilian32/tree/bbb75fb45aaaa21bdb29ac97f9669230d28ef9dd).
 Scripts default to C:\Tools\x86_cpu_from_scratch. Pass -Hardware with a different checkout if needed.
 The first build downloads [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) into
@@ -201,10 +266,12 @@ pwsh -NoProfile -File tests/board.ps1 -Port COM4
 file with CRLF across clusters, prompt-like text, control bytes, an empty file,
 a missing path and an injected sector failure. Both tests finish in the loader.
 Reset to run the embedded kernel again.
-The board fixture also loads three separately linked ELF files, checks a negative exit
+The board fixture also loads four separately linked ELF files, checks a negative exit
 status and repeated launches, and rejects invalid and unreadable files. It runs
 SYSCHECK.ELF from the fixture to read another file across a cluster boundary.
 It checks descriptor exhaustion, exit cleanup, stdin echo, missing files and
-injected I/O errors. These are
-synthetic FAT32 sectors on the actual CPU. Run `pwsh -NoProfile -File tests/elf32.ps1`
+injected I/O errors. [LIBTEST.ELF](tests/libc_check.c) checks formatted I/O, heap reuse,
+metadata, directory iteration, simultaneous handles, seeks across fragmented data,
+EOF, errors and read-only enforcement. On failure its exit code is the source line.
+These are synthetic FAT32 sectors on the actual CPU. Run `pwsh -NoProfile -File tests/elf32.ps1`
 with host GCC for independent header mutations and segment-copy checks.

@@ -87,6 +87,7 @@ try {
     Assert-XosReply 'invalid' 'Unknown command'
     Assert-XosReply 'cat' 'Usage: cat PATH'
     Assert-XosReply 'run' 'Usage: run PATH [ARG ...] (max 8 words)'
+    Assert-XosReply 'run :libc' "Xilian libc: 11 characters`r`nExit 0"
     Assert-XosReply 'run :sys' "stderr`r`nbrk OK`r`nExit 42"
     Assert-XosReply 'run :demo test' "Hello from ELF32 test`r`nExit 0"
     Assert-XosReply 'run :demo "two words"' "Hello from ELF32 two words`r`nExit 0"

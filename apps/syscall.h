@@ -2,9 +2,10 @@
 #ifndef XOS_SYSCALL_H
 #define XOS_SYSCALL_H
 #include "xos.h"
+#include "fileabi.h"
 
 enum { XOS_EXIT = 1, XOS_READ = 3, XOS_WRITE = 4, XOS_OPEN = 5,
-       XOS_CLOSE = 6, XOS_BRK = 45 };
+       XOS_CLOSE = 6, XOS_LSEEK = 19, XOS_BRK = 45, XOS_STAT = 106, XOS_GETDENTS = 141 };
 
 // i386 register convention, entered with a near call on the compact CPU.
 static inline int xos_call(const struct xos_api *os, int nr,
@@ -24,6 +25,15 @@ static inline int xos_open(const struct xos_api *os, const char *path, unsigned 
 }
 static inline int xos_close(const struct xos_api *os, int fd) {
   return xos_call(os, XOS_CLOSE, fd, 0, 0);
+}
+static inline int xos_lseek(const struct xos_api *os, int fd, int offset, int whence) {
+  return xos_call(os, XOS_LSEEK, fd, offset, whence);
+}
+static inline int xos_stat(const struct xos_api *os, const char *path, struct xos_stat *st) {
+  return xos_call(os, XOS_STAT, (uintptr_t)path, (uintptr_t)st, 0);
+}
+static inline int xos_getdents(const struct xos_api *os, int fd, struct xos_dirent *ent) {
+  return xos_call(os, XOS_GETDENTS, fd, (uintptr_t)ent, sizeof *ent);
 }
 static inline uintptr_t xos_brk(const struct xos_api *os, uintptr_t top) {
   return (uintptr_t)xos_call(os, XOS_BRK, top, 0, 0);

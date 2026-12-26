@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // One command owns the disk and FatFs work area until it closes its objects.
 #include "sd.h"
+#include <string.h>
 #include "../build/fatfs/ff.h"
 #include "../build/fatfs/diskio.h"
 #include "fs.h"
@@ -201,43 +202,113 @@ int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size
 }
 
 // All open descriptions share one mount. Remounting invalidates FatFs objects.
-static FIL files[4];
-static uint8_t in_use[4];
+struct handle {
+  unsigned type;
+  uint32_t pos;
+  union { FIL file; DIR dir; } obj;
+};
+
+static struct handle files[4];
 static unsigned open_count;
 
 int fs_active(unsigned fd) {
-  return fd >= 3 && fd < 7 && in_use[fd - 3];
+  return fd >= 3 && fd < 7 && files[fd - 3].type;
 }
 
-int fs_open(const char *path) {
+static int fs_error(FRESULT r) {
+  if (r == FR_NO_FILE || r == FR_NO_PATH) return -2;
+  if (r == FR_INVALID_NAME) return -22;
+  return -5;
+}
+
+int fs_stat(const char *path, struct xos_stat *st) {
+  if (!open_count && !mount_card(-1)) return -5;
+  if (path[0] == '/' && !path[1]) {
+    st->type = XOS_DT_DIR;
+    st->size = 0;
+    return 0;
+  }
+  FILINFO info;
+  budget = 256;
+  FRESULT r = f_stat(path, &info);
+  if (r != FR_OK) return fs_error(r);
+  st->type = (info.fattrib & AM_DIR) ? XOS_DT_DIR : XOS_DT_REG;
+  st->size = info.fsize;
+  return 0;
+}
+
+int fs_open(const char *path, int directory) {
   unsigned fd = 3;
   while (fs_active(fd)) ++fd;
   if (fd == 7) return -24;
-  if (!open_count && !mount_card(-1)) return -5;
+  struct xos_stat st;
+  int rc = fs_stat(path, &st);
+  if (rc) return rc;
+  if (directory && st.type != XOS_DT_DIR) return -20;
+  if (!directory && st.type == XOS_DT_DIR) return -21;
+  struct handle *h = &files[fd - 3];
   budget = 256;
-  FRESULT r = f_open(&files[fd - 3], path, FA_READ);
-  if (r == FR_NO_FILE || r == FR_NO_PATH) return -2;
-  if (r == FR_INVALID_NAME) return -22;
-  if (r != FR_OK) return -5;
-  in_use[fd - 3] = 1;
+  FRESULT r = directory ? f_opendir(&h->obj.dir, path) : f_open(&h->obj.file, path, FA_READ);
+  if (r != FR_OK) return fs_error(r);
+  h->type = st.type;
+  h->pos = 0;
   ++open_count;
   return (int)fd;
 }
 
+int fs_getdents(unsigned fd, struct xos_dirent *ent) {
+  if (!fs_active(fd)) return -9;
+  struct handle *h = &files[fd - 3];
+  if (h->type != XOS_DT_DIR) return -20;
+  FILINFO info;
+  budget = 64;
+  FRESULT r = f_readdir(&h->obj.dir, &info);
+  if (r != FR_OK) return fs_error(r);
+  if (!info.fname[0]) return 0;
+  memset(ent, 0, sizeof *ent);
+  ent->type = (info.fattrib & AM_DIR) ? XOS_DT_DIR : XOS_DT_REG;
+  for (unsigned i = 0; i + 1 < sizeof ent->name && info.fname[i]; ++i)
+    ent->name[i] = info.fname[i];
+  return sizeof *ent;
+}
+
+int fs_lseek(unsigned fd, int offset, unsigned whence) {
+  if (!fs_active(fd)) return -9;
+  struct handle *h = &files[fd - 3];
+  if (h->type != XOS_DT_REG) return -29;
+  if (whence > 2) return -22;
+  uint32_t start = whence == 0 ? 0 : whence == 1 ? h->pos : f_size(&h->obj.file);
+  if (offset < 0 && 0u - (uint32_t)offset > start) return -22;
+  uint32_t next = start + (uint32_t)offset;
+  if ((offset > 0 && next < start) || next > INT32_MAX) return -75;
+  // FatFs clips read-only seeks at EOF. Keep the logical position independently.
+  h->pos = next;
+  return (int)next;
+}
+
 int fs_read(unsigned fd, void *buf, unsigned count) {
   if (!fs_active(fd)) return -9;
+  struct handle *h = &files[fd - 3];
+  if (h->type != XOS_DT_REG) return -21;
+  FIL *file = &h->obj.file;
+  if (h->pos >= f_size(file)) return 0;
   if (count > 4096) count = 4096;
-  budget = 64;
+  budget = 256;
+  if (f_tell(file) != h->pos &&
+      (f_lseek(file, h->pos) != FR_OK || f_tell(file) != h->pos)) return -5;
   UINT got = 0;
-  FRESULT r = f_read(&files[fd - 3], buf, count, &got);
+  FRESULT r = f_read(file, buf, count, &got);
+  h->pos += got;
   return r == FR_OK || got ? (int)got : -5;
 }
 
 int fs_close(unsigned fd) {
   if (!fs_active(fd)) return -9;
-  in_use[fd - 3] = 0;
+  struct handle *h = &files[fd - 3];
+  FRESULT r = h->type == XOS_DT_DIR ? f_closedir(&h->obj.dir) : f_close(&h->obj.file);
+  h->type = 0;
   --open_count;
-  return f_close(&files[fd - 3]) == FR_OK ? 0 : -5;
+  return r == FR_OK ? 0 : -5;
 }
 
 void fs_cleanup(void) {

@@ -1,8 +1,14 @@
 # Preserve the demo as an ELF, including both program headers.
-param([switch]$StatusTest, [switch]$SysTest)
+param([switch]$StatusTest, [switch]$SysTest, [switch]$LibDemo, [switch]$LibTest)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-if ($SysTest) {
+if ($LibDemo) {
+  $elf = & "$PSScriptRoot/build_app.ps1" -Libc -Source "$root/apps/libdemo.c" -Output "$root/build/LIBC.ELF"
+  $name = 'libdemo'
+} elseif ($LibTest) {
+  $elf = & "$PSScriptRoot/build_app.ps1" -Libc -Source "$root/tests/libc_check.c" -Output "$root/build/LIBTEST.ELF"
+  $name = 'libtest'
+} elseif ($SysTest) {
   $elf = & "$PSScriptRoot/build_app.ps1" -Source "$root/apps/syscheck.c" -Output "$root/build/SYSCHECK.ELF"
   $name = 'syscheck'
 } elseif ($StatusTest) {

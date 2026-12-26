@@ -17,6 +17,10 @@ int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
   if (xos_write(os, 1, buf + 1023, 2) != -14 ||
       xos_read(os, 0, buf, 0) || xos_write(os, 1, buf, 0) ||
       xos_open(os, (const char *)1, 0) != -14) return 11;
+  if (xos_stat(os, "/", (struct xos_stat *)(buf + 1023)) != -14 ||
+      xos_getdents(os, 3, (struct xos_dirent *)(buf + 1020)) != -14 ||
+      xos_call(os, XOS_GETDENTS, 3, base, 1) != -22 ||
+      xos_lseek(os, 3, 0, 0) != -9) return 14;
   if (argc == 1) {
     if (xos_write(os, 2, "stderr\n", 7) != 7 ||
         xos_write(os, 1, "brk OK\n", 7) != 7) return 4;
