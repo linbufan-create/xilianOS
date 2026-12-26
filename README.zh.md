@@ -37,6 +37,8 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | run :libc / | 使用 readdir 枚举最多 128 个目录项 |
 | run :libc /TEST.TXT | 显示大小和读取位置，回退以验证首字节并报告结束偏移 |
 | linux PATH [ARGS] | 以 Linux i386 初始栈启动受信任的静态 ELF32 |
+| linux :files /ram | 在 RAMFS 上检查 Linux 文件描述符和目录记录 |
+| linux :files /sd/XOSTEST.TXT readonly | 只读检查卡上已有文件，不显示内容 |
 | linux :abi alpha "two words" | 在板上检查启动栈、寄存器、错误码和退出状态 |
 | run :idt | 在可编程 IDT 位流上检查中断门、陷阱门、嵌套和系统调用 |
 | run :int80 | 用 INT 80h 检查寄存器、错误码、堆和退出路径，预期退出码为 42 |
@@ -151,7 +153,32 @@ linux /sd/ABI.ELF alpha "two words"
 
 [初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。包含程序名在内最多 8 个参数。环境固定为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
 
-程序须为小端 i386 静态 ET_EXEC，所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接、TLS 或进程隔离。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。Linux 文件记录格式尚未接入，`stat`、`fstat`、`getdents` 等未支持的调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+程序须为小端 i386 静态 ET_EXEC，所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接、TLS 或进程隔离。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+
+### Linux i386 文件系统接口
+
+`linux` 使用[文件 ABI 适配层](kernel/linux_fs.c)，`run` 保留原生结构和文件描述符规则。下表中的编号来自 [Linux i386 系统调用表](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)。
+
+| 系统调用号 | 接口 | 行为 |
+| --- | --- | --- |
+| 3、4、5、6 | read、write、open、close | 每次启动恢复标准输入输出，打开文件时优先使用最低空闲编号 |
+| 19、140 | lseek、_llseek | 常规文件支持 SET、CUR、END，_llseek 写回 8 字节结果。位置仍限 0 至 INT32_MAX |
+| 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
+| 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
+| 141、220 | getdents、getdents64 | 按 4 或 8 字节对齐的变长记录，包含点目录、类型和下一项位置 |
+| 41、63、330 | dup、dup2、dup3 | 复制的描述符共享偏移和追加状态。独立 open 各有偏移 |
+| 55、221 | fcntl、fcntl64 | 支持 F_DUPFD、F_DUPFD_CLOEXEC、F_GETFD、F_SETFD、F_GETFL 和 F_SETFL 的追加标志 |
+
+每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。CLOEXEC 按描述符保存，目前没有 execve。RAMFS 文件在 unlink 后仍可通过已有描述符读写，最后一个打开实例关闭时回收数据。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
+
+目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
+
+[独立文件测试](tests/linux_files.c)在私有目录中以排他方式创建 stage2，测试成功后删除。常规内核可运行 `linux :files /ram`，成功时输出 `i386 files OK` 和 `Exit 0`。使用 `linux :files /sd/XOSTEST.TXT readonly` 仅检查已有文件的元数据、定位和读取。以下板级测试从 XL32 READY 开始，使用合成 FAT32 卷，不改写实卡。WSL Ubuntu 和开发板执行相同的 FILES.ELF。
+
+```powershell
+pwsh -NoProfile -File tests/linux_fs.ps1
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
+```
 
 ### 可编程 IDT
 

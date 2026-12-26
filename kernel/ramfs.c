@@ -18,7 +18,7 @@ static uint8_t pool[CAPACITY];
 #endif
 
 struct node {
-  unsigned parent, type, refs, size;
+  unsigned parent, type, refs, size, mode;
   char name[64];
   uint8_t map[BLOCKS];
 };
@@ -30,6 +30,7 @@ static unsigned allocated;
 static int lookup(const char *path, unsigned create, int exclusive) {
   unsigned parent = 0;
   nodes[0].type = XOS_DT_DIR;
+  nodes[0].mode = 0755;
   while (*path == '/') ++path;
   if (!*path) return exclusive ? -17 : 0;
   for (;;) {
@@ -56,6 +57,7 @@ static int lookup(const char *path, unsigned create, int exclusive) {
       struct node *p = nodes + empty;
       p->parent = parent;
       p->type = create;
+      p->mode = create == XOS_DT_DIR ? 0755 : 0644;
       memcpy(p->name, name, len);
       p->name[len] = 0;
       return empty;
@@ -118,8 +120,44 @@ static int ram_open(struct file *f, const char *path) {
   return 0;
 }
 
+// Native remove retains EBUSY. Linux unlink detaches an open file from
+// the namespace until the last independent open description is closed.
+int ram_unlink(const char *path) {
+  int i = lookup(path, 0, 0);
+  if (i < 0) return i;
+  if (nodes[i].type == XOS_DT_DIR) return -21;
+  if (!nodes[i].refs) return ram_remove(path, 0);
+  nodes[i].parent = NODES;
+  return 0;
+}
+
+int ram_identity(const char *path, struct file *file, unsigned *mode, unsigned *links) {
+  int i = file ? (int)((struct node *)file->object - nodes) : lookup(path, 0, 0);
+  if (i < 0) return i;
+  *mode = nodes[i].mode;
+  *links = nodes[i].parent == NODES ? 0 : 1;
+  return i + 1;
+}
+
+unsigned ram_parent(struct file *file) {
+  return ((struct node *)file->object)->parent + 1;
+}
+
+void ram_set_mode(struct file *file, unsigned mode) {
+  ((struct node *)file->object)->mode = mode & 0755;
+}
+
+static int ram_rewind(struct file *f) {
+  f->pos = 1;
+  return 0;
+}
+
 static int ram_close(struct file *f) {
-  --((struct node *)f->object)->refs;
+  struct node *p = f->object;
+  if (!--p->refs && p->parent == NODES) {
+    truncate_node(p);
+    p->type = 0;
+  }
   return 0;
 }
 
@@ -131,7 +169,10 @@ static int ram_next(struct file *f, struct xos_dirent *ent, struct listing *extr
     if (!p->type || nodes + p->parent != f->object) continue;
     ent->type = p->type;
     for (unsigned i = 0; p->name[i]; ++i) ent->name[i] = p->name[i];
-    if (extra) extra->size = p->size;
+    if (extra) {
+      extra->size = p->size;
+      extra->inode = f->pos;
+    }
     return sizeof *ent;
   }
   return 0;
@@ -184,5 +225,5 @@ static int ram_write(struct file *f, const void *buf, unsigned n) {
 
 const struct fs_ops ram_ops = {
   ram_stat, ram_open, ram_close, ram_size, ram_next, ram_read, ram_write,
-  ram_mkdir, ram_remove
+  ram_mkdir, ram_remove, ram_rewind
 };

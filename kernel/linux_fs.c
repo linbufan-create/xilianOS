@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Linux i386 wire layouts. Keep native VFS records and the four hardware-backed
+// VFS slots separate from per-process descriptor numbers and descriptor flags.
+#include "linux_fs.h"
+#include "vfs.h"
+#include <string.h>
+
+enum { FD_COUNT = 32, O_LARGEFILE = 0x8000, O_CLOEXEC = 0x80000 };
+struct descriptor { int raw; unsigned cloexec; };
+struct description {
+  unsigned flags, ino, parent, cookie, high_water;
+  int ready;
+  struct xos_dirent pending;
+  unsigned child;
+};
+static struct descriptor fds[FD_COUNT];
+static struct description open_files[7];
+
+void linux_fd_begin(void) {
+  memset(open_files, 0, sizeof open_files);
+  for (int i = 0; i < FD_COUNT; ++i)
+    fds[i] = (struct descriptor){i < 3 ? i : -1, 0};
+  open_files[1].flags = open_files[2].flags = XOS_O_WRONLY;
+}
+
+int linux_resolve(unsigned fd) {
+  return fd < FD_COUNT && fds[fd].raw >= 0 ? fds[fd].raw : -9;
+}
+
+static int free_fd(unsigned first) {
+  for (unsigned i = first; i < FD_COUNT; ++i)
+    if (fds[i].raw < 0) return (int)i;
+  return -24;
+}
+
+int linux_close(unsigned fd) {
+  int raw = linux_resolve(fd);
+  if (raw < 0) return raw;
+  fds[fd].raw = -1;
+  if (raw < 3) return 0;
+  for (unsigned i = 0; i < FD_COUNT; ++i)
+    if (fds[i].raw == raw) return 0;
+  return fs_close(raw);
+}
+
+static int copy_fd(int raw, unsigned dst, unsigned cloexec) {
+  if (fds[dst].raw >= 0) linux_close(dst);
+  fds[dst] = (struct descriptor){raw, cloexec};
+  return (int)dst;
+}
+
+int linux_dup(unsigned oldfd, unsigned newfd, unsigned flags, unsigned nr) {
+  if (nr == 330 && (oldfd == newfd || (flags & ~O_CLOEXEC))) return -22;
+  int raw = linux_resolve(oldfd);
+  if (raw < 0) return raw;
+  if (nr == 41) {
+    int dst = free_fd(0);
+    return dst < 0 ? dst : copy_fd(raw, dst, 0);
+  }
+  if (newfd >= FD_COUNT) return -9;
+  if (oldfd == newfd) return (int)newfd;
+  return copy_fd(raw, newfd, nr == 330 && flags != 0);
+}
+
+int linux_fcntl(unsigned fd, unsigned cmd, unsigned arg) {
+  int raw = linux_resolve(fd);
+  if (raw < 0) return raw;
+  struct description *o = open_files + raw;
+  switch (cmd) {
+    case 0: case 1030: { // F_DUPFD, F_DUPFD_CLOEXEC
+      if (arg >= FD_COUNT) return -22;
+      int dst = free_fd(arg);
+      return dst < 0 ? dst : copy_fd(raw, dst, cmd == 1030);
+    }
+    case 1: return fds[fd].cloexec;
+    case 2: fds[fd].cloexec = arg & 1; return 0;
+    case 3: return (int)o->flags;
+    case 4: {
+      if (arg & ~(3u | O_LARGEFILE | XOS_O_DIRECTORY | XOS_O_APPEND)) return -22;
+      unsigned append = arg & XOS_O_APPEND;
+      o->flags = (o->flags & ~XOS_O_APPEND) | append;
+      struct file *f = fs_file(raw);
+      if (f && f->flags != XOS_O_DIRECTORY) {
+        f->flags = (f->flags & ~XOS_O_APPEND) | append;
+      }
+      return 0;
+    }
+    default: return -22;
+  }
+}
+
+// The FAT backend has no POSIX inode numbers. Fold ASCII case, mount aliases
+// and repeated slashes consistently for path lookup and directory enumeration.
+static unsigned fat_id(unsigned parent, const char *name) {
+  unsigned hash = parent;
+  while (*name && *name != '/') {
+    unsigned char ch = *name++;
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    hash = hash * 33u + ch;
+  }
+  return (hash * 33u + '/') | 1u;
+}
+
+static unsigned fat_path(const char *path, unsigned *parent) {
+  if (path[0] == '/' && path[1] == 's' && path[2] == 'd' && (!path[3] || path[3] == '/'))
+    path += 3;
+  unsigned ino = 1;
+  *parent = 1;
+  while (*path) {
+    if (*path == '/') { ++path; continue; }
+    *parent = ino;
+    ino = fat_id(ino, path);
+    while (*path && *path != '/') ++path;
+  }
+  return ino;
+}
+
+static const char *ram_path(const char *path) { return path[4] ? path + 4 : "/"; }
+
+int linux_open(const char *path, unsigned flags, unsigned mode) {
+  int fd = free_fd(0);
+  if (fd < 0) return fd;
+  unsigned access = flags & ~(O_LARGEFILE | O_CLOEXEC);
+  if (access & ~(3u | XOS_O_CREAT | XOS_O_EXCL | XOS_O_TRUNC |
+                 XOS_O_DIRECTORY | XOS_O_APPEND)) return -22;
+  if ((access & 3) == 3) return -22;
+  // Test the high flag byte directly to avoid BT on the compact core.
+  if ((((volatile uint8_t *)&access)[2] & 1) && (access & 3)) return -21;
+  if (!(access & XOS_O_CREAT)) access &= ~XOS_O_EXCL;
+  int ram = xos_ram_path(path);
+  struct xos_stat st;
+  int create = ram && (access & XOS_O_CREAT) && fs_stat(path, &st) == -2;
+  int raw = fs_open(path, access);
+  if (raw == -21 && !access) raw = fs_open(path, XOS_O_DIRECTORY);
+  if (raw < 0) return raw;
+  struct file *f = fs_file(raw);
+  struct description *o = open_files + raw;
+  memset(o, 0, sizeof *o);
+  o->flags = flags & (3u | XOS_O_APPEND | XOS_O_DIRECTORY | O_LARGEFILE);
+  if (ram) {
+    if (create) ram_set_mode(f, mode);
+    unsigned perm, links;
+    o->ino = ram_identity(NULL, f, &perm, &links);
+    o->parent = ram_parent(f);
+  } else {
+    o->ino = fat_path(path, &o->parent);
+  }
+  return copy_fd(raw, fd, (flags & O_CLOEXEC) != 0);
+}
+
+// All wire fields are little endian. Byte stores also support unaligned buffers.
+static void put16(uint8_t *p, unsigned v) { p[0] = v; p[1] = v >> 8; }
+static void put32(uint8_t *p, unsigned v) { put16(p, v); put16(p + 2, v >> 16); }
+
+// Linux arch/x86/include/uapi/asm/stat.h, __i386__ layouts. The target
+// has no RTC. Times and unused padding remain zero in both formats.
+int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
+  unsigned dev, ino, links = 1, mode, size = 0, perm = 0, rdev = 0;
+  int raw = path ? -1 : linux_resolve(fd);
+  if (!path && raw < 0) return raw;
+  if (!path && raw < 3) {
+    dev = 3;
+    ino = 1;
+    mode = 0020600;
+    rdev = 0x440;
+  } else {
+    struct file *f = path ? NULL : fs_file(raw);
+    struct xos_stat st;
+    int ram;
+    if (path) {
+      int rc = fs_stat(path, &st);
+      if (rc) return rc;
+      ram = xos_ram_path(path);
+    } else {
+      ram = f->ops == &ram_ops;
+      st.type = f->flags == XOS_O_DIRECTORY ? XOS_DT_DIR : XOS_DT_REG;
+      st.size = st.type == XOS_DT_DIR ? 0 : f->ops->size(f);
+    }
+    int dir = st.type == XOS_DT_DIR;
+    size = dir ? 0 : st.size;
+    dev = ram ? 1 : 2;
+    if (ram) {
+      int id = ram_identity(path ? ram_path(path) : NULL, f, &perm, &links);
+      if (id < 0) return id;
+      ino = id;
+    } else {
+      unsigned parent;
+      ino = path ? fat_path(path, &parent) : open_files[raw].ino;
+      perm = dir ? 0555 : 0444;
+    }
+    mode = (dir ? 0040000u : 0100000u) | perm;
+  }
+  if (!wide && size > INT32_MAX) return -75;
+  unsigned blocks = (size >> 9) + ((size & 511) != 0);
+  uint8_t *p = buf;
+  memset(p, 0, wide ? 96 : 64);
+  put32(p, dev);
+  if (wide) {
+    put32(p + 12, ino);
+    put32(p + 16, mode);
+    put32(p + 20, links);
+    put32(p + 24, 1000);
+    put32(p + 28, 1000);
+    put32(p + 32, rdev);
+    put32(p + 44, size);
+    put32(p + 52, 4096);
+    put32(p + 56, blocks);
+    put32(p + 88, ino);
+  } else {
+    put32(p + 4, ino);
+    put16(p + 8, mode);
+    put16(p + 10, links);
+    put16(p + 12, 1000);
+    put16(p + 14, 1000);
+    put32(p + 16, rdev);
+    put32(p + 20, size);
+    put32(p + 24, 4096);
+    put32(p + 28, blocks);
+  }
+  return 0;
+}
+
+// One pending entry per open description. The backend can advance ahead of
+// the visible cookie only while holding this entry for a short-buffer retry.
+static int peek(int raw, struct description *o) {
+  if (o->ready) return 1;
+  if (o->cookie < 2) {
+    o->pending.type = XOS_DT_DIR;
+    o->pending.name[0] = '.';
+    o->pending.name[1] = o->cookie ? '.' : 0;
+    o->pending.name[2] = 0;
+    o->child = o->cookie ? o->parent : o->ino;
+  } else {
+    struct listing extra;
+    int rc = fs_next(raw, &o->pending, &extra);
+    if (rc <= 0) return rc;
+    o->child = extra.inode ? extra.inode : fat_id(o->ino, o->pending.name);
+  }
+  o->ready = 1;
+  return 1;
+}
+
+static void advance(struct description *o) {
+  o->ready = 0;
+  if (++o->cookie > o->high_water) o->high_water = o->cookie;
+}
+
+int linux_seek(unsigned fd, int offset, unsigned whence) {
+  int raw = linux_resolve(fd);
+  if (raw < 0) return raw;
+  if (raw < 3) return -29;
+  struct file *f = fs_file(raw);
+  if (f->flags != XOS_O_DIRECTORY) return fs_lseek(raw, offset, whence);
+  struct description *o = open_files + raw;
+  if (whence == 1 && !offset) return (int)o->cookie;
+  if (whence || (unsigned)offset > o->high_water) return -22;
+  if ((unsigned)offset < o->cookie) {
+    int rc = f->ops->rewind(f);
+    if (rc) return rc;
+    o->ready = 0;
+    o->cookie = 0;
+  }
+  while (o->cookie < (unsigned)offset) {
+    int rc = peek(raw, o);
+    if (rc <= 0) return rc ? rc : -22;
+    advance(o);
+  }
+  return offset;
+}
+
+int linux_dents(unsigned fd, void *buf, unsigned count, int wide) {
+  int raw = linux_resolve(fd);
+  if (raw < 0) return raw;
+  if (raw < 3 || fs_file(raw)->flags != XOS_O_DIRECTORY) return -20;
+  struct description *o = open_files + raw;
+  unsigned used = 0;
+  while (used < count || !used) {
+    int rc = peek(raw, o);
+    if (rc <= 0) return used ? (int)used : rc;
+    unsigned n = 0;
+    while (o->pending.name[n]) ++n;
+    unsigned len = wide ? (n + 20 + 7) & ~7u : (n + 12 + 3) & ~3u;
+    if (len > count - used) return used ? (int)used : -22;
+    uint8_t *p = (uint8_t *)buf + used;
+    memset(p, 0, len);
+    put32(p, o->child);
+    put32(p + (wide ? 8 : 4), o->cookie + 1);
+    put16(p + (wide ? 16 : 8), len);
+    p[wide ? 18 : len - 1] = o->pending.type;
+    memcpy(p + (wide ? 19 : 10), o->pending.name, n);
+    advance(o);
+    used += len;
+  }
+  return (int)used;
+}

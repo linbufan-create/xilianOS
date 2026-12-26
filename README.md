@@ -46,6 +46,8 @@ Commands take at most 63 printable ASCII characters including the command itself
 | run :libc / | Enumerate up to 128 directory entries with readdir |
 | run :libc /TEST.TXT | Show size and read position, seek back to verify the first byte and report the end offset |
 | linux PATH [ARGS] | Start a trusted static ELF32 with the Linux i386 entry stack |
+| linux :files /ram | Exercise Linux descriptors and directory records on RAMFS |
+| linux :files /sd/XOSTEST.TXT readonly | Check an existing SD file without printing its contents |
 | linux :abi alpha "two words" | Check the stack, registers, errno and exit status |
 | run :idt | Check programmable gates, nesting and system calls on an IDT-capable FPGA |
 | run :int80 | Check INT 80h register preservation, errors, heap and exit (expected status 42) |
@@ -244,9 +246,47 @@ Use a little-endian i386 static ET_EXEC. Its PT_LOAD segments must fit
 `[0x100000, 0x780000)` and one must include the entire file-backed program
 header table. No virtual address remapping, dynamic linker, TLS or process
 isolation is provided. Linux mode uses six INT 80h argument registers and
-raw negative errno returns, with raw brk semantics. Unsupported calls such
-as Linux stat, fstat and getdents return -ENOSYS. Native file records and
+raw negative errno returns, with raw brk semantics. Unsupported calls
+return -ENOSYS. Native file records and
 signed exit values remain available through `run`.
+
+### Linux i386 filesystem interface
+
+`linux` selects the [file ABI adapter](kernel/linux_fs.c). Native `run` keeps
+its own records and descriptors. Numbers follow the [Linux i386 syscall table](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl).
+
+| Numbers | Interface | Behavior |
+| --- | --- | --- |
+| 3, 4, 5, 6 | read, write, open, close | Restore standard streams on launch and allocate the lowest free descriptor |
+| 19, 140 | lseek, _llseek | SET, CUR and END for regular files. _llseek writes an eight-byte result. Positions remain limited to 0 through INT32_MAX |
+| 106, 107, 108 | stat, lstat, fstat | 64-byte i386 records. With no symbolic links, lstat matches stat |
+| 195, 196, 197 | stat64, lstat64, fstat64 | 96-byte i386 records with wide size and inode fields |
+| 141, 220 | getdents, getdents64 | Variable records aligned to four or eight bytes, with dot entries, type and next cookie |
+| 41, 63, 330 | dup, dup2, dup3 | Duplicates share offset and append state. Separate opens have independent offsets |
+| 55, 221 | fcntl, fcntl64 | F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and append control via F_SETFL |
+
+Each launch has 32 descriptor numbers backed by at most four independent VFS
+opens. CLOEXEC is per descriptor. There is no execve yet. Unlinking a RAMFS
+file keeps it accessible through existing handles until the last close.
+The Linux SD mount stays read-only.
+
+A short directory buffer retains the next record and returns -EINVAL if
+nothing fits. Seek directories to zero or an earlier returned cookie.
+Cookies may change when the directory changes. Device and user IDs are
+synthetic, timestamps are zero and FAT inode numbers are path hashes.
+Aliases may differ and collisions are possible. Modes are descriptive,
+without multi-user permission enforcement.
+
+The [standalone file probe](tests/linux_files.c) creates stage2 exclusively
+and removes it on success. Run `linux :files /ram` for `i386 files OK` and
+`Exit 0`. Use `linux :files /sd/XOSTEST.TXT readonly` for metadata, seek
+and read checks on an existing file. The board suite starts at XL32 READY,
+runs the same FILES.ELF as WSL Ubuntu and uses a synthetic FAT32 volume.
+
+```powershell
+pwsh -NoProfile -File tests/linux_fs.ps1
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
+```
 
 ### Programmable IDT
 

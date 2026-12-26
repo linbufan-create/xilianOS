@@ -12,9 +12,10 @@ if ($Idt) { $Int80 = $true }
 & "$root/scripts/demo.ps1" -Int80
 & "$root/scripts/demo.ps1" -Idt
 & "$root/scripts/demo.ps1" -LinuxAbi
+& "$root/scripts/demo.ps1" -LinuxFiles
 & "$root/scripts/demo.ps1" -LibTest -Int80:$Int80
 $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
-             "$root/kernel/linux_stack.c",
+             "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c",
              "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/tests/fixture.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
@@ -62,6 +63,18 @@ if ($LinuxProbe) {
   # Optional second boot. Reuse the HELLO.ELF clusters on the synthetic disk.
   Push-Location $root
   try {
+    # Use a fresh tmpfs directory so i386 stat can represent the inode.
+    $dir = & wsl -d Ubuntu --exec mktemp -d /dev/shm/xos-fs.XXXXXXXX
+    if ($LASTEXITCODE -or $dir -cnotmatch '^/dev/shm/xos-fs\.[a-zA-Z0-9]{8}$') {
+      throw 'Cannot create private tmpfs directory'
+    }
+    $files = & wsl -d Ubuntu --exec ./build/FILES.ELF $dir
+    if ($LASTEXITCODE -or $files -cne 'i386 files OK') {
+      throw "Linux file reference failed at line $LASTEXITCODE in $dir"
+    }
+    & wsl -d Ubuntu --exec rmdir $dir
+    if ($LASTEXITCODE) { throw "Temporary directory not empty: $dir" }
+    Write-Output "Linux files: $files, SHA256 $((Get-FileHash build/FILES.ELF).Hash)"
     $entry = & wsl -d Ubuntu --exec env -i LANG=C HOME=/ PATH=/ram:/sd ./build/ABI.ELF alpha 'two words'
     if ($LASTEXITCODE -ne 37 -or $entry -cne 'i386 stack envp auxv regs errno OK') {
       throw "Linux startup reference failed: $entry"
@@ -84,7 +97,7 @@ if ($LinuxProbe) {
     $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $probeSources
     & pwsh -NoProfile -File "$Hardware/scripts/send_tn20.ps1" -Port $Port -File $image -Mode32
     if ($LASTEXITCODE) { throw 'Probe upload failed' }
-    $checks = 'linux :abi alpha "two words"','linux :abi wrong','linux /HELLO.ELF','run /HELLO.ELF','halt'
+    $checks = 'linux :files /ram','linux :files /sd fixture','linux :abi alpha "two words"','linux :abi wrong','linux /HELLO.ELF','run /HELLO.ELF','halt'
     $log = ($checks | & pwsh -NoProfile -File "$root/scripts/boot.ps1" -Port $Port -Attach) -join "`n"
     Write-Output $log
     $log = $log.Replace("`r","")
@@ -94,6 +107,11 @@ if ($LinuxProbe) {
         !$log.Contains("run /HELLO.ELF`ni386 write OK`nExit 37`n")) {
       throw 'XilianOS i386 probe failed'
     }
+    if (!$log.Contains("linux :files /ram`ni386 files OK`nExit 0`n") -or
+        !$log.Contains("linux :files /sd fixture`ni386 FAT32 OK`nExit 0`n")) {
+      throw 'i386 file ABI failure (exit code is the source line)'
+    }
+    Write-Output 'XILIANOS I386 FILES PASS'
     Write-Output 'XILIANOS I386 ENTRY PASS'
     Write-Output 'XILIANOS I386 WRITE EXIT PASS'
   } finally {

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#ifndef XOS_LINUX_FS_H
+#define XOS_LINUX_FS_H
+#include <stdint.h>
+
+void linux_fd_begin(void);
+int linux_resolve(unsigned fd);
+int linux_open(const char *path, unsigned flags, unsigned mode);
+int linux_close(unsigned fd);
+int linux_dup(unsigned oldfd, unsigned newfd, unsigned flags, unsigned nr);
+int linux_fcntl(unsigned fd, unsigned cmd, unsigned arg);
+int linux_seek(unsigned fd, int offset, unsigned whence);
+int linux_stat(const char *path, unsigned fd, void *buf, int wide);
+int linux_dents(unsigned fd, void *buf, unsigned count, int wide);
+#endif

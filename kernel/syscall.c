@@ -2,7 +2,8 @@
 // Single active application. No hardware isolation on this CPU.
 #include "syscall.h"
 #include "elf32.h"
-#include "fs.h"
+#include "vfs.h"
+#include "linux_fs.h"
 #include "tn20.h"
 #include "../apps/syscall.h"
 #include <string.h>
@@ -17,6 +18,7 @@ static unsigned pos, used;
 int linux_mode;
 void syscall_begin(uint32_t end, int linux_abi) {
   linux_mode = linux_abi;
+  if (linux_mode) linux_fd_begin();
   heap_base = heap_end = (end + 15u) & ~15u;
   memset(closed, 0, sizeof closed);
   pos = used = 0;
@@ -50,11 +52,45 @@ static int input(char *buf, unsigned count) {
 // exit is handled directly in the gate to abandon the entire application stack.
 int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
                      uint32_t d, uint32_t e, uint32_t f) {
-  (void)d;
-  (void)e;
   (void)f;
-  // Do not write native records to Linux buffers. Linux ABI adapters are pending.
-  if (linux_mode && (nr == XOS_STAT || nr == XOS_GETDENTS)) return -38;
+  unsigned stat_bytes = sizeof(struct xos_stat);
+  if (linux_mode) {
+    switch (nr) {
+      case 41: case 63: case 330: return linux_dup(a, b, c, nr);
+      case 55: case 221: return linux_fcntl(a, b, c);
+      case XOS_CLOSE: return linux_close(a);
+      case XOS_LSEEK: return linux_seek(a, (int)b, c);
+      case 140: { // _llseek: high, low, result pointer, whence
+        if (linux_resolve(a) < 0) return -9;
+        if (!valid(d, 8)) return -14;
+        if (b != (c & 0x80000000u ? 0xffffffffu : 0)) return -75;
+        int result = linux_seek(a, (int)c, e);
+        if (result < 0) return result;
+        uint32_t pair[2] = {(uint32_t)result, 0};
+        memcpy((void *)d, pair, sizeof pair);
+        return 0;
+      }
+      case XOS_STAT: case 107: case 195: case 196:
+        stat_bytes = nr >= 195 ? 96 : 64;
+        nr = XOS_STAT;
+        break;
+      case 108: case 197:
+        if (linux_resolve(a) < 0) return -9;
+        if (!valid(b, nr == 197 ? 96 : 64)) return -14;
+        return linux_stat(NULL, a, (void *)b, nr == 197);
+      case XOS_GETDENTS: case 220:
+        if (linux_resolve(a) < 0) return -9;
+        if (!valid(b, c)) return -14;
+        return linux_dents(a, (void *)b, c, nr == 220);
+      case XOS_READ: case XOS_WRITE: {
+        int raw = linux_resolve(a);
+        if (raw < 0) return raw;
+        a = (unsigned)raw;
+        break;
+      }
+      default: break;
+    }
+  }
   switch (nr) {
     case XOS_BRK:
       if (a >= heap_base && a <= APP_LIMIT) {
@@ -74,11 +110,18 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     case XOS_RMDIR:
     case XOS_STAT:
     case XOS_OPEN:
-      if (nr == XOS_STAT && !valid(b, sizeof(struct xos_stat))) return -14;
+      if (nr == XOS_STAT && !valid(b, stat_bytes)) return -14;
       for (unsigned i = 0; i < 256; ++i) {
         if (!valid(a + i, 1)) return -14;
         if (!((const char *)a)[i]) {
           if (!i) return -2;
+          if (linux_mode) {
+            const char *path = (const char *)a;
+            if (nr == XOS_STAT) return linux_stat(path, 0, (void *)b, stat_bytes == 96);
+            if (nr == XOS_OPEN) return linux_open(path, b, c);
+            if (nr == XOS_UNLINK && xos_ram_path(path))
+              return ram_unlink(path[4] ? path + 4 : "/");
+          }
           if (nr == XOS_STAT) return fs_stat((const char *)a, (struct xos_stat *)b);
           if (nr == XOS_MKDIR) return fs_mkdir((const char *)a);
           if (nr != XOS_OPEN) return fs_remove((const char *)a, nr == XOS_RMDIR);

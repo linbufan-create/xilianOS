@@ -18,7 +18,7 @@ static inline int high_flag(const struct file *f, unsigned mask) {
 }
 
 struct listing {
-  uint32_t size;
+  uint32_t size, inode;
   char alias[16];
 };
 
@@ -32,9 +32,15 @@ struct fs_ops {
   int (*write)(struct file *, const void *, unsigned);
   int (*mkdir)(const char *);
   int (*remove)(const char *, int);
+  int (*rewind)(struct file *);
 };
 
 extern const struct fs_ops fat_ops, ram_ops;
+// RAM node identity and lifetime for Linux status and unlink semantics.
+int ram_identity(const char *path, struct file *file, unsigned *mode, unsigned *links);
+unsigned ram_parent(struct file *file);
+void ram_set_mode(struct file *file, unsigned mode);
+int ram_unlink(const char *path);
 void fat_probe(void);
 struct file *fs_file(unsigned fd);
 int fs_next(unsigned fd, struct xos_dirent *ent, struct listing *extra);

@@ -205,7 +205,13 @@ static int fat_read(struct file *f, void *buf, unsigned count) {
   return r == FR_OK || got ? (int)got : -5;
 }
 
+static int fat_rewind(struct file *f) {
+  budget = 64;
+  FRESULT r = f_readdir(f->object, NULL);
+  return r == FR_OK ? 0 : fs_error(r);
+}
+
 const struct fs_ops fat_ops = {
-  fat_stat, fat_open, fat_close, fat_size, fat_next, fat_read, NULL, NULL, NULL
+  fat_stat, fat_open, fat_close, fat_size, fat_next, fat_read, NULL, NULL, NULL, fat_rewind
 };
 #endif

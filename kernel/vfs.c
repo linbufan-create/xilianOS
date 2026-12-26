@@ -63,7 +63,10 @@ int fs_next(unsigned fd, struct xos_dirent *ent, struct listing *extra) {
   if (!f) return -9;
   if (f->flags != XOS_O_DIRECTORY) return -20;
   memset(ent, 0, sizeof *ent);
-  if (extra) extra->alias[0] = 0;
+  if (extra) {
+    extra->alias[0] = 0;
+    extra->inode = 0;
+  }
   return f->ops->next(f, ent, extra);
 }
 
