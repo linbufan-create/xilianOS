@@ -1,6 +1,6 @@
 # XilianOS 0.3-dev
 
-**[English](#xilianos-03-dev-english) | [中文](#xilianos-03-开发版-中文)**
+**[English](#xilianos-0.3-dev-english) | [中文](#xilianos-0.3-dev-中文)**
 
 ---
 
