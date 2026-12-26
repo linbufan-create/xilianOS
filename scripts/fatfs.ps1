@@ -20,7 +20,7 @@ try {
   $archive.Dispose()
 }
 $config = Get-Content "$src/ffconf.h" -Raw
-foreach ($pair in 'FF_FS_READONLY 1','FF_FS_MINIMIZE 1','FF_CODE_PAGE 437','FF_USE_LFN 1','FF_FS_TINY 1') {
+foreach ($pair in 'FF_FS_READONLY 1','FF_FS_MINIMIZE 0','FF_CODE_PAGE 437','FF_USE_LFN 1','FF_FS_TINY 1') {
   $name,$value = $pair.Split(' ')
   $config = $config -replace "(?m)^#define\s+$name\s+\d+", "#define $name $value"
 }

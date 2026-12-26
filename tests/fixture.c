@@ -6,7 +6,11 @@
 static const uint8_t elf_file[] = {
 #include "../build/demo.inc"
 };
-_Static_assert(sizeof elf_file <= 80 * 512, "Fixture FAT capacity");
+_Static_assert(sizeof elf_file <= 40 * 512, "Fixture FAT capacity");
+static const uint8_t libtest_file[] = {
+#include "../build/libtest.inc"
+};
+_Static_assert(sizeof libtest_file <= 40 * 512, "Fixture libc app capacity");
 static const uint8_t sys_file[] = {
 #include "../build/syscheck.inc"
 };
@@ -51,6 +55,8 @@ static int sd_read_block(uint32_t lba, uint8_t *p) {
     case 2080:
       store32(p + 8, 0x0fffffff);
       store32(p + 12, 9);
+      for (unsigned j = 0; j * 512 < sizeof libtest_file; ++j)
+        store32(p + (50 + j) * 4, (j + 1) * 512 < sizeof libtest_file ? 51 + j : 0x0fffffff);
       for (unsigned j = 0; j * 512 < sizeof sys_file; ++j)
         store32(p + (90 + j) * 4, (j + 1) * 512 < sizeof sys_file ? 91 + j : 0x0fffffff);
       store32(p + 36, 0x0fffffff);
@@ -76,6 +82,9 @@ static int sd_read_block(uint32_t lba, uint8_t *p) {
       memcpy(p + 160, "SYSCHECKELF", 11);
       p[160 + 26] = 90;
       store32(p + 160 + 28, sizeof sys_file);
+      memcpy(p + 192, "LIBTEST ELF", 11);
+      p[192 + 26] = 50;
+      store32(p + 192 + 28, sizeof libtest_file);
       break;
     case 2631:
       memset(p, 'A', 511);
@@ -99,7 +108,14 @@ static int sd_read_block(uint32_t lba, uint8_t *p) {
         memcpy(p, sys_file + off, left > 512 ? 512 : left);
         return 0;
       }
-      if (lba >= 2638 && lba < 2718) {
+      if (lba >= 2678 && lba < 2718) {
+        unsigned off = (lba - 2678) * 512;
+        if (off >= sizeof libtest_file) return 1;
+        unsigned left = sizeof libtest_file - off;
+        memcpy(p, libtest_file + off, left > 512 ? 512 : left);
+        return 0;
+      }
+      if (lba >= 2638 && lba < 2678) {
         unsigned off = (lba - 2638) * 512;
         if (off >= sizeof elf_file) return 1;
         unsigned left = sizeof elf_file - off;

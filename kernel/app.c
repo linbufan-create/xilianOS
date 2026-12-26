@@ -11,6 +11,10 @@ static const uint8_t demo[] = {
 #include "../build/demo.inc"
 };
 
+static const uint8_t libdemo[] = {
+#include "../build/libdemo.inc"
+};
+
 static const uint8_t syscheck[] = {
 #include "../build/syscheck.inc"
 };
@@ -125,6 +129,11 @@ static int split(char *p, const char **argv) {
   return argc;
 }
 
+static int named(const char *a, const char *b) {
+  while (*a && *a == *b) { ++a; ++b; }
+  return *a == *b;
+}
+
 void run_app(char *args) {
   // Place argv and strings in the reserved top 256 bytes of the app stack.
   const char **argv = (const char **)0x7eff00;
@@ -145,13 +154,13 @@ void run_app(char *args) {
   }
   const uint8_t *image = demo;
   uint32_t size = sizeof demo;
-  const char *a = argv[0], *b = ":demo";
-  while (*a && *a == *b) { ++a; ++b; }
-  if (argv[0][0] == ':' && argv[0][1] == 's' && argv[0][2] == 'y' &&
-      argv[0][3] == 's' && !argv[0][4]) {
+  if (named(argv[0], ":libc")) {
+    image = libdemo;
+    size = sizeof libdemo;
+  } else if (named(argv[0], ":sys")) {
     image = syscheck;
     size = sizeof syscheck;
-  } else if (*a || *b) {
+  } else if (!named(argv[0], ":demo")) {
     uint8_t *buffer = (uint8_t *)FILE_BASE;
     if (!fs_read_image(argv[0], buffer, ELF_FILE_LIMIT, &size)) return;
     image = buffer;
