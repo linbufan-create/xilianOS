@@ -20,7 +20,6 @@ static const uint8_t syscheck[] = {
 };
 
 extern uint8_t __bss_end[];
-#define FILE_BASE 0x40000u
 _Static_assert(FILE_BASE + ELF_FILE_LIMIT <= APP_BASE, "ELF staging area");
 extern int app_enter(uint32_t entry, int argc, const char **argv, const struct xos_api *api);
 

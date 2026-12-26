@@ -77,8 +77,22 @@ try {
   }
   Write-Output $info
   if ($Test) {
-    Assert-XosReply 'help' 'help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  put TEXT  get  halt'
-    if (!$Attach) { Assert-XosReply 'get' '' }
+    Assert-XosReply 'help' "help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST"
+    if (!$Attach) {
+      Assert-XosReply 'get' ''
+      Assert-XosReply 'ls /ram' '(empty)'
+      Assert-XosReply 'mkdir /ram/work' 'OK'
+      Assert-XosReply 'write /ram/work/a Xilian' 'OK'
+      Assert-XosReply 'append /ram/work/a OS' 'OK'
+      Assert-XosReply 'ls /ram/work' '8 a'
+      Assert-XosReply 'cat /ram/work/a' 'XilianOS'
+      Assert-XosReply 'rmdir /ram/work' 'Directory not empty'
+      Assert-XosReply 'write /ram/work/a new' 'OK'
+      Assert-XosReply 'cat /ram/work/a' 'new'
+      Assert-XosReply 'rm /ram/work/a' 'OK'
+      Assert-XosReply 'rmdir /ram/work' 'OK'
+      Assert-XosReply 'ls /ram' '(empty)'
+    }
     Assert-XosReply 'put Cyrene' 'Stored in RAM'
     Assert-XosReply ('put ' + ('x' * 60)) 'Line too long'
     Assert-XosReply "gett`b" 'Cyrene'

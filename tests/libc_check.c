@@ -81,6 +81,38 @@ int main(int argc, char **argv) {
   f = fopen("broken.txt", "r");
   CHECK(f && fgetc(f) == EOF && ferror(f) && !feof(f) && errno == EIO);
   CHECK(!fclose(f));
+  // Exercise both mounts through one descriptor table, including exit cleanup.
+  const char *path = "/ram/work/log";
+  CHECK(!mkdir("/ram/work", 0755));
+  CHECK(mkdir("/ram/work", 0755) == -1 && errno == EEXIST);
+  CHECK(unlink("/sd/message.txt") == -1 && errno == EROFS);
+  CHECK(mkdir("/ramdisk", 0755) == -1 && errno == EROFS);
+  CHECK(!fopen("/ram/../unsafe", "w") && errno == EINVAL);
+  f = fopen(path, "w+b");
+  CHECK(f && !fseek(f, 4094, SEEK_SET));
+  CHECK(fwrite("ABCD", 2, 2, f) == 2 && ftell(f) == 4098);
+  CHECK(!fseek(f, -6, SEEK_CUR) && fread(buf, 1, 6, f) == 6);
+  CHECK(!memcmp(buf, "\0\0ABCD", 6));
+  CHECK(!stat(path, &st) && (st.st_mode & 0222) && st.st_size == 4098);
+  CHECK(unlink(path) == -1 && errno == EBUSY);
+  CHECK(rmdir("/ram/work") == -1 && errno == ENOTEMPTY);
+  CHECK(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600) == -1 && errno == EEXIST);
+  FILE *a_stream = fopen(path, "ab+");
+  fd = open("/sd/message.txt", O_RDONLY);
+  d = opendir("/ram/work");
+  CHECK(a_stream && fd >= 3 && d);
+  CHECK(open(path, O_WRONLY | O_TRUNC) == -1 && errno == EMFILE);
+  e = readdir(d);
+  CHECK(e && !strcmp(e->d_name, "log") && !readdir(d));
+  CHECK(read(fd, buf, 1) == 1 && buf[0] == 'A');
+  CHECK(!fseek(a_stream, 0, SEEK_SET) && fprintf(a_stream, "%s", "XY") == 2);
+  CHECK(ftell(a_stream) == 4100 && ftell(f) == 4098 && fgetc(f) == 'X');
+  CHECK(!close(fd) && !closedir(d) && !fclose(a_stream) && !fclose(f));
+  CHECK(!unlink(path) && !rmdir("/ram/work"));
+  f = fopen("/ram/persist", "w");
+  CHECK(f && fputs("across launches", f) == 0);
+  puts("VFS RAMFS PASS");
+
   CHECK(fgets(buf, sizeof buf, stdin) && !strcmp(buf, "libc input\n"));
   CHECK(fprintf(stderr, "stdin %s", buf) == 17);
   puts("LIBC PASS");

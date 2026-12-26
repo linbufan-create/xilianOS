@@ -28,12 +28,23 @@ off_t lseek(int fd, off_t offset, int whence) {
   return result(xos_lseek(xlc_api, fd, offset, whence));
 }
 
+int mkdir(const char *path, unsigned mode) {
+  return result(xos_mkdir(xlc_api, path, mode));
+}
+int unlink(const char *path) {
+  return result(xos_unlink(xlc_api, path));
+}
+int rmdir(const char *path) {
+  return result(xos_rmdir(xlc_api, path));
+}
+
 int stat(const char *path, struct stat *st) {
   struct xos_stat info;
   if (!st) return result(-EFAULT);
   if (result(xos_stat(xlc_api, path, &info)) < 0) return -1;
   st->st_size = info.size;
   st->st_mode = info.type == XOS_DT_DIR ? (S_IFDIR | 0555) : (S_IFREG | 0444);
+  if (xos_ram_path(path)) st->st_mode |= 0222;
   return 0;
 }
 

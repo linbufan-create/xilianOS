@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Volatile data occupies the gap between ELF staging and the application arena.
+// Metadata lives in kernel BSS. Never expose bytes left over from another file.
+#include "vfs.h"
+#include "elf32.h"
+#include <string.h>
+
+#define BLOCK 4096u
+#define BASE (FILE_BASE + ELF_FILE_LIMIT)
+#define CAPACITY (APP_BASE - BASE)
+#define BLOCKS (CAPACITY / BLOCK)
+#define NODES 64
+_Static_assert(BLOCKS <= 256 && BLOCKS * BLOCK == CAPACITY, "RAM block indices");
+#ifdef XOS_HOST_TEST
+static uint8_t pool[CAPACITY];
+#else
+#define pool ((uint8_t *)BASE)
+#endif
+
+struct node {
+  unsigned parent, type, refs, size;
+  char name[64];
+  uint8_t map[BLOCKS];
+};
+static struct node nodes[NODES];
+static uint8_t used[BLOCKS];
+static unsigned allocated;
+
+// Return a node index or negative errno. Only the last component can be created.
+static int lookup(const char *path, unsigned create, int exclusive) {
+  unsigned parent = 0;
+  nodes[0].type = XOS_DT_DIR;
+  while (*path == '/') ++path;
+  if (!*path) return exclusive ? -17 : 0;
+  for (;;) {
+    const char *name = path;
+    while (*path && *path != '/') {
+      if (*path < 32 || *path > 126 || *path == '\\') return -22;
+      ++path;
+    }
+    unsigned len = path - name;
+    if (len >= sizeof nodes[0].name) return -36;
+    if (name[0] == '.' && (len == 1 || (len == 2 && name[1] == '.'))) return -22;
+    int slash = *path == '/';
+    while (*path == '/') ++path;
+    unsigned i, empty = 0;
+    for (i = 1; i < NODES; ++i) {
+      struct node *p = nodes + i;
+      if (!p->type) empty = i;
+      else if (p->parent == parent && !memcmp(name, p->name, len) && !p->name[len]) break;
+    }
+    if (i == NODES) {
+      if (*path || !create) return -2;
+      if (slash && create != XOS_DT_DIR) return -20;
+      if (!empty) return -28;
+      struct node *p = nodes + empty;
+      p->parent = parent;
+      p->type = create;
+      memcpy(p->name, name, len);
+      p->name[len] = 0;
+      return empty;
+    }
+    if (slash && nodes[i].type != XOS_DT_DIR) return -20;
+    if (!*path) return exclusive ? -17 : (int)i;
+    parent = i;
+  }
+}
+
+static unsigned blocks(unsigned n) { return (n + BLOCK - 1) / BLOCK; }
+
+static void truncate_node(struct node *p) {
+  for (unsigned i = 0; i < blocks(p->size); ++i) {
+    used[p->map[i]] = 0;
+    --allocated;
+  }
+  p->size = 0;
+}
+
+static int ram_stat(const char *path, struct xos_stat *st) {
+  int i = lookup(path, 0, 0);
+  if (i < 0) return i;
+  st->type = nodes[i].type;
+  st->size = nodes[i].size;
+  return 0;
+}
+
+static int ram_mkdir(const char *path) {
+  int i = lookup(path, XOS_DT_DIR, 1);
+  return i < 0 ? i : 0;
+}
+
+static int ram_remove(const char *path, int directory) {
+  int i = lookup(path, 0, 0);
+  if (i < 0) return i;
+  struct node *p = nodes + i;
+  if (!i || p->refs) return -16;
+  if (directory) {
+    if (p->type != XOS_DT_DIR) return -20;
+    for (unsigned j = 1; j < NODES; ++j)
+      if (nodes[j].type && nodes[j].parent == (unsigned)i) return -39;
+  } else if (p->type == XOS_DT_DIR) return -21;
+  truncate_node(p);
+  p->type = 0;
+  return 0;
+}
+
+static int ram_open(struct file *f, const char *path) {
+  int i = lookup(path, f->flags & XOS_O_CREAT ? XOS_DT_REG : 0, f->flags & XOS_O_EXCL);
+  if (i < 0) return i;
+  struct node *p = nodes + i;
+  if (f->flags == XOS_O_DIRECTORY) {
+    if (p->type != XOS_DT_DIR) return -20;
+    f->pos = 1;
+  } else if (p->type == XOS_DT_DIR) return -21;
+  if (high_flag(f, XOS_O_TRUNC)) truncate_node(p);
+  f->object = p;
+  ++p->refs;
+  return 0;
+}
+
+static int ram_close(struct file *f) {
+  --((struct node *)f->object)->refs;
+  return 0;
+}
+
+static unsigned ram_size(struct file *f) { return ((struct node *)f->object)->size; }
+
+static int ram_next(struct file *f, struct xos_dirent *ent, struct listing *extra) {
+  while (f->pos < NODES) {
+    struct node *p = nodes + f->pos++;
+    if (!p->type || nodes + p->parent != f->object) continue;
+    ent->type = p->type;
+    for (unsigned i = 0; p->name[i]; ++i) ent->name[i] = p->name[i];
+    if (extra) extra->size = p->size;
+    return sizeof *ent;
+  }
+  return 0;
+}
+
+static uint8_t *address(struct node *p, unsigned pos) {
+  return pool + BLOCK * p->map[pos / BLOCK] + pos % BLOCK;
+}
+
+static unsigned chunk(unsigned pos, unsigned left) {
+  unsigned n = BLOCK - pos % BLOCK;
+  return n < left ? n : left;
+}
+
+static int ram_read(struct file *f, void *buf, unsigned n) {
+  for (unsigned i = 0; i < n;) {
+    unsigned k = chunk(f->pos + i, n - i);
+    memcpy((uint8_t *)buf + i, address(f->object, f->pos + i), k);
+    i += k;
+  }
+  return n;
+}
+
+static int ram_write(struct file *f, const void *buf, unsigned n) {
+  struct node *p = f->object;
+  if (f->pos > CAPACITY || n > CAPACITY - f->pos) return -28;
+  unsigned end = f->pos + n;
+  // Preflight the entire allocation. ENOSPC leaves data and cursor untouched.
+  if (blocks(end) > BLOCKS - allocated + blocks(p->size)) return -28;
+  unsigned b = 0;
+  for (unsigned i = blocks(p->size); i < blocks(end); ++i) {
+    while (used[b]) ++b;
+    used[b] = 1;
+    ++allocated;
+    p->map[i] = b++;
+  }
+  for (unsigned i = p->size; i < f->pos;) {
+    unsigned k = chunk(i, f->pos - i);
+    memset(address(p, i), 0, k);
+    i += k;
+  }
+  for (unsigned i = 0; i < n;) {
+    unsigned k = chunk(f->pos + i, n - i);
+    memcpy(address(p, f->pos + i), (const uint8_t *)buf + i, k);
+    i += k;
+  }
+  if (end > p->size) p->size = end;
+  return n;
+}
+
+const struct fs_ops ram_ops = {
+  ram_stat, ram_open, ram_close, ram_size, ram_next, ram_read, ram_write,
+  ram_mkdir, ram_remove
+};

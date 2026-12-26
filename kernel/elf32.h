@@ -3,6 +3,7 @@
 #define XOS_ELF32_H
 #include <stdint.h>
 
+#define FILE_BASE 0x40000u
 #define ELF_FILE_LIMIT 0x20000u
 #define APP_BASE 0x100000u
 #define APP_LIMIT 0x780000u
