@@ -3,6 +3,22 @@
 #include "syscall.h"
 
 int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
+#ifdef XOS_INT80
+  // The error result must not clobber argument registers, arithmetic flags or ESP.
+  int rc = 999;
+  unsigned a = 11, b = 22, c = 33;
+  __asm__ volatile ("movl %%esp, %%esi\n"
+                    "stc\n"
+                    "int $0x80\n"
+                    "jnc 1f\n"
+                    "cmpl %%esp, %%esi\n"
+                    "je 2f\n"
+                    "1: xorl %%eax, %%eax\n"
+                    "2:" : "+a"(rc), "+b"(a), "+c"(b), "+d"(c)
+                    : : "esi", "cc", "memory");
+  if (rc != -38 || a != 11 || b != 22 || c != 33) return 15;
+  if (xos_write(os, 1, "INT 80h OK\n", 11) != 11) return 16;
+#endif
   uintptr_t base = xos_brk(os, 0);
   if (base < 0x100000 || base >= 0x780000 || xos_brk(os, base + 1024) != base + 1024)
     return 1;

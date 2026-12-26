@@ -1,0 +1,469 @@
+# XilianOS 0.3-dev
+
+## XilianOS 0.3-dev (English)
+
+A single-task, 32-bit serial operating environment for Xilian-32 on the Tang Nano 20K.
+Inspired by Cyrene.
+
+The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kernel/fs.c)
+uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
+The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. There is no multitasking or memory isolation.
+
+## Connect to an already programmed board
+
+In PowerShell 7, run the following from this checkout with the correct serial port.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+The terminal uses 562500 baud, 8N1. At an idle prompt Ctrl+C detaches. Each prompt
+has a record separator (0x1E) before `xos> ` so text in a file cannot end a response.
+Commands take at most 63 printable ASCII characters including the command itself.
+
+| Command | Action |
+| --- | --- |
+| help | List commands |
+| info | Show version and compiled hardware target |
+| sd | Verify sector zero and show FAT32 partition, starting LBA and sector count |
+| save /ram/note NOTE.TXT | Create a new file on a compatible SD card using a write-enabled FPGA build |
+| mounts | Show fixed mount paths and access modes |
+| mkdir /ram/docs | Create a volatile directory |
+| write /ram/note hello | Create or replace a RAM file |
+| append /ram/note ! | Append text, creating the file if absent |
+| cp /sd/HELLO.ELF /ram/hello | Copy into a new RAM file |
+| rm /ram/note | Remove a RAM file |
+| rmdir /ram/docs | Remove an empty RAM directory |
+| ls | List the SD root directory |
+| ls /DOCS | List a directory, showing file sizes in bytes and available short aliases |
+| cat /DOCS/README.TXT | Print text from a file |
+| run :demo World | Load and call the bundled ELF32 demo |
+| run :libc | Run the bundled C main, heap and printf example |
+| run :libc / | Enumerate up to 128 directory entries with readdir |
+| run :libc /TEST.TXT | Show size and read position, seek back to verify the first byte and report the end offset |
+| run :idt | Check programmable gates, nesting and system calls on an IDT-capable FPGA |
+| run :int80 | Check INT 80h register preservation, errors, heap and exit (expected status 42) |
+| run :sys | Check the heap, output and error returns, then deliberately exit with 42 |
+| run :sys - | Read one line from stdin and echo it |
+| run :sys /TEST.TXT | Check independent file offsets, close and descriptor reuse without printing file data |
+| run /HELLO.ELF World | Load an executable from FAT32 and return to the shell |
+| put TEXT | Replace the volatile RAM note (up to 59 characters) |
+| get | Display the note |
+| halt | Return to the ROM loader and close the terminal |
+
+Each SD command remounts the first usable FAT32 primary partition
+(MBR type 0x0B or 0x0C), or a FAT32 volume directly at LBA 0. Use an SDHC/SDXC
+card with 512-byte sectors. GPT, extended partitions, exFAT and NTFS are unsupported.
+Paths start at root. Spaces in a path are literal, with no surrounding quotes.
+Use a short alias if a long name does not fit. Non-ASCII characters display as
+question marks. Output normalizes newlines and replaces control bytes except tabs.
+The console shows at most 128 entries or 8192 bytes of file data per command.
+For listing and text display a 256-sector read budget bounds work on damaged media. A budget overrun reports a read error.
+
+## VFS and RAMFS
+
+The [VFS](kernel/vfs.c) owns four shared descriptors (3 through 6), access modes,
+file positions and dispatch to [two backends](kernel/vfs.h). Shell commands,
+the ELF loader and program syscalls use the same interface. Use `mounts` to
+show the fixed routes. The `sd` command probes whether the card is present.
+
+| Path | Storage | Lifetime |
+| --- | --- | --- |
+| /ram | [RAMFS](kernel/ramfs.c), read/write without a card | Until the kernel restarts |
+| /sd | [FAT32](kernel/fs.c), read-only | Physical microSD |
+| / and unprefixed paths | Legacy aliases for the FAT32 root | Physical microSD |
+
+The two absolute mount names match whole components, case sensitively.
+Root enumeration retains SD contents. Use `ls /ram` to see volatile files.
+Use `/sd/ram` to reach a real SD directory named ram. There is no working directory.
+RAMFS accepts nested directories and case-sensitive printable ASCII names up to
+63 bytes per component, excluding slash, backslash, dot and dot-dot components.
+The command line still has a 63-byte total limit. For write, append and cp, the
+first path ends at the first space. Text is stored without an added newline.
+
+```text
+mkdir /ram/work
+write /ram/work/note Xilian
+append /ram/work/note OS
+cat /ram/work/note
+run :libc /ram/work/note
+rm /ram/work/note
+rmdir /ram/work
+```
+
+With a trusted HELLO.ELF on the card, try `cp /sd/HELLO.ELF /ram/demo` and
+`run /ram/demo World`. Copy requires a new destination and removes an incomplete
+copy on error. Applications can also create files in /ram, exit, and leave them
+for the shell or the next program. Closing an open file releases its descriptor.
+Removing an open object returns EBUSY. Nonempty directories return ENOTEMPTY.
+
+The 640 KiB data pool uses 160 blocks of 4096 bytes at [0x60000, 0x100000),
+between ELF staging and the app arena. Kernel BSS holds metadata for 63 files
+and directories plus the mount root. Empty files consume no blocks. A write
+past EOF zero-fills the gap. Each write checks total space before allocating,
+so ENOSPC preserves the file and cursor for that call. An earlier successful
+truncate or write is independent. There are no ownership checks or permissions
+beyond mount policy and descriptor mode. Only run trusted applications.
+
+## ELF32 applications
+
+Only run trusted code. Applications share SDRAM and hardware access with the kernel.
+Applications can use the original call gate or INT 80h with a matching FPGA and kernel.
+Most Linux binaries still need a port. XilianOS has its own entry convention and file records. There is no process isolation or timeout.
+A fault or HLT returns to the ROM, and a hung app may require a board reset.
+
+If the board boots v0.2 from flash, attach and issue `halt` first. Then use the
+commands below to build and temporarily upload this development kernel at XL32 READY.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
+```
+
+Try `run :demo World` without a card. The kernel passes the complete embedded
+ELF file through the same validator and segment loader as a file from FAT32.
+To use the SD path, place build/HELLO.ELF in the FAT32 root using a card reader
+while the board is off. After booting the development kernel use
+`run /HELLO.ELF "two words"`. Output includes `Hello from ELF32 two words`
+and `Exit 0`. The parser accepts eight words including the path and double quotes
+around a complete word. The console line limit still applies.
+
+Use [hello.c](apps/hello.c) as a starting point. Build a separate app from the repo root:
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -Source apps/hello.c -Output build/MYAPP.ELF
+readelf -h -l build/MYAPP.ELF
+```
+
+- [ABI v1](apps/xos.h) calls the ELF entry as i386 cdecl with argc, a null-terminated
+  argv vector and the console API. Return a signed int to resume the shell.
+  The [linker script](apps/app.ld) uses xos_main as entry. Use the compact core's
+  instruction subset. ELF machine type alone does not guarantee CPU compatibility.
+- [The loader](kernel/elf32.c) accepts little-endian i386 ET_EXEC up to 128 KiB
+  and 16 program headers. It validates ordered, nonoverlapping PT_LOAD ranges
+  and a file-backed executable entry before copying any segment. It clears BSS
+  on each launch. PT_DYNAMIC, PT_INTERP and PT_TLS are unsupported.
+- The kernel ends before 0x40000. Files stage at 0x40000..0x5ffff. The application
+  region is [0x100000, 0x780000), with a downward stack from 0x7eff00.
+  The next 256 bytes hold argv and argument strings.
+  The kernel retains the top 64 KiB. These are conventions, not hardware guards.
+  ELF reads have a separate 512-sector budget after open.
+- The implementation uses [xv6 format definitions](third_party/xv6/README.md).
+  References include the [ELF program header specification](https://gabi.xinuos.com/elf/07-pheader.html)
+  and [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
+
+## Writing C applications with the bundled libc
+
+The [small static library](libc/) supplies a startup shim for ordinary C programs.
+Build [libdemo.c](apps/libdemo.c) or substitute your own source file.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -Libc -Source apps/libdemo.c -Output build/LIBC.ELF
+```
+
+The script builds libc.a with Clang and ar in an isolated build directory. LLD links
+the required functions into a standalone ELF32 file. No shared library is needed
+on the card. The bundled `run :libc` uses this same example without a card reader.
+Without `-Libc`, applications still supply their own xos_main.
+
+For example, this application reads one line from a FAT32 file passed as argv[1].
+Save it as first.c, build with `-Libc -Source first.c -Output build/FIRST.ELF`,
+copy the executable to the card and use `run /FIRST.ELF /TEST.TXT`.
+
+```c
+#include <stdio.h>
+#include <errno.h>
+
+int main(int argc, char **argv) {
+  if (argc != 2) return 1;
+  FILE *f = fopen(argv[1], "rb");
+  if (!f) return errno;
+  char line[96];
+  if (fgets(line, sizeof line, f)) printf("%s", line);
+  int error = ferror(f) ? errno : 0;
+  if (fclose(f) && !error) error = errno;
+  return error;
+}
+```
+
+The [headers](libc/include/) define the supported subset.
+
+- Streams are unbuffered. fopen accepts r, w, a and their update (+) and binary
+  (b) variants. Only /ram accepts writable modes. Use fread, fgets, fgetc, ftell,
+  fseek, rewind, feof, ferror, clearerr and fclose. File input preserves CR and LF.
+  fwrite, fputs and fprintf can target the console or a writable RAM file.
+  For append mode every write goes to the current end even after seeking.
+- printf, fprintf and snprintf support %d, %i, %u, %x, %X, %s, %c and %%,
+  decimal field widths up to 4096 and numeric zero padding. There is no precision,
+  length modifier or floating-point formatting.
+- open, read, write, close and lseek operate on descriptors. stat supplies size
+  and synthesized mode bits. Use mkdir, unlink and rmdir in /ram. For directories use opendir, readdir and
+  closedir. Copy names before the next readdir on that stream. Set errno to zero
+  before reading to distinguish end of directory from an error on a null return.
+- The allocator uses 16-byte alignment, splits and coalesces free blocks and
+  releases the free tail with brk. Use malloc, calloc, realloc and free without
+  changing the break separately. Basic string and memory functions, exit and
+  single-task errno are included. Descriptor calls convert negative errors to
+  -1 and set errno. This is a freestanding subset for the XilianOS ABI.
+
+## System calls on the compact core
+
+### Programmable IDT
+
+The [kernel](kernel/idt.c) checks for 0x80 at port 0x99 and version 1 at
+0x9A. Before an ELF launch it loads a 256-entry table with LIDT (limit 2047).
+After return or exit it disables all gates and reloads the kernel table.
+Older INT 80h bitstreams keep using the fixed gate at 0x400.
+
+`run :idt` temporarily enables additional gates for the [test ELF](apps/idtcheck.c).
+It reads SIDT, nests INT 81h inside INT3, exercises both INTO paths and INT FFh,
+then writes and exits through INT 80h. Normal launches install only the syscall
+gate. An absent gate faults to ROM. Start both checks at XL32 READY.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Idt
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
+```
+
+Optional `-LinuxProbe` needs WSL Ubuntu with GNU as, ld and i386 execution.
+It links a [standalone static ELF](tests/linux_i386.s) at segment base 0x100000.
+Linux runs the file first, then XilianOS runs the same bytes as HELLO.ELF on a
+synthetic FAT32 disk. Both must print `i386 write OK` and exit with 37.
+This tests only write and exit. It bypasses libc and the process entry stack.
+XilianOS uses its own application entry, address range and file structures.
+
+### INT 80h
+
+With Xilian-32 [8310258](https://github.com/linbufan-create/xilian32/tree/8310258ef0ec74837566d41ba0f2ed94f919a123)
+and this kernel, `run :int80` tests the actual `CD 80` opcode. It prints
+`INT 80h OK`, writes to stderr, checks brk and deliberately exits with 42.
+Use `run :int80 -` for serial input or `run :int80 /ram/note` for a file.
+The built-in test checks port 0x99 and reports an unavailable gate on older
+hardware. ELF files built with `-Int80` require a compatible bitstream and kernel.
+
+Build with `-Int80` to select the interrupt path in both the app and the bundled
+libc. Without this flag the same source uses the legacy indirect call. Start
+the board checks at XL32 READY. The first uploads the kernel to SDRAM and
+the second uses a synthetic FAT32 disk. Neither updates Flash or the SD kernel.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -Int80 -Libc -Source apps/libdemo.c -Output build/LIB80.ELF
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Test -CheckSD -Int80
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Int80
+```
+
+During an ELF launch [app.c](kernel/app.c) enables the INT 80h syscall
+gate until the application exits. The CPU saves EIP, CS and arithmetic
+flags on the application stack. The handler preserves ECX and EDX, switches
+to the kernel stack through the existing dispatcher, then returns by IRETD.
+Exit discards the application stack. Both entry paths share all 12 calls.
+This is same-level execution without hardware privilege separation.
+
+### Legacy gate and shared ABI
+
+Include [apps/syscall.h](apps/syscall.h) and pass the API pointer from xos_main.
+The original v1 fields remain at the same offsets. Applications using the appended
+gate require a kernel built with this extension. The earlier ELF-only build cannot
+provide it. The gate is an ordinary indirect call on this CPU. It switches back to
+the kernel stack without a hardware privilege transition. Only run trusted programs.
+
+The [Linux i386 numbers](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)
+and [register convention](https://man7.org/linux/man-pages/man2/syscall.2.html)
+inform this subset. EAX carries the number and then the result. EBX, ECX and EDX
+hold up to three arguments. Errors are negative errno values, with raw brk semantics.
+
+| Number | Wrapper (after the API pointer) | XilianOS behavior |
+| --- | --- | --- |
+| 1 | xos_exit(status) | Discard the app stack, close files, show signed status and resume the shell |
+| 3 | xos_read(fd, buf, count) | Read a line on 0 or up to 4096 bytes per file read. Returns bytes read, 0 at EOF |
+| 4 | xos_write(fd, buf, count) | Write to UART on 1 or 2, or write bytes to a writable RAM file |
+| 5 | xos_open(path, flags) | Use 0 for read-only, XOS_O_DIRECTORY for directories or RAM flags below. Four shared slots (fd 3 through 6) have independent cursors |
+| 6 | xos_close(fd) | Close a descriptor. Slots 0 through 2 stay reserved even after close |
+| 10 | xos_unlink(path) | Remove a closed RAM file |
+| 19 | xos_lseek(fd, offset, whence) | Return the new signed 32-bit file position relative to start (0), current (1) or end (2) |
+| 39 | xos_mkdir(path, mode) | Create a RAM directory. Mode is ignored |
+| 40 | xos_rmdir(path) | Remove an empty, closed RAM directory |
+| 45 | xos_brk(address) | Return the resulting break. Pass 0 to query. Invalid requests return the old break |
+| 106 | xos_stat(path, st) | Fill an XilianOS size/type record and return 0 |
+| 141 | xos_getdents(fd, ent) | Return one XilianOS directory record in bytes, or 0 at end |
+
+For RAM files use O_RDONLY, O_WRONLY or O_RDWR with optional O_CREAT, O_EXCL
+(with O_CREAT), O_TRUNC or O_APPEND (both require write access). See
+[fcntl.h](libc/include/fcntl.h) or the XOS_O_ equivalents for direct syscalls.
+
+The [record layouts](apps/fileabi.h) are specific to XilianOS. Paths are at most
+255 bytes before the terminator. Seek past EOF is allowed. The next read returns
+zero until the cursor is moved back into the file. Actual FAT chain traversal
+is deferred until read and shares its 256-sector I/O budget. A distant seek on
+a large fragmented file can therefore succeed and the following read fail with
+EIO. A directory step has a 64-sector budget. All handles close at app exit.
+
+The [break](https://man7.org/linux/man-pages/man2/brk.2.html) starts at the
+16-byte aligned end of the highest loaded segment, including BSS. The maximum
+is 0x780000. Growing the heap zeroes new bytes. Pointers must fit within the
+application image/heap or the application stack and argument region. Checks
+on syscall buffers cannot protect memory against direct machine instructions.
+Both normal return and explicit exit close descriptors. RAM files remain available.
+
+Stdin accepts up to 63 printable ASCII characters plus newline. Short reads
+preserve the unused suffix. The terminal handles the 0x1e-prefixed read prompt
+and sends EOT on redirected input exhaustion. Console output drops CR, translates
+LF to CRLF and replaces 0x1e with a question mark to protect terminal framing.
+Use a loop for file reads and handle short transfers. Ordinary descriptors cannot write to SD.
+
+Common errors include -2 (missing file), -5 (I/O), -9 (invalid descriptor),
+-14 (bad buffer), -22 (invalid name), -24 (descriptor limit), -30 (unsupported
+open flags), -36 (path too long) and -38 (unknown call). See the
+[example and self-test](apps/syscheck.c) and [dispatcher](kernel/syscall.c).
+
+```c
+#include "syscall.h"
+
+int xos_main(int argc, const char *const argv[], const struct xos_api *os) {
+  if (argc != 2) return 1;
+  int fd = xos_open(os, argv[1], 0);
+  if (fd < 0) return fd;
+  char buf[128];
+  int n;
+  while ((n = xos_read(os, fd, buf, sizeof buf)) > 0) {
+    if (xos_write(os, 1, buf, n) != n) xos_exit(os, 2);
+  }
+  xos_close(os, fd);
+  return n;
+}
+```
+
+## Build and upload
+
+Use PowerShell 7, NASM, Clang, GNU ar, objcopy, objdump and LLD (or Windows rust-lld).
+Use [Xilian-32 at 8310258](https://github.com/linbufan-create/xilian32/tree/8310258ef0ec74837566d41ba0f2ed94f919a123).
+Scripts default to C:\Tools\x86_cpu_from_scratch. Pass -Hardware with a different checkout if needed.
+The first build downloads [FatFs R0.16 by ChaN](https://elm-chan.org/fsw/ff/) into
+build/ff16.zip. [The preparation script](scripts/fatfs.ps1) checks SHA-256 before extracting,
+retains upstream notices, enables long filename support with CP437 and keeps
+one cluster count division from becoming an unsupported BSF instruction on the compact CPU.
+Keep the archive for offline rebuilds. See [LICENSE](LICENSE) and the dependency notices.
+
+```powershell
+pwsh -NoProfile -File scripts/build.ps1
+```
+
+The output is build/XilianOS.bin. At XL32 READY use the following to build,
+upload a temporary kernel, then open the console.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
+```
+
+## SD kernel boot
+
+The FPGA ROM still accepts a pROM guest of at most 32 KiB. It starts a small
+[read-only first stage](boot/stage1.c) at 0x2000. This stage reads XOSBOOT.BIN
+from the FAT32 root into 0x40000, validates it and copies a short
+[handoff routine](boot/handoff.asm) to 0x80000. The routine copies the payload
+over the first stage, resets ESP to 0x800000 and jumps to 0x2000. The SDK
+startup clears the new BSS. A missing file, read error, invalid header or CRC
+failure returns to XL32 READY. Use only trusted cards. CRC detects corruption
+and does not authenticate executable code.
+
+The [packer](scripts/pack_kernel.py) emits XOS1 magic followed by three
+little-endian 32-bit words (load address 0x2000, payload byte length and IEEE
+CRC32 of the payload), then the flat kernel. The format caps payloads at
+192 KiB and the build checks that BSS ends by 0x40000. The first stage limits
+FAT traversal to 1536 sector reads after opening the file. Fragmentation can
+therefore affect which files boot. Use Python 3 for packing.
+
+From the OS checkout with the matching hardware branch and Gowin installed:
+
+```powershell
+pwsh -NoProfile -File scripts/build_stage1.ps1
+pwsh -NoProfile -File scripts/build.ps1 -Pack
+pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -BootImage ./build/stage1.bin -SdWrite
+```
+
+The build generates a .fs file without programming the board. Use Gowin
+**SRAM Program** for a temporary configuration. The default without -SdWrite
+also boots a prepared SD card but blocks writes. To prepare the card using a
+reader, copy build/XOSBOOT.BIN into the FAT32 root with the board off.
+Alternatively, with the write-enabled bitstream running and the board at
+XL32 READY, create a new file through the board:
+
+```powershell
+pwsh -NoProfile -File scripts/provision_sd.ps1 -Install -Port COM4
+```
+
+Without -Install this only builds the [temporary provisioning guest](boot/provision.c).
+Installation requires an absent XOSBOOT.BIN. Wait for XOSBOOT.BIN VERIFIED and
+XL32 READY. Reload the same .fs into SRAM to test automatic startup without a
+serial kernel upload. Attach with scripts/boot.ps1 -Port COM4 -Attach.
+The halt command returns to the ROM. A power cycle discards an SRAM configuration
+and restores whatever was previously programmed in external Flash.
+
+## Creating files on FAT32
+
+The VFS exposes /sd as read-only to applications and ordinary shell commands.
+The explicit shell command below copies a nonempty RAM file to a **new** SD root
+file. A name collision returns Already exists. There is no overwrite, deletion,
+directory creation, append or in-place modification on the card.
+
+```text
+write /ram/note XilianOS-SD-test
+save /ram/note XOSTEST.TXT
+cat /sd/XOSTEST.TXT
+```
+
+- Use an uppercase 8.3 name with letters, digits or underscore. The maximum file
+  size is 192 KiB plus 16 bytes. Use a backed-up, clean, healthy SDHC/SDXC card
+  with an MBR FAT32 partition, two mirrored FATs and root cluster 2 contained
+  in one cluster with a free entry. The volume and partition lengths must match.
+  Read-only access also works on supported superfloppies. Writes do not.
+- [Publication](kernel/sd_publish.h) uses FatFs create-new and sync on an
+  [in-memory sector overlay](kernel/sd_overlay.h) with 512 slots in the inactive
+  app arena. It checks file contents, existing directory bytes, allocation
+  changes and affected FAT copies before physical writes. A fragmented
+  allocation may exceed the overlay or scan budget and fail before commit.
+- The commit writes data, secondary FAT, primary FAT, advisory FSInfo hints
+  if present, then the directory entry. It checks each sector by readback,
+  remounts and compares the whole file. A commit error disables further
+  publication for the session. Check the card offline before retrying.
+  FAT32 does not journal these changes. Removal or power loss can leak clusters,
+  split the FAT copies or damage a directory. Never interrupt an active write.
+  Trusted native programs retain direct port access on this CPU.
+
+## Board checks
+
+See [SD boot checks](tests/sd_boot.md) for the tested artifacts and limitations.
+
+On a running kernel with a card inserted, run the first test. Omit -Attach at
+XL32 READY to upload first. Omit -CheckSD to skip physical media. The test
+overwrites the RAM note, checks shell behavior and returns to XL32 READY.
+The second test uploads a separate kernel using a synthetic disk in place of SPI.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Test -CheckSD
+pwsh -NoProfile -File tests/board.ps1 -Port COM4
+```
+
+[The fixture](tests/fixture.c) exercises a second primary partition, a fragmented
+file with CRLF across clusters, prompt-like text, control bytes, an empty file,
+a missing path and an injected sector failure. Both tests finish in the loader.
+Reload the SRAM bitstream to repeat the SD boot test.
+The board fixture also loads four separately linked ELF files, checks a negative exit
+status and repeated launches, and rejects invalid and unreadable files. It runs
+SYSCHECK.ELF from the fixture to read another file across a cluster boundary.
+It checks descriptor exhaustion, exit cleanup, stdin echo, missing files and
+injected I/O errors. [LIBTEST.ELF](tests/libc_check.c) checks formatted I/O, heap reuse,
+metadata, directory iteration, simultaneous handles, seeks across fragmented data,
+EOF, errors and read-only enforcement. On failure its exit code is the source line.
+These are synthetic FAT32 sectors on the actual CPU. Run `pwsh -NoProfile -File tests/elf32.ps1`
+with host GCC for independent header mutations and segment-copy checks.
+The board fixture also exercises mixed mounts, append and cross-block writes,
+descriptor cleanup, failed copy cleanup and ELF execution from RAMFS.
+Run `pwsh -NoProfile -File tests/ramfs.ps1` with GCC for full-pool and node
+exhaustion, rollback, zero filling and reuse in a host memory array.
+After `scripts/build.ps1 -Pack`, run `pwsh -NoProfile -File tests/publish.ps1`
+with GCC. The synthetic MBR disk tests the actual FatFs backend, header and CRC
+rejection, duplicate names, mismatched FATs, and a failed write at each commit
+position. These checks simulate returned I/O failures, not a torn sector or
+physical power loss.
+
+---

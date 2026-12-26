@@ -8,11 +8,16 @@ enum { XOS_EXIT = 1, XOS_READ = 3, XOS_WRITE = 4, XOS_OPEN = 5,
        XOS_CLOSE = 6, XOS_UNLINK = 10, XOS_LSEEK = 19, XOS_MKDIR = 39,
        XOS_RMDIR = 40, XOS_BRK = 45, XOS_STAT = 106, XOS_GETDENTS = 141 };
 
-// i386 register convention, entered with a near call on the compact CPU.
+// XOS_INT80 emits CD 80 directly. The default near call works on older cores.
 static inline int xos_call(const struct xos_api *os, int nr,
                            unsigned a, unsigned b, unsigned c) {
+#ifdef XOS_INT80
+  (void)os;
+  __asm__ volatile ("int $0x80" : "+a"(nr) : "b"(a), "c"(b), "d"(c) : "cc", "memory");
+#else
   __asm__ volatile ("call *%4" : "+a"(nr), "+c"(b), "+d"(c)
                     : "b"(a), "r"(os->gate) : "cc", "memory");
+#endif
   return nr;
 }
 static inline int xos_write(const struct xos_api *os, int fd, const void *p, unsigned n) {

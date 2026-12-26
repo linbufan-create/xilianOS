@@ -5,7 +5,11 @@
 #define XILIAN32_SD_H
 #define XOS_NO_MEDIA_WRITE
 static const uint8_t elf_file[] = {
+#ifdef XOS_LINUX_PROBE
+#include "../build/i386.inc"
+#else
 #include "../build/demo.inc"
+#endif
 };
 _Static_assert(sizeof elf_file <= 40 * 512, "Fixture FAT capacity");
 static const uint8_t libtest_file[] = {
