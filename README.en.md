@@ -91,7 +91,8 @@ also go to USB. Open `/dev/console` with O_WRONLY for screen-only writes.
 It accepts CR, LF, BS, TAB, FF, CSI H/f (one-based row and column), A/B/C/D,
 2J, K, ?25h/l and basic 16-color SGR. For example, a C string
 `"\033[2J\033[3;5H\033[96mHello\033[0m"` clears and writes bright cyan text.
-There is no local keyboard. A foreground program returns to text on exit.
+There is no local keyboard. On exit the shell restores its previous colors,
+shows the cursor and switches back to text.
 
 [Device files](kernel/devfs.c) cannot be created, truncated or appended.
 `/dev/fb0` is a seekable character device. The image has 120 lines of 160
@@ -116,7 +117,35 @@ pwsh -NoProfile -File tests/display_board.ps1 -Port COM4
 
 The host test uses simulated I/O. The board test leaves the kernel running
 and changes the displayed contents. Use `-Legacy` for the older video build.
-Readback checks FPGA storage. Check the connector, sync and colors with a monitor.
+The C2 framebuffer test compares all 19,200 bytes against an address-dependent
+pattern in FPGA RAM, then checks the last-byte boundary. Use a monitor to
+check the connector, sync and colors.
+
+### Viewing the board without a monitor
+
+These commands replace the displayed content with known examples and capture
+the actual character and pixel memories. Close other COM4 terminals first.
+
+```powershell
+pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Text -Demo -Render
+pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Pixels -Demo -Render
+```
+
+The [capture tool](scripts/capture.ps1) runs `screen dump` or `fb dump`
+on the serial shell. It verifies the dimensions and checksum, then saves
+a new raw file under `build/`. Text is 2,400 (character, attribute) pairs.
+Pixels are packed RGB332. Without `-Demo` the existing plane is read, including
+any prompt and command echo on the text screen. Initialize pixels before
+reading them. Without `-Render` no simulator or image converter is needed.
+
+With `-Render`, [Xilian-32](https://github.com/linbufan-create/xilian32/tree/feat/video-console)
+replays the bytes through the RTL video ports in Verilator. FFmpeg converts
+the resulting 720x480 PPM to a PNG. Set `-Hardware` to the hardware checkout
+if it is outside the default location. The cursor is hidden for the replay.
+The images below show reconstructed FPGA memory, not HDMI captures.
+
+![Text RAM replay](docs/display/text.png)
+![RGB332 RAM replay](docs/display/pixels.png)
 
 ## VFS and RAMFS
 

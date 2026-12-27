@@ -5,7 +5,8 @@
 #include "video.h"
 #include "tn20.h"
 
-static unsigned x, y, ink;
+static unsigned x, y, ink, shell_ink;
+static int bold;
 static int wrap;
 enum state { PLAIN, ESCAPE, CSI, DISCARD };
 static enum state state;
@@ -23,6 +24,7 @@ int screen_at(unsigned col, unsigned row) {
 
 int screen_color(unsigned fg, unsigned bg) {
   if (fg > 15 || bg > 15 || video_type() != VIDEO_DIRECT) return 0;
+  bold = 0;
   ink = fg | (bg << 4);
   video_ink(ink);
   return 1;
@@ -38,14 +40,19 @@ void console_init(void) {
   video_init();
   x = y = wrap = 0;
   state = PLAIN;
-  ink = 7;
+  bold = 0;
+  ink = shell_ink = 7;
+}
+
+void console_suspend(void) {
+  shell_ink = ink;
 }
 
 void console_resume(void) {
   // Do not let an unterminated escape, hidden cursor or graphics mode leak
   // into the next shell prompt when an application exits.
   state = PLAIN;
-  screen_color(7, 0);
+  screen_color(shell_ink & 15, shell_ink >> 4);
   video_cursor(1);
   if (video_showing()) video_graphics(0);
 }
@@ -67,9 +74,9 @@ static void printable(unsigned char c) {
 }
 
 static void sgr(unsigned p) {
-  if (!p) ink = 7;
-  else if (p == 1) ink |= 8;
-  else if (p == 22) ink &= ~8u;
+  if (!p) { ink = 7; bold = 0; }
+  else if (p == 1) bold = 1;
+  else if (p == 22) bold = 0;
   else if (p == 39) ink = (ink & 0xf0) | 7;
   else if (p == 49) ink &= 15;
   else if (p >= 30 && p <= 37) ink = (ink & 0xf0) | (p - 30);
@@ -84,7 +91,7 @@ static void control(unsigned char c) {
     if (!last && n == 25 && (c == 'h' || c == 'l')) video_cursor(c == 'h');
   } else if (c == 'm') {
     for (unsigned i = 0; i <= last; ++i) sgr(param[i]);
-    video_ink(ink);
+    video_ink(bold ? ink | 8 : ink);
   } else if (c == 'H' || c == 'f') {
     unsigned col = last && param[1] ? param[1] : 1;
     screen_at(col > COLS ? COLS - 1 : col - 1, n > ROWS ? ROWS - 1 : n - 1);

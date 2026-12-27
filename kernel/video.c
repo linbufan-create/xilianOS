@@ -74,14 +74,22 @@ void video_scroll(void) {
 }
 
 // Read video RAM itself, preserving the terminal location.
-int video_cell(unsigned x, unsigned y, unsigned ch, unsigned attr) {
+int video_read_cell(unsigned x, unsigned y, uint8_t *ch, uint8_t *attr) {
   if (type != VIDEO_DIRECT || x >= COLS || y >= ROWS) return 0;
   unsigned cx = tn20_in(COLUMN), cy = tn20_in(ROW);
   video_move(x, y);
-  int ok = wait_flags(SAMPLED, SAMPLED) && tn20_in(SAMPLE_CHAR) == ch &&
-           tn20_in(SAMPLE_ATTR) == attr;
+  int ok = wait_flags(SAMPLED, SAMPLED);
+  if (ok) {
+    *ch = tn20_in(SAMPLE_CHAR);
+    *attr = tn20_in(SAMPLE_ATTR);
+  }
   video_move(cx, cy);
   return ok;
+}
+
+int video_cell(unsigned x, unsigned y, unsigned ch, unsigned attr) {
+  uint8_t c, a;
+  return video_read_cell(x, y, &c, &a) && c == ch && a == attr;
 }
 
 static void seek_pixel(unsigned pos) {

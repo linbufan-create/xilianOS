@@ -4,6 +4,7 @@
 #include "video.h"
 #include "fs.h"
 #include "elf32.h"
+#include "tn20.h"
 
 static const char *word(const char *p, const char *name) {
   while (*name && *p == *name) { ++p; ++name; }
@@ -56,7 +57,8 @@ static void text_demo(void) {
   screen_puts("    Framebuffer: /dev/fb0    160 x 120    RGB332\n\n");
   for (unsigned i = 0; i < 16; ++i) {
     screen_at(4 + (i & 7) * 8, 7 + (i >> 3) * 2);
-    screen_color(i > 6 ? 0 : 15, i);
+    static const uint8_t contrast[16] = {15,15,0,0,15,15,0,0,15,0,0,0,0,0,0,0};
+    screen_color(contrast[i], i);
     screen_puts("  ");
     screen_putc('0' + i / 10);
     screen_putc('0' + i % 10);
@@ -71,24 +73,24 @@ static void text_demo(void) {
 // area for one whole-frame write, also efficient on stream-only hardware.
 static int draw(int check) {
   static const uint8_t bars[8] = {0xff,0xfc,0x1f,0x1c,0xe3,0xe0,0x03,0x00};
-  static const unsigned offsets[] = {0,19,20,159,160,511,4095,8192,15359,15360,19199};
   _Static_assert(FB_SIZE <= ELF_FILE_LIMIT, "Frame fits inactive staging space");
   uint8_t *frame = (uint8_t *)FILE_BASE;
   int fd = fs_open("/dev/fb0", XOS_O_RDWR);
   if (fd < 0) return 0;
   for (unsigned row = 0; row < FB_HEIGHT; ++row) {
     for (unsigned col = 0; col < FB_WIDTH; ++col) {
-      frame[row * FB_WIDTH + col] = row < 96 ? bars[col / 20] :
-        ((col >> 3) ^ (row >> 3)) & 1 ? 0xff : 0;
+      unsigned pos = row * FB_WIDTH + col;
+      // Both address bytes affect the test value, even across 256-byte boundaries.
+      if (check) frame[pos] = (uint8_t)(pos ^ (pos >> 8) ^ 0xa5);
+      else frame[pos] = row < 96 ? bars[col / 20] :
+        (((col >> 3) ^ (row >> 3)) & 1 ? 0xff : 0);
     }
   }
   int ok = fs_write(fd, frame, FB_SIZE) == FB_SIZE && video_showing();
   if (check) {
     uint8_t pixel;
-    for (unsigned i = 0; ok && i < sizeof offsets / sizeof offsets[0]; ++i) {
-      unsigned pos = offsets[i];
+    for (unsigned pos = 0; ok && pos < FB_SIZE; ++pos)
       ok = video_pixel(pos, &pixel) && pixel == frame[pos];
-    }
     uint8_t tail[2] = {0x5a, 0xff};
     if (ok) ok = fs_lseek(fd, -1, 2) == FB_SIZE - 1 && fs_write(fd, tail, 2) == 1 &&
       fs_write(fd, tail, 1) == -28 && video_pixel(FB_SIZE - 1, &pixel) && pixel == 0x5a &&
@@ -98,6 +100,54 @@ static int draw(int check) {
   }
   fs_close(fd);
   return ok;
+}
+
+// Emit only sampled RAM bytes, never the software shadow. ASCII hex keeps
+// both frame types clear of the USB protocol's record separator.
+static void send_byte(uint8_t value) {
+  static const char digits[] = "0123456789ABCDEF";
+  tn20_putc(digits[value >> 4]);
+  tn20_putc(digits[value & 15]);
+}
+
+static void snapshot(int pixels) {
+  if (video_type() != VIDEO_DIRECT) {
+    con_puts("Readback requires video C2\r\n");
+    return;
+  }
+  uint8_t *buf = (uint8_t *)FILE_BASE;
+  unsigned n = 0;
+  if (pixels) {
+    for (; n < FB_SIZE; ++n) {
+      if (!video_pixel(n, buf + n)) {
+        con_puts("No complete frame or readback timeout\r\n");
+        return;
+      }
+    }
+  } else {
+    for (unsigned row = 0; row < ROWS; ++row) {
+      for (unsigned col = 0; col < COLS; ++col) {
+        if (!video_read_cell(col, row, buf + n, buf + n + 1)) {
+          con_puts("Text readback timeout\r\n");
+          return;
+        }
+        n += 2;
+      }
+    }
+  }
+  tn20_puts(pixels ? "XOSRAM1 P\r\n" : "XOSRAM1 T\r\n");
+  uint32_t sum = 0;
+  for (unsigned i = 0; i < n; ++i) {
+    sum = sum * 33u + buf[i];
+    send_byte(buf[i]);
+    if (i % 160 == 159) tn20_puts("\r\n");
+  }
+  tn20_puts("END ");
+  send_byte(sum >> 24);
+  send_byte(sum >> 16);
+  send_byte(sum >> 8);
+  send_byte(sum);
+  tn20_puts("\r\n");
 }
 
 int screen_command(const char *line) {
@@ -113,6 +163,7 @@ int screen_command(const char *line) {
       con_puts(video_showing() ? "graphics\r\n" : "text\r\n");
     }
   } else if (!video_type()) con_puts("Video unavailable\r\n");
+  else if ((fb && equal(fb, "dump")) || (screen && equal(screen, "dump"))) snapshot(fb != 0);
   else if (fb) {
     if (equal(fb, "test")) {
       if (video_type() != VIDEO_DIRECT) con_puts("Readback requires video C2\r\n");
@@ -122,7 +173,7 @@ int screen_command(const char *line) {
       con_puts(ok ? "Graphics on; use fb text to return\r\n" : "Graphics failed\r\n");
     } else if (equal(fb, "text")) {
       con_puts(!video_graphics(0) ? "Text on\r\n" : "Text failed\r\n");
-    } else con_puts("Usage: fb demo|show|text|test\r\n");
+    } else con_puts("Usage: fb demo|show|text|test|dump\r\n");
   } else if (equal(line, "clear")) {
     video_graphics(0);
     screen_clear();
@@ -133,11 +184,12 @@ int screen_command(const char *line) {
     if (!pair(color, &a, &b) || !screen_color(a, b)) con_puts("Usage: color 0..15 0..15\r\n");
   } else if (equal(screen, "test")) {
     video_graphics(0);
+    console_suspend();
     int ok = check_text();
     console_resume();
     screen_clear();
     con_puts(ok ? "TEXT RAM PASS\r\n" : "TEXT RAM FAIL\r\n");
   } else if (equal(screen, "demo")) text_demo();
-  else con_puts("Usage: screen info|test|demo\r\n");
+  else con_puts("Usage: screen info|test|demo|dump\r\n");
   return 1;
 }

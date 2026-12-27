@@ -77,6 +77,14 @@ static void terminal(void) {
   console_resume();
   con_putc('R');
   assert(serial_bytes == 1 && cursor_on && video_cell(12, 0, 'R', 7));
+  screen_color(14, 4);
+  console_suspend();
+  screen_puts("\033[0;1;31mB\033[22mN");
+  assert(video_cell(13, 0, 'B', 9) && video_cell(14, 0, 'N', 1));
+  console_resume();
+  screen_putc('C');
+  assert(video_cell(15, 0, 'C', 0x4e));
+  screen_color(7, 0);
   no_sample = 1;
   assert(!video_cell(12, 0, 'R', 7));
   screen_puts("\033[9999;9999H\033[9999A\033[9999D!");

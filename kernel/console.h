@@ -2,6 +2,7 @@
 #ifndef XOS_CONSOLE_H
 #define XOS_CONSOLE_H
 void console_init(void);
+void console_suspend(void);
 void console_resume(void);
 void con_putc(char c);
 void con_puts(const char *s);

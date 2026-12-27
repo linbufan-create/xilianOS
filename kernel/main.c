@@ -19,7 +19,7 @@ static int equal(const char *a, const char *b) {
 static int dispatch(char *line) {
   if (!*line) return 0;
   if (equal(line, "help")) {
-    con_puts("help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt\r\nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT\r\nscreen info|test|demo  clear  cursor X Y  color FG BG  fb demo|show|text|test\r\n");
+    con_puts("help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt\r\nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT\r\nscreen info|test|demo|dump  clear  cursor X Y  color FG BG\r\nfb demo|show|text|test|dump  run :fb  linux :fb\r\n");
   } else if (equal(line, "info")) {
     con_puts("XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM\r\n");
   } else if (equal(line, "run") || (line[0] == 'r' && line[1] == 'u' &&

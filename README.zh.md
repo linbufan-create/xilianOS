@@ -69,7 +69,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | `linux :fb` | 在支持 INT 80h 和 C2 的位流上运行 [i386 设备测试](tests/linux_fb.c) |
 | `screen test`、`fb test` | 改写对应画面，从 FPGA 回读字符、属性或像素进行自检 |
 
-[控制台](kernel/console.c)独立驱动 80×30 个 ASCII 字符单元。命令输入只在屏幕本地回显，标准输出和错误输出同时送往串口。以 O_WRONLY 打开 `/dev/console` 可只写屏幕。支持 CR、LF、退格、制表、换页，以及 CSI H/f（行列从 1 开始）、A/B/C/D、2J、K、?25h/l 和基本 16 色 SGR。C 字符串 `"\033[2J\033[3;5H\033[96mHello\033[0m"` 会清屏、定位并显示亮青色文字。前台程序退出时恢复文本模式。当前没有本地键盘输入。
+[控制台](kernel/console.c)独立驱动 80×30 个 ASCII 字符单元。命令输入只在屏幕本地回显，标准输出和错误输出同时送往串口。以 O_WRONLY 打开 `/dev/console` 可只写屏幕。支持 CR、LF、退格、制表、换页，以及 CSI H/f（行列从 1 开始）、A/B/C/D、2J、K、?25h/l 和基本 16 色 SGR。C 字符串 `"\033[2J\033[3;5H\033[96mHello\033[0m"` 会清屏、定位并显示亮青色文字。前台程序退出时恢复文本模式、光标显示和进入应用前的 Shell 配色。当前没有本地键盘输入。
 
 [设备节点](kernel/devfs.c)禁止创建、截断和追加。`/dev/fb0` 是可定位的字符设备，160×120，每行 160 字节，共 19,200 字节。左上角为原点，偏移为 `160*y+x`，位 7:5、4:2、1:0 分别表示红、绿、蓝。写入后切换到图形模式。读取使用所有打开实例共享的内核缓存。首次更新初始化整帧，C2 后续只传输修改区间。读写跨过末尾时只传输剩余字节，在末尾读取返回 0，非空写入返回 ENOSPC。越界定位失败。单缓冲更新可能出现撕裂，绕过驱动写端口会导致缓存失配。
 
@@ -80,7 +80,23 @@ pwsh -NoProfile -File tests/display.ps1
 pwsh -NoProfile -File tests/display_board.ps1 -Port COM4
 ```
 
-第一项使用主机模拟端口。第二项连接已运行新内核的板子，替换测试画面并保留运行状态。旧版视频位流加 `-Legacy`。回读能检查 FPGA 显存，接口信号、同步及实际颜色需要接显示器确认。
+第一项使用主机模拟端口。第二项连接已运行新内核的板子，替换测试画面并保留运行状态。旧版视频位流加 `-Legacy`。C2 帧缓冲自检会写入随地址变化的图案，逐字节核对 FPGA 中的 19,200 字节，再检查末尾短写和越界保护。接口信号、同步及实际颜色需要接显示器确认。
+
+### 不接显示器查看显存
+
+关闭其他占用 COM4 的终端。下面的命令会在板上运行示例，再回读对应的显存。
+
+```powershell
+pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Text -Demo -Render
+pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Pixels -Demo -Render
+```
+
+[采集脚本](scripts/capture.ps1)通过串口执行 `screen dump` 或 `fb dump`，校验长度、行数及校验和，将原始字节保存到 `build/` 下的新目录。文本为 2,400 组字符与属性，图像为 RGB332。省略 `-Demo` 时直接读取已有内容，文本中会包含串口提示符和命令回显。图形显存需要先初始化。省略 `-Render` 时无需仿真器或图像转换工具。
+
+指定 `-Render` 后，[Xilian-32](https://github.com/linbufan-create/xilian32/tree/feat/video-console) 的 Verilator 测试台通过视频端口回放这些数据，由 FFmpeg 将 720×480 的 PPM 转为 PNG。硬件仓库不在默认目录时用 `-Hardware` 指定。下面是实板显存经 RTL 回放的结果，回放隐藏闪烁光标，未经过 HDMI 采集。
+
+![文本显存回放](docs/display/text.png)
+![RGB332 显存回放](docs/display/pixels.png)
 
 ## 虚拟文件系统和 RAMFS
 

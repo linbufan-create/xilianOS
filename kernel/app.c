@@ -282,6 +282,7 @@ void run_app(char *args, int linux_abi) {
     }
   }
   at_line_start = 1;
+  console_suspend();
   syscall_begin(info.end, linux_abi);
   idt_begin(int80_entry, probe);
   int status = app_enter(info.entry, argc, argv, &api, sp);

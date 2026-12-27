@@ -15,6 +15,7 @@ void video_cursor(int on);
 void video_char(char ch);
 void video_clear(void);
 void video_scroll(void);
+int video_read_cell(unsigned x, unsigned y, uint8_t *ch, uint8_t *attr);
 int video_cell(unsigned x, unsigned y, unsigned ch, unsigned attr);
 int video_pixel(unsigned pos, uint8_t *pixel);
 int fb_read(unsigned pos, void *buf, unsigned count);
