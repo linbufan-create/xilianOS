@@ -129,6 +129,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
         # Replay only transitions exercised by the i386 launcher. A held
         # Space must never become Open when the Apps frame arrives.
         launcher_actions = 0
+        filter_actions = 0
         for index, (line, status) in enumerate(cases):
             if line != "ui apps" and line.split()[:2] != ["ui", "find"]:
                 continue
@@ -154,6 +155,37 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
             if dialog.call_count != int(search) or output.getvalue() != expected + "\n" or viewer.busy:
                 raise AssertionError((index, line, dialog.call_count, output.getvalue()))
             launcher_actions += 1
+            if not search:
+                continue
+
+            # Replay the same query by typing over the actual Apps plane.
+            # An empty submission must clear the guest filter. Holding
+            # Return across the reply must not open the new selection.
+            draw(index)
+            output = StringIO()
+            with patch.object(window, "focus_displayof", return_value=window), \
+                    patch("mirror.simpledialog.askstring") as dialog, redirect_stdout(output):
+                for char in query or "x":
+                    key = SimpleNamespace(keysym=char, char=char, state=int(char.isupper()))
+                    viewer.key(key)
+                    viewer.key_release(key)
+                if not query:
+                    erase = SimpleNamespace(keysym="BackSpace", char="\b", state=0)
+                    viewer.key(erase)
+                    viewer.key_release(erase)
+                if (viewer.filter_text != query or not viewer.panel.find_withtag("filter-caret")
+                        or output.getvalue() or viewer.busy):
+                    raise AssertionError((index, query, viewer.filter_text, output.getvalue()))
+                enter = SimpleNamespace(keysym="Return", char="\r", state=0)
+                viewer.key(enter)
+                if not viewer.busy or viewer.filter_text is not None or viewer.panel.find_withtag("app-filter"):
+                    raise AssertionError(f"Unfinished launcher edit at prompt {index}")
+                draw(index+1)
+                viewer.key(enter)
+                viewer.key_release(enter)
+            if dialog.called or viewer.busy or output.getvalue() != expected + "\n":
+                raise AssertionError((index, query, output.getvalue()))
+            filter_actions += 1
 
         # Press over the window body, then release Alt before the button.
         # A delayed second press must neither select a row nor undo the drop.
@@ -272,6 +304,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
                 raise AssertionError((index, x, output.getvalue()))
     finally:
         window.destroy()
+    print(f"XILIANOS I386 INLINE FILTER REPLAY PASS ({filter_actions} transitions)")
     print(f"XILIANOS I386 LAUNCHER SHORTCUT REPLAY PASS ({launcher_actions} transitions)")
     print(f"XILIANOS I386 WINDOW MENU REPLAY PASS ({len(menus)} transitions)")
     print(f"XILIANOS I386 ALT DRAG REPLAY PASS ({len(drags)} transitions)")

@@ -6,7 +6,8 @@ libalpm's local database and transaction state machine. The source comes from th
 [Arch release archive](https://sources.archlinux.org/other/pacman/pacman-3.5.4.tar.gz).
 Use trusted ustar packages (raw or gzip) and a small private database.
 Install or upgrade by name with `-S` from the [offline repository](#offline-repository)
-or give `-U` one archive with dependencies already installed. There is no
+or pass [local archives](#installing-several-local-archives) to `-U`.
+Only one package at a time can replace an existing version. There is no
 network sync, signature check, xz or zstd support, or compatibility with
 current Arch repository binaries. The guest and kernel share privileges.
 A package can contain executable code.
@@ -463,7 +464,7 @@ verify installed bytes and permissions. Without `--needed`, the same
 version reports `already installed` and exits with 1. Downgrades are
 always rejected. The flag is valid only for an explicit offline `-S`
 transaction. A newer package still requires the normal integrity and
-dependency checks. `-U` continues to take an explicit archive path.
+dependency checks. `-U` takes explicit archive paths.
 
 ### Checking local dependencies
 
@@ -496,8 +497,9 @@ pacman -R --noconfirm motd-data
 The first `-T` reports a missing dependency with status 127. Installing
 `motd-data 1.10-1` makes the second check return 0 because libalpm compares
 numeric version segments. The program opens the adjacent `motd.txt` file
-and prints `Welcome to XilianOS, Cyrene!`. Trying to install the program
-first, or remove its data while the program is installed, returns 1.
+and prints `Welcome to XilianOS, Cyrene!`. Installing the program alone
+before its data returns 1. Removing the data while the program is
+installed also returns 1.
 
 Each `depend = NAME` line in `.PKGINFO` declares one required package.
 A literal name can include a version constraint using `=`, `<`, `>`, `<=`
@@ -506,8 +508,8 @@ or `>=`, with no spaces. Examples include `depend = libfoo` and
 compared only when both versions specify it. Use up to eight distinct
 names. Each name and version is limited to 23 bytes. Self dependencies,
 duplicate names, epochs, library sonames, virtual providers and optional
-dependencies are unsupported. Each `-U` handles one package. Only a fresh
-`-S` installation adds missing packages from the offline directory.
+dependencies are unsupported. Only a fresh `-S` installation selects
+missing packages from the offline directory.
 
 The local database stores the dependency list in `%DEPENDS%`. A mutation
 validates the installed descriptions before changing package files.
@@ -515,6 +517,37 @@ Before removal, the client reads the dependency lists of other packages
 and rejects the operation if it would take away their required provider.
 This checks installed package records. File existence is checked separately
 with `-Qk`. Use only a trusted database and packages.
+
+### Installing several local archives
+
+With the [two welcome archives](#checking-local-dependencies) in RAMFS
+and neither package installed, run these commands at the XilianOS prompt.
+
+```text
+pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar
+pacman -Qqkk
+linux /ram/bin/motd
+```
+
+The gzip archive contains the program. Its dependency is in the second,
+uncompressed archive. The client prints `installed motd-data 1.10-1`
+before `installed motd 1.0-1`. The program reads its text file and prints
+`Welcome to XilianOS, Cyrene!`. Both input archives remain available.
+
+The client opens each named archive under one database lock. It resolves
+requirements from the installed cache and the supplied packages only.
+It never searches `repo/` for an omitted provider. Shared dependencies
+are installed once. A duplicate package name, a version conflict, an
+unsatisfied dependency, a cycle or a file collision blocks the group.
+If writing a later package fails, the client attempts to roll back in
+reverse order. Check the [transaction limits](#supported-format-and-safeguards)
+and the database before retrying.
+
+All packages in a group must be new. Pass a single path to
+[upgrade an installed package](#upgrading-a-local-package). The client
+accepts up to eight archives. The XilianOS shell can pass at most five
+paths after `pacman -U --noconfirm` and the complete line must fit in
+63 characters. The example above uses 62.
 
 ### Previewing a removal
 
@@ -657,8 +690,8 @@ dependencies first. There is no automatic multi-package upgrade.
   malformed metadata even if a search would exclude the package.
 - All writes require `--noconfirm`. A fresh `-S` install accepts several
   targets and can skip equal versions with `--needed`. `-R` accepts one
-  or more names. `-U` takes one archive and accepts fresh installs and strictly
-  newer versions. A reinstall or downgrade
+  or more names. `-U` accepts several fresh packages together or one
+  strictly newer replacement. A reinstall or downgrade
   reports `duplicate target`. Install scripts, links and unmanaged file
   collisions are refused. The `pacman` package and
   `bin/pacman` path are reserved. Running an installed program requires a
@@ -865,6 +898,11 @@ literal terms in place of the upstream regular expression engine. The
 [offline resolver](../ports/pacman/repository.c) uses `alpm_pkg_load`,
 `alpm_find_satisfier` and `alpm_add_pkg` to build a dependency-first target
 list from the directory. All explicit names share one graph and scan.
+For `-U` the port keeps the upstream `pacman_upgrade` load and add loop.
+After all archives are loaded, the same dependency traversal orders
+the existing `alpm_trans_get_add()` entries. The port publishes this
+order only after validating the entire graph. It preserves ownership
+of the package objects and uses the existing prepare and commit paths.
 Installed versions in a group must match exactly under the libalpm
 comparison and require `--needed`. The client resolves fresh targets before
 asking libalpm to process those skips. The [local adapter](../ports/pacman/transaction.c)
@@ -905,6 +943,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_m
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrade_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_sync_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_upgrade_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_remove_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_archive_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_print_wsl.py -v
@@ -1058,6 +1097,15 @@ creating the repository. A directory passed as the first input must
 produce an error without suppressing the next valid package. The local
 database and the binary directory must still be empty before installation.
 
+The [local archive tests](../tests/pacman_multi_upgrade_wsl.py) check
+that `-U` uses one lock, reads each archive once and leaves the repository
+unopened. They exercise eight full packages, a ninth target, dependency
+errors, collisions with input paths and rollback after a short write.
+In emulation the client runs out of RAMFS nodes while writing the
+second local package's `files` record and must unwind the first package
+before a retry. The [dependency test](../tests/pacman_deps.py) also
+exercises the 62-character command above with a resident client.
+
 The [multi-target tests](../tests/pacman_multi_sync_wsl.py) watch the
 lock and archive opens on Linux. They cover shared dependencies, explicit
 target order, equal-version skips, conflicts and overlapping paths.
@@ -1076,7 +1124,12 @@ In kernel emulation, the multi-target test holds the last database
 directory busy, verifies all three packages after rollback, runs both
 restored Linux programs, then retries the same three-name removal.
 
-On the board, `-Sync -Multi -GroupRemove` checks missing confirmation,
+On the board, `-Sync -Multi -GroupRemove` first copies two archives
+into a new short directory so the `linux :uart` command fits exactly.
+Before creating a repository the test rejects a duplicate input, installs
+the program and its dependency from explicit paths, checks their bytes,
+runs the program, removes the packages and checks the temporary directory
+is gone. It then installs by name and checks missing confirmation,
 duplicate names and a dependency still required outside the selected
 group. With a private lock marker present, it checks that `-Rp` refuses
 removal of a required provider, orders the program before its data and reports

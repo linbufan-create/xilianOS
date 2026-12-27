@@ -49,6 +49,43 @@ command(f"pacman -Qpk {app}", "error: invalid option: conflicting local query fl
 command(f"ls {root}/db/db.lck", "Not found")
 command(f"ls {root}/db/local", "(empty)")
 command(f"ls {root}/bin", "(empty)")
+# Supply the consumer first, without a repository. The real UART form
+# leaves just enough space for the private root and two short paths.
+incoming = "/ram/abc"
+command(f"mkdir {incoming}", "OK")
+command(f"cp {app} {incoming}/a", "OK")
+command(f"cp {root}/a {incoming}/b", "OK")
+local = f" -Ur{root} --noconfirm {incoming}/a {incoming}/b"
+if len("linux :uart"+local) != 63:
+    raise AssertionError("Expected the full UART line")
+transfer(image("pacman"), f"ELF OK\r\nerror: '{incoming}/a': duplicate target\r\nExit 1",
+         local[:-1]+"a")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
+# Leave eight free nodes: lock, first package, second through desc.
+for i in range(29):
+    command(f"mkdir /ram/fill{i}", "OK")
+command(f"pacman{local}",
+        f"error: could not open file {root}/db/local/motd-1.0-1/files: No space left on device\n"
+        "error: failed to commit transaction (could not update database)\nExit 1")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
+for i in range(29):
+    command(f"rmdir /ram/fill{i}", "OK")
+transfer(image("pacman"), "ELF OK\r\ninstalled motd-data 1.10-1\r\ninstalled motd 1.0-1\r\nExit 0",
+         local)
+command(f"pacman -Qqkk -r {root}", "Exit 0")
+command(f"linux {root}/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
+command(f"pacman -R --noconfirm -r {root} motd-data motd",
+        "removed motd 1.0-1\nremoved motd-data 1.10-1\nExit 0")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
+command(f"rm {incoming}/a", "OK")
+command(f"rm {incoming}/b", "OK")
+command(f"rmdir {incoming}", "OK")
 command(f"mkdir {repo}", "OK")
 for i, name in enumerate(names):
     command(f"cp /ram/t58cd000{i}/a {repo}/{name}", "OK")
@@ -158,6 +195,7 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
 command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN MULTI-ARCHIVE INSTALL AND ROLLBACK PASS")
 print("XILIANOS PACMAN REMOVAL PRINT PASS")
 print("XILIANOS PACMAN OFFLINE PRINT PASS")
 print("XILIANOS PACMAN PACKAGE FILE QUERY PASS")

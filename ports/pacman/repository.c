@@ -216,6 +216,8 @@ struct plan {
   pmpkg_t *seen[PM_REPO_LIMIT];
   unsigned count;
   unsigned done[PM_REPO_LIMIT];
+  pmpkg_t *ordered[PM_REPO_LIMIT];
+  unsigned finished;
 };
 
 // DFS depth is bounded by the number of archives. A second visit to a
@@ -249,12 +251,46 @@ static int resolve(struct plan *plan, pmpkg_t *pkg) {
     }
     if (resolve(plan, dep)) return -1;
   }
-  if (alpm_add_pkg(pkg)) goto invalid;
+  plan->ordered[plan->finished++] = pkg;
   plan->done[index] = 1;
   return 0;
 invalid:
   fprintf(stderr, "error: cannot resolve %s\n", pkg->name);
   return -1;
+}
+
+// Each DFS slot is initialized on first use. Clearing the complete plan
+// here would make Clang emit REP STOS, unavailable on the compact core.
+static int start_plan(struct plan *plan) {
+  plan->count = 0;
+  plan->finished = 0;
+  pm_errno = 0;
+  plan->local = alpm_db_get_pkgcache(alpm_option_get_localdb());
+  if (!pm_errno) return 0;
+  fprintf(stderr, "error: cannot read local database\n");
+  return -1;
+}
+
+// -U has already loaded each archive and libalpm owns the unique targets.
+// Resolve only against the installed cache and this explicit list. Do not
+// reorder in place until every target has been checked, even on a cycle.
+int pm_order_archives(alpm_list_t *packages) {
+  struct plan plan;
+  unsigned count = alpm_list_count(packages);
+  if (count < 2 || count > PM_REPO_LIMIT || start_plan(&plan)) return -1;
+  plan.repo = packages;
+  for (alpm_list_t *it = packages; it; it = it->next) {
+    pmpkg_t *pkg = it->data;
+    if (_alpm_pkg_find(plan.local, pkg->name)) {
+      fprintf(stderr, "error: version change requires a single target: %s\n", pkg->name);
+      return -1;
+    }
+    if (resolve(&plan, pkg)) return -1;
+  }
+  if (plan.finished != count) return -1;
+  for (unsigned i = 0; i < count; ++i, packages = packages->next)
+    packages->data = plan.ordered[i];
+  return 0;
 }
 
 // All explicit targets share a scan and a dependency graph. Only writes
@@ -266,13 +302,7 @@ int pm_repo_add(alpm_list_t *targets, int needed) {
     return -1;
   }
   struct plan plan;
-  if (pm_repo_scan(&plan.repo)) return -1;
-  plan.count = 0;
-  plan.local = alpm_db_get_pkgcache(alpm_option_get_localdb());
-  if (pm_errno) {
-    fprintf(stderr, "error: cannot read local database\n");
-    return -1;
-  }
+  if (pm_repo_scan(&plan.repo) || start_plan(&plan)) return -1;
   pmpkg_t *installed[PM_REPO_LIMIT];
   unsigned count = 0;
   for (alpm_list_t *p = targets; p; p = p->next) {
@@ -313,6 +343,14 @@ int pm_repo_add(alpm_list_t *targets, int needed) {
       }
     }
     installed[count++] = target;
+  }
+
+  // Unlike -U, sync has not submitted any archive to libalpm yet.
+  for (unsigned i = 0; i < plan.finished; ++i) {
+    if (alpm_add_pkg(plan.ordered[i])) {
+      fprintf(stderr, "error: cannot resolve %s\n", plan.ordered[i]->name);
+      return -1;
+    }
   }
 
   // Defer the upstream --needed notices until all names and dependencies

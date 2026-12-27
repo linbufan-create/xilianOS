@@ -214,6 +214,46 @@ function Test-XosSync {
   Test-XosShell "ls $base" @('Not found')
 }
 
+# The entire linux :uart command is 63 characters. Copy the two verified
+# inputs to an exclusively created short directory instead of changing
+# the caller's working directory or overwriting a fixed archive path.
+function Test-XosLocalGroup([string]$AppArchive) {
+  $short = '/ram/' + [guid]::NewGuid().ToString('N').Substring(0,3)
+  $install = "-Ur$base --noconfirm $short/a"
+  $created = $copiedApp = $copiedData = $installed = $false
+  try {
+    Test-XosShell "mkdir $short" @('OK')
+    $created = $true
+    Test-XosShell "cp $AppArchive $short/a" @('OK')
+    $copiedApp = $true
+    Test-XosShell "cp $base/a $short/b" @('OK')
+    $copiedData = $true
+    Test-XosGuest $pm "$install $short/a" "error: '$short/a': duplicate target`r`nExit 1"
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosShell "ls $base/db/local" @('(empty)')
+    Test-XosShell "ls $base/bin" @('(empty)')
+    Test-XosGuest $pm "$install $short/b" "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0"
+    $installed = $true
+    Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
+    Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
+    Test-XosGuest $provider "check $token" "Payload verified`r`nExit 0"
+    Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
+  } finally {
+    if ($installed) {
+      Test-XosGuest $pm "-R --noconfirm -r $base motd-data motd" (
+          "removed motd 1.0-1`r`nremoved motd-data 1.10-1`r`nExit 0")
+      Test-XosShell "ls $base/db/db.lck" @('Not found')
+      Test-XosShell "ls $base/db/local" @('(empty)')
+      Test-XosShell "ls $base/bin" @('(empty)')
+    }
+    if ($copiedData) { Test-XosShell "rm $short/b" @('OK') }
+    if ($copiedApp) { Test-XosShell "rm $short/a" @('OK') }
+    if ($created) { Test-XosShell "rmdir $short" @('OK') }
+  }
+  Test-XosShell "ls $short" @('Not found')
+  Write-Output 'XILIANOS LIVE PACMAN MULTI-ARCHIVE PASS'
+}
+
 # Three separate trees hold the input archives. Only the first receives
 # packages. Check each installed payload against the original before removal.
 # The on-board negative tests never exhaust RAMFS or modify other packages.
@@ -248,6 +288,7 @@ function Test-XosMultiSync {
     Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosShell "ls $base/db/local" @('(empty)')
     Test-XosShell "ls $base/bin" @('(empty)')
+    if ($GroupRemove) { Test-XosLocalGroup $app }
     Test-XosShell "mkdir $repo" @('OK')
     $folder = $true
     foreach ($name in $names) {

@@ -47,6 +47,8 @@ pacman -R --noconfirm machine
 
 [版本依赖示例](docs/pacman.md#checking-local-dependencies)把欢迎文字和读取它的 Linux i386 程序分成 `motd-data`、`motd` 两个包。板端执行 `pacman -T motd-data>=1.9`，版本满足时返回 0，缺少依赖时列出未满足的条件并返回 127。每个包可声明最多 8 项直接依赖。用 `-U` 安装单个归档时，需要先装好依赖。如果只卸载 `motd-data`，仍依赖它的程序会阻止卸载。
 
+传入示例中的两个归档后，可以运行 `pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar` [一次安装多个本地软件包](docs/pacman.md#installing-several-local-archives)。即使程序写在前面，客户端也会先装数据包，再装程序。依赖只从已安装的软件包和本次指定的归档中查找。已有软件包仍需单独升级。
+
 用 `pacman -Rp motd-data motd` [预览卸载顺序](docs/pacman.md#previewing-a-removal)。程序依赖数据包，所以 `motd` 排在 `motd-data` 前面。预览会核对文件内容，不获取数据库锁，也不删除文件。用 `pacman -Rp --print-format=%n:%s motd` 可以查看安装后的实际字节数。
 
 [一起卸载](docs/pacman.md#removing-several-packages)时可以用 `pacman -R --noconfirm motd-data motd`。客户端会先核对两个包的文件和安装记录，再先卸载程序，后卸载数据。如果还有其他程序需要这份数据，两个包都会保留。
@@ -79,7 +81,7 @@ pacman -R --noconfirm machine
 
 在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。
 
-按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里按 **Ctrl+F** 搜索。提交空白搜索可清除筛选。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
+按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。**Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 

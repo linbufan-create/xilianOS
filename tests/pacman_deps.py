@@ -66,7 +66,14 @@ run()
 send(bootstrap, "", "pacman 3.5.4-1 staged in RAMFS\nExit 0")
 send(data, "put", "Saved /ram/local.pkg.tar\nExit 0")
 send(app, "put", "Saved /ram/local.pkg.tar.gz\nExit 0")
+group = "pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar"
+if len(group) > 63:
+    raise AssertionError("Documented local group exceeds shell line limit")
 cases.extend([
+    (group, "installed motd-data 1.10-1\r\ninstalled motd 1.0-1\r\nExit 0"),
+    ("pacman -Qqkk", "Exit 0"),
+    ("linux /ram/bin/motd", welcome),
+    ("pacman -R --noconfirm motd-data motd", "removed motd 1.0-1\r\nremoved motd-data 1.10-1\r\nExit 0"),
     ("pacman -U --noconfirm /ram/local.pkg.tar.gz", refused.replace("\n", "\r\n")),
     ("pacman -U --noconfirm /ram/local.pkg.tar", "installed motd-data 1.10-1\r\nExit 0"),
     ("pacman --deptest motd-data>=1.9", "Exit 0"),
@@ -81,4 +88,5 @@ cases.extend([
     ("cat /ram/bin/motd.txt", "reader-test"),
 ])
 run()
+print("XILIANOS PACMAN RESIDENT ARCHIVE GROUP PASS")
 print("XILIANOS PACMAN DEPENDENCIES PASS")

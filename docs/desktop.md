@@ -139,16 +139,30 @@ tasks directly. F4 leaves the launcher, TUI and smaller GUI unchanged.
 ### Finding and launching applications
 
 Press **F9** or click **XilianOS** in the top bar. The HD launcher lists
-Files, Notes, System and eligible programs in `/ram/bin`. Use the arrows,
-WASD or the mouse wheel to move through four results per page. Press
-**F11** or click the search field to filter by part of a name. Matching
-ignores ASCII letter case. Submit a blank search or click **Clear** to
-see all results again. **R** refreshes the list.
+Files, Notes, System and eligible programs in `/ram/bin`. Use the arrows
+or the mouse wheel to move through four results per page. Press **F11**
+or click the search field to filter by part of a name. Matching ignores
+ASCII letter case. Submit a blank search or click **Clear** to see all
+results again. In the serial keyboard interface, WASD also navigates and
+**R** refreshes the list.
+
+In the current wide USB viewer, start typing in the Apps list to replace
+the search text. Letters and digits, including WASD, R, Q and 1 to 3,
+type into the field here. Previous results dim during editing. Backspace
+removes one character. Clear empties the draft. Press Enter to send the
+whole filter to the board or Esc to discard it. A blank draft clears the
+filter on submission. Changing focus cancels the draft.
+
+Wait for the updated list, then press Enter again to select a result.
+Holding Enter through the update cannot open the selected item. Opening a
+program still requires a separate confirmation. Typing a search does not
+run commands in the shell.
 
 In the HD USB viewer, **Ctrl+Space** opens the launcher over the current
 workspace. Press it again to dismiss the list. Your previous layout
 returns, including a pair of tiled windows. Each new search session starts
-with the full list. Use **Ctrl+F** in the list to open the filter dialog.
+with the full list. Use **Ctrl+F** or **F11** to open the filter dialog
+with any pending draft already filled in.
 Cancel to keep the previous filter or submit an empty string to clear it.
 If an input method intercepts Ctrl+Space, use F9 or the top bar instead.
 
@@ -571,7 +585,9 @@ pages, opening the eighth entry and crossing into a short final page.
 The split view tests compare the two halves across focus changes and
 check swapping, selection updates and restoration after displacement.
 The launcher test stages four Linux ELF fixtures with XPM in the emulated
-guest. It verifies filtering, cancellation and explicit launches through
+guest. The viewer replays seven searches using inline typing as well as
+the shortcut dialog, including clearing the filter and holding Enter across
+a new frame. The test checks filtering, cancellation and explicit launches through
 `int 0x80`. The test compares the output of `id` and a missing-argument
 error from `wc`, checks their exit codes and verifies pixel-for-pixel
 restoration of a split view. The host UI test checks exact-width lines,

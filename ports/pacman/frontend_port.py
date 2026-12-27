@@ -63,7 +63,8 @@ def prepare(src: Path, out: Path) -> list[Path]:
            # The library log callback also enters here, bypassing pm_printf.
            # Keep DB errors out of local info, ownership and full-check output.
            """if(!config) return vfprintf(stream, format, args);
-if((config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE) && level == PM_LOG_ERROR) stream = stderr;
+if(level == PM_LOG_ERROR && (config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE ||
+        config->op == PM_OP_UPGRADE)) stream = stderr;
 if(config->op == PM_OP_QUERY && level == PM_LOG_ERROR &&
         (config->op_q_isfile || config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
          config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade)) stream = stderr;""",
@@ -213,9 +214,13 @@ pm_errno = 0;""",
     return(1);
 }""", (47, 60))
 
-    # One archive for -U. The upstream removal loop accepts several names.
-    # Require explicit --noconfirm before taking a database lock.
-    select("upgrade", (1, 51), (68, 97), (136, 142), (165, 167), (198, 207))
+    # Keep the upstream -U load/add loop. Reorder its borrowed package
+    # pointers before prepare without adding targets from a repository.
+    select("upgrade", (1, 33), '#include "transaction.h"', (34, 51), (68, 91),
+           """if(targets->next && pm_order_archives(alpm_trans_get_add())) {
+    trans_release();
+    return(1);
+}""", (92, 97), (136, 142), (165, 167), (198, 207))
     select("remove", (1, 37), (40, 47), (51, 52), 62,
            (64, 88), "char *targ = target;", (95, 104), (126, 129),
            # Use the prepared libalpm list and the upstream print-only exit.
@@ -281,7 +286,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
            "       %s -S --noconfirm [--needed] PACKAGE [...]   (offline install or single upgrade)\n", myname, myname);
     printf("       %s -Rp [--print-format FORMAT] PACKAGE [...]  --remove --print\n", myname);
-    printf("       %s -U --noconfirm FILE.pkg.tar\n"
+    printf("       %s -U --noconfirm FILE.pkg.tar [...]  (fresh group or single upgrade)\n"
            "       %s -R --noconfirm PACKAGE [...]\n", myname, myname);
     printf("  -Q --query    local database or archive    -T --deptest\n"
            "  -q --quiet    -l --list    -k --check    -b --dbpath PATH\n"
@@ -385,9 +390,10 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
         }
     }
     if(!config->op_s_info && !config->print && (!config->noconfirm || !pm_targets ||
-            (config->op == PM_OP_UPGRADE && pm_targets->next) || !*(char *)pm_targets->data)) {
+            (config->op == PM_OP_UPGRADE && alpm_list_count(pm_targets) > PM_REPO_LIMIT) ||
+            !*(char *)pm_targets->data)) {
         pm_fprintf(stderr, PM_LOG_ERROR, "%s\n", config->op == PM_OP_UPGRADE ?
-                "invalid option: specify --noconfirm and one local target" :
+                "invalid option: specify --noconfirm and 1 to 8 local archives" :
                 "invalid option: specify --noconfirm and at least one package name");
         return(1);
     }

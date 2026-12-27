@@ -399,9 +399,8 @@ int pm_prepare_local(pmtrans_t *trans) {
   if (previous.pkg && list->next) return fail(PM_ERR_TRANS_TYPE);
   if (previous.pkg && prepare_files(&previous, 1)) return -1;
 
-  // Only the offline resolver can submit multiple targets. It checks every
-  // dependency against the installed cache or an earlier member. Validate
-  // the local records and all paths before creating the first file.
+  // Both -S and -U order fresh groups against the installed cache and
+  // earlier members. Validate local records and all paths before writing.
   batch_count = 0;
   for (alpm_list_t *it = trans->add; it; it = it->next) {
     struct file_set *set = find_set(it->data);

@@ -1474,6 +1474,145 @@ def check_launcher_keys(viewer, desktop, legacy):
         assert out.getvalue() == "F9\nFIND test-app\nFIND\nF9\nSpacebar\n"
 
 
+def check_inline_filter(viewer, legacy):
+    apps = panel("Apps 1/3", 0)
+    results = panel("Apps 1/1", 0)
+    review = panel("Confirm id", 0)
+    out = StringIO()
+
+    def press(key, state=0, char=None, stamp=0):
+        event = SimpleNamespace(keysym=key, state=state, time=stamp)
+        if char is not None:
+            event.char = char
+        viewer.key(event)
+
+    def release(key, stamp=0):
+        viewer.key_release(SimpleNamespace(keysym=key, time=stamp))
+
+    def tap(key, state=0, char=None):
+        press(key, state, char)
+        release(key)
+
+    def expect(text=None, sent=""):
+        assert viewer.filter_text == text, (viewer.filter_text, text)
+        assert bool(viewer.panel.find_withtag("app-filter")) == (text is not None)
+        if text is not None:
+            assert viewer.panel.itemcget("filter-value", "text") == text
+        assert out.getvalue() == sent and viewer.busy == bool(sent), out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
+                                            return_value=viewer.root) as focus, \
+            patch.object(simpledialog, "askstring", return_value="id") as ask:
+        for scale in (1, 2):
+            unit = 3*scale
+            viewer.wide_scale = scale
+            viewer.draw(apps)
+            assert "Type to filter" in viewer.hint.cget("text")
+            for c in "WaSdRqETgM12345678":
+                tap(c, int(c.isupper()), c)
+            for key, c in zip(("period", "underscore", "plus", "minus"), "._+-"):
+                tap(key, 1 if c in "_+" else 0, c)
+            tap("z")  # Over the 22 character limit.
+            expect("WaSdRqETgM12345678._+-")
+            x, top, _, bottom = viewer.panel.coords("filter-caret")
+            assert 48*unit < x < 195*unit and 40*unit < top < bottom < 56*unit
+            assert "22/22" in viewer.status.cget("text")
+            tap("BackSpace")
+            for invalid in ("/", "\n", "\u0100", "a\nb"):
+                tap("slash", char=invalid)
+            for key in ("space", "F10", "Down", "Tab"):
+                tap(key)
+            wheel_at(viewer, 100, 65, 120)
+            expect("WaSdRqETgM12345678._+")
+            press("Escape")
+            tap("Escape")  # A held Esc cannot also close Apps.
+            expect()
+            assert viewer.status.cget("text") == viewer.last
+            tap("i")
+            press("d")
+            tap("d")
+            expect("id")
+            press("Return", char="\r")
+            expect(sent="FIND id\n")
+            press("space")
+            press("KP_Enter")
+            press("F10")
+            viewer.draw(results)
+            for key in ("space", "KP_Enter"):
+                tap(key)  # Rejected before the result must stay rejected.
+            release("Return", 95)
+            press("Return", stamp=95)  # X11 auto-repeat after readback.
+            release("Return", 96)
+            expect()
+            tap("Return")
+            expect(sent="Enter\n")
+            viewer.draw(review)
+            tap("F10")  # Still held from Apps. Never launch a binary.
+            expect()
+
+        viewer.draw(panel("Apps 0/0", 0))
+        tap("x")
+        tap("BackSpace")
+        tap("BackSpace")
+        expect("")
+        tap("KP_Enter")
+        expect(sent="FIND\n")
+        viewer.draw(apps)
+        tap("space")
+        expect(sent="Spacebar\n")
+        viewer.draw(apps)
+        for state in (4, 8, 0x20000):
+            tap("q", state, "q")
+        tap("q", char="\u0100")
+        tap("KP_3", char="")
+        expect()
+        tap("x")
+        clear = SimpleNamespace(x=210*unit, y=45*unit)
+        viewer.click(clear)
+        expect("")
+        row = SimpleNamespace(x=50*unit, y=70*unit)
+        viewer.click(row)
+        viewer.double_click(row)
+        expect()
+        tap("x")
+        viewer.send("Enter")  # Open toolbar button dismisses the draft.
+        expect()
+        tap("x")
+        viewer.focus_out(None)
+        focus.return_value = None
+        tap("w")
+        tap("Return")
+        expect()
+        focus.return_value = viewer.root
+        tap("x")
+        viewer.inbox.put(review)
+        press("Return")
+        viewer.draw(viewer.inbox.get_nowait())
+        tap("Return")
+        expect()
+        ask.assert_not_called()
+        viewer.draw(apps)
+        tap("i")
+        tap("f", 4)
+        assert ask.call_args.kwargs["initialvalue"] == "i"
+        expect(sent="FIND id\n")
+        viewer.draw(results)
+        tap("x")
+        tap("space", 4)
+        expect(sent="F9\n")
+        for line in (legacy, panel("Apps 1/3", 0, tag="W0"), panel("Apps 4/3", 0),
+                     panel("Switcher Files", 0), review, panel("Output id 1/1", 0)):
+            viewer.draw(line)
+            assert "Type to filter" not in viewer.hint.cget("text")
+            tap("x", char="x")
+            expect()
+        viewer.draw(panel("Apps 1/3", 0, tag="W0"))
+        tap("w")
+        expect(sent="W\n")
+
+
 def check_apps(viewer, desktop):
     status = "UI GUI Apps 4/6 [HD]"
     confirm = "UI GUI Confirm test-app [HD]"
@@ -1626,6 +1765,7 @@ def run(root, hardware):
     check_window_menu(viewer)
     check_placement_keys(viewer, desktop, frame)
     check_launcher_keys(viewer, desktop, frame)
+    check_inline_filter(viewer, frame)
     check_apps(viewer, desktop)
     check_output(viewer, desktop)
     out = StringIO()

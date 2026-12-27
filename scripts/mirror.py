@@ -25,6 +25,7 @@ SHIFTED_DIGITS = {"exclam": "1", "at": "2", "numbersign": "3",
 ARROWS = ("Left", "Right", "Up", "Down")
 CTRL_SHIFT = 0x04 | 0x01
 ALT = 0x08 | 0x20000  # Mod1 on X11, Alt on Windows.
+APP_QUERY = re.compile(r"[A-Za-z0-9._+-]{0,22}")
 
 
 def channel(n):
@@ -444,6 +445,7 @@ class Viewer:
         self.view = None
         self.toggle_slot = None
         self.launcher_keys = False
+        self.filter_text = None  # An empty draft is a request to clear the filter.
         self.window_menu = None
         self.stale_menu = None
         self.drag = None
@@ -504,6 +506,7 @@ class Viewer:
 
     def close(self):
         self.closing = True
+        self.cancel_filter()
         self.dismiss_window_menu()
         self.panel.delete("dock-tasks")
         self.cycle = None
@@ -610,6 +613,7 @@ class Viewer:
 
     def focus_out(self, event):
         self.controls.clear()
+        self.cancel_filter()
         self.dismiss_window_menu(stale=True)
         # Keep shortcut reservations across blur. A held 3 or Space could
         # otherwise exit to the shell after Ctrl was released elsewhere.
@@ -652,9 +656,13 @@ class Viewer:
         ctrl = state & 4 or self.controls
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
+        # Reserve editing and activation keys through release, including
+        # presses rejected during a slow FIND. Leave list arrows repeatable.
+        apps = (self.launcher_keys and self.view.page == "Apps"
+                and (self.filter_text is not None or symbol not in ARROWS))
         menu_chord = symbol == "F3" and state & ALT
-        if (not repeat and not self.window_menu and not menu_chord and digit not in TASK_DIGITS
-                and not (ctrl and launcher)):
+        if (not repeat and not apps and not self.window_menu and not menu_chord
+                and digit not in TASK_DIGITS and not (ctrl and launcher)):
             return False
         self.shortcut_release = None
         self.held_shortcuts.add(code)
@@ -674,6 +682,14 @@ class Viewer:
             if not ctrl and not state & (ALT | CTRL_SHIFT):
                 self.window_menu_key(symbol)
             return True
+        if apps:
+            if (self.busy or self.closing or self.drag or self.cycle or not self.inbox.empty()
+                    or self.root.focus_displayof() is None or state & ALT):
+                return True
+            if not ctrl:
+                return self.filter_key(event)
+            if not launcher:
+                return True
         if not ctrl:
             return False
         if (state & 1 or self.closing or not self.view or self.view.page == "Switcher"
@@ -739,6 +755,58 @@ class Viewer:
     def position(self, event):
         scale = self.picture.width() // 320
         return event.x // scale, event.y // scale
+
+    def cancel_filter(self):
+        if self.filter_text is not None:
+            self.filter_text = None
+            self.panel.delete("app-filter")
+            self.status.config(text=self.last)
+            self.panel.configure(cursor="")
+
+    def edit_filter(self, text):
+        self.filter_text = text
+        self.cancel_click = True
+        self.panel.configure(cursor="")
+        self.panel.delete("app-filter")
+        # Cover just the search field in wide.c and dim the previous
+        # results. The board does not see any keystrokes until Enter.
+        s = self.picture.width() // 320
+        self.panel.create_rectangle(31*s, 61*s, 288*s, 132*s, outline="", fill="#151328",
+                                    stipple="gray50", tags="app-filter")
+        self.panel.create_rectangle(31*s, 40*s, 195*s, 56*s, outline="#9be9d8",
+                                    width=s, fill="#241f40", tags="app-filter")
+        font = ("Consolas", -8*s, "bold")
+        self.panel.create_text(37*s, 48*s, text=">", anchor="w", fill="#9be9d8",
+                               font=font, tags="app-filter")
+        label = self.panel.create_text(48*s, 48*s, text=text, anchor="w", fill="#fffaff",
+                                       font=font, tags=("app-filter", "filter-value"))
+        caret = self.panel.bbox(label)[2] if text else 48*s
+        self.panel.create_line(caret, 43*s, caret, 53*s, fill="#ffcbeb", width=s,
+                               tags=("app-filter", "filter-caret"))
+        self.status.config(text=f"Local filter   /   {len(text)}/22   /   Enter to apply, Esc to cancel")
+
+    def filter_key(self, event):
+        symbol = event.keysym
+        if symbol in ("F9", "F11"):
+            return False  # Preserve the launcher toggle and search dialog.
+        text = self.filter_text
+        char = getattr(event, "char", symbol)
+        if len(char) == 1 and APP_QUERY.fullmatch(char):
+            query = (text or "") + char
+            if APP_QUERY.fullmatch(query):
+                self.edit_filter(query)
+        elif text is None:
+            # Unsupported input from a different layout must not fall
+            # through to a physical letter or digit shortcut (Q, 3, ...).
+            return len(symbol) == 1 or key_name(symbol) in TASK_DIGITS
+        elif symbol == "Escape":
+            self.cancel_filter()
+        elif symbol == "BackSpace":
+            self.edit_filter(text[:-1])
+        elif symbol in ("Return", "KP_Enter"):
+            self.cancel_filter()
+            self.send("FIND " + text if text else "FIND")
+        return True
 
     def window_menu_ready(self):
         return (self.view and self.view.can_place and not self.busy and not self.closing
@@ -866,6 +934,10 @@ class Viewer:
     def hover(self, event):
         if self.busy or not self.view:
             return
+        if self.filter_text is not None:
+            clear = self.view.key(*self.position(event)) == "FIND"
+            self.panel.configure(cursor="hand2" if clear else "")
+            return
         if self.window_menu:
             self.highlight_window_menu(self.window_menu.hit(*self.position(event)))
             return
@@ -908,6 +980,13 @@ class Viewer:
                 self.view.floating_at(x, y) and self.root.focus_displayof() is not None)
 
     def click(self, event):
+        if self.filter_text is not None:
+            key = self.view.key(*self.position(event))
+            if key == "FIND":
+                self.edit_filter("")
+            elif key != "F11":
+                self.cancel_filter()  # Never pick a stale result.
+            return
         if self.stale_menu:
             # A new frame or focus event can arrive ahead of an already
             # queued click. Do not let it pass through the old menu area.
@@ -964,7 +1043,8 @@ class Viewer:
                 self.send(f"MOVE {drop.x} {drop.y}")
 
     def wheel(self, event):
-        if self.busy or self.cycle or self.drag or self.closing or self.window_menu or not self.view:
+        if (self.busy or self.cycle or self.drag or self.closing or self.window_menu
+                or self.filter_text is not None or not self.view):
             return
         # Windows may deliver the wheel to a focused widget outside the canvas.
         scale = self.picture.width() // 320
@@ -1020,6 +1100,11 @@ class Viewer:
         # Do not queue stale actions while a frame is still arriving.
         if self.busy or self.cycle or self.drag:
             return
+        draft = self.filter_text
+        if draft is not None:
+            self.cancel_filter()
+            if key not in ("F9", "F11"):
+                return  # Toolbar buttons dismiss the draft before taking effect.
         if key == "F10" and (not self.view or self.view.page != "Confirm"):
             return
         if key == "F11" and (not self.view or self.view.page != "Apps"):
@@ -1030,8 +1115,8 @@ class Viewer:
         self.panel.configure(cursor="")
         if key == "F11":
             value = simpledialog.askstring("Applications", "Filter by name (blank clears)",
-                                           parent=self.root)
-            if value is None or not re.fullmatch(r"[A-Za-z0-9._+-]{0,22}", value):
+                                           parent=self.root, initialvalue=draft or "")
+            if value is None or not APP_QUERY.fullmatch(value):
                 self.busy = False
                 self.status.config(text="Filter unchanged   /   " + self.last)
                 return
@@ -1053,6 +1138,7 @@ class Viewer:
         print(key, flush=True)
 
     def draw(self, line):
+        self.cancel_filter()
         self.dismiss_window_menu(stale=True)
         tag, encoded, status = line.split(" ", 2)
         local_tasks = tag == "W0"
@@ -1083,7 +1169,7 @@ class Viewer:
                 hint += "  Ctrl+1/2/3"
         if self.launcher_keys:
             if self.view.page == "Apps":
-                hint = "Ctrl+F Filter    Ctrl+Space Close"
+                hint = "Type to filter  Ctrl+F  Ctrl+Space Close"
             else:
                 hint += "  Ctrl+Space Apps"
         self.hint.config(text=hint)

@@ -197,11 +197,14 @@ class MultiSync(unittest.TestCase):
         self.query("-Qu", output="lib 2-1 -> 3-1\n")
         self.query("-Qqkk")
 
-    def test_named_transactions_accept_multiple_targets_but_archive_upgrade_does_not(self):
+    def test_named_and_archive_groups_require_confirmation(self):
         one = self.bundle("one")
         two = self.bundle("two")
-        usage = "invalid option: specify --noconfirm and one local target"
-        self.call("-U", "--noconfirm", one, two, error=usage)
+        usage = "invalid option: specify --noconfirm and 1 to 8 local archives"
+        self.call("-U", one, two, error=usage)
+        self.call("-U", "--noconfirm", error=usage)
+        self.call("-U", "--noconfirm", one, two, output="installed one 1-1\ninstalled two 1-1\n")
+        self.call("-R", "--noconfirm", "one", "two", output="removed one 1-1\nremoved two 1-1\n")
         self.install("one", "two", output="installed one 1-1\ninstalled two 1-1\n")
         named = "invalid option: specify --noconfirm and at least one package name"
         self.call("-R", "one", "two", error=named)
