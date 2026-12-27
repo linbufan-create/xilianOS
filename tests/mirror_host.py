@@ -15,9 +15,9 @@ from mirror import Viewer, key_name, simpledialog, wide_key
 
 
 def check_actions(viewer, desktop, legacy):
-    for key in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11"):
+    for key in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"):
         assert key_name(key) == key
-    assert key_name("F12") is None
+    assert key_name("F13") is None
     for page, edges in (
         ("Home Files", (90, 158, 182, 206, 230)),
         ("Home Notes", (90, 114, 182, 206, 230)),
@@ -434,6 +434,47 @@ def check_apps(viewer, desktop):
         simpledialog.askstring = original
 
 
+def check_output(viewer, desktop):
+    status = "UI GUI Output test-app 2/3 [HD]"
+    assert wide_key(status, 27, 118) == wide_key(status, 77, 133) == "LeftArrow"
+    assert wide_key(status, 125, 118) == wide_key(status, 175, 133) == "RightArrow"
+    assert wide_key(status, 189, 118) == wide_key(status, 292, 133) == "Enter"
+    assert wide_key(status, 213, 0) == wide_key(status, 261, 13) == "Escape"
+    assert wide_key(status.replace("2/3", "1/3"), 37, 124) is None
+    assert wide_key(status.replace("2/3", "3/3"), 150, 124) is None
+    for x, y in ((77, 117), (188, 118), (293, 133), (285, 134), (255, 108), (39, 160)):
+        assert wide_key(status, x, y) is None
+    for bad in ("../id 1/1", "id 0/1", "id 3/2", "id 4/7", "id 1/1 @max", "bad name 1/1"):
+        assert wide_key(f"UI GUI Output {bad} [HD]", 210, 123) is None
+    for scale in (1, 2):
+        viewer.wide_scale = scale
+        unit = scale*3
+
+        def point(x, y):
+            return SimpleNamespace(x=x*unit, y=y*unit, x_root=viewer.panel.winfo_rootx()+x*unit,
+                                   y_root=viewer.panel.winfo_rooty()+y*unit, num=0, delta=-120)
+
+        line = desktop.replace("Home Files", "Output test-app 2/3")
+        out = StringIO()
+        with redirect_stdout(out):
+            viewer.draw(line)
+            viewer.key(SimpleNamespace(keysym="F10"))
+            viewer.double_click(point(250, 110))
+            viewer.wheel(point(28, 113))
+            assert not viewer.busy and not viewer.drag
+            viewer.click(point(45, 125))
+            viewer.draw(line)
+            viewer.wheel(point(110, 80))
+            viewer.draw(line)
+            viewer.click(point(236, 126))
+            viewer.click(point(236, 126))
+            viewer.draw(desktop)
+            viewer.key(SimpleNamespace(keysym="F12"))
+            viewer.draw(line)
+            viewer.click(point(230, 7))
+        assert out.getvalue() == "LeftArrow\nDownArrow\nEnter\nF12\nEscape\n"
+
+
 def run(root, hardware):
     viewer = Viewer(root, hardware)
     scan = viewer.scan
@@ -479,6 +520,7 @@ def run(root, hardware):
     check_maximized(viewer, desktop)
     check_snap(viewer)
     check_apps(viewer, desktop)
+    check_output(viewer, desktop)
     out = StringIO()
     with redirect_stdout(out):
         viewer.scale = 1

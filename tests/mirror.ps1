@@ -74,6 +74,10 @@ foreach ($case in @(@('UI GUI Home Files','P',19200),@('UI GUI Home Files [HD]',
     throw "Invalid mirror response for $($case[0])"
   }
 }
+# Preserve program output verbatim. Only the final status controls the desktop.
+$events = @('F9','Enter','F10','Escape','F12','Escape','Q','F12','F9','Enter','F10')
+$keys = @($events | & pwsh -NoProfile -File "$PSScriptRoot/desktop_keys.ps1")
+if ($LASTEXITCODE -or $keys[-1] -cne 'XILIANOS DESKTOP KEYS PASS') { throw 'Desktop keys failed' }
 $opts = @(if ($Wide) { '--wide' })
 $ref = @(& python -B "$PSScriptRoot/mirror_host.py" $Hardware @opts)
 if ($LASTEXITCODE -or $ref.Count -ne 3 -or @($ref -cnotmatch '^[0-9a-f]{64}$').Count) {

@@ -11,7 +11,7 @@ const char *const ui_volumes[] = {"/ram", "/sd", "/dev"};
 static struct desktop d;
 static int active;
 static unsigned char preview[1024];
-static unsigned length, total;
+static unsigned length;
 
 static int same(const char *a, const char *b) {
   while (*a && *a == *b) { ++a; ++b; }
@@ -101,11 +101,15 @@ static void view(void) {
   int fd = fs_open(d.path, 0);
   d.path[end] = 0;
   if (fd < 0) { d.message = "Cannot open file"; return; }
-  fs_file(fd)->budget = 257;
+  // A foreground ELF can resize a file while its directory stays cached.
+  // Snapshot the size from the same handle as the newly opened preview.
+  struct file *opened = fs_file(fd);
+  opened->budget = 257;
+  unsigned total = opened->ops->size(opened);
   int got = fs_read(fd, preview, sizeof preview);
   if (fs_close(fd) || got < 0) { d.message = "File read failed"; return; }
   length = (unsigned)got;
-  total = d.sizes[d.index];
+  d.sizes[d.index] = total;  // Maximized preview details use this value.
   d.page = PREVIEW;
   d.message = !length ? "Empty file" : total > length ? "Preview truncated" : 0;
   d.scroll = 0;
@@ -251,7 +255,17 @@ static void status(void) {
   static const char *const pages[] = {"Home", "Volumes", "Folder", "Preview", "Notes", "System"};
   if (!active) { con_puts("UI Shell\r\n"); return; }
   if (d.apps.mode) {
-    if (d.apps.mode == APPS_CONFIRM) {
+    if (d.apps.mode == APPS_OUTPUT) {
+      char number[11];
+      con_puts("UI GUI Output ");
+      con_puts(d.output.name);
+      con_putc(' ');
+      ui_number(number,d.output.page+1);
+      con_puts(number);
+      con_putc('/');
+      ui_number(number,d.output.pages);
+      con_puts(number);
+    } else if (d.apps.mode == APPS_CONFIRM) {
       con_puts("UI GUI Confirm ");
       con_puts(d.apps.items[d.apps.index].name);
     } else {
@@ -321,6 +335,7 @@ static void status(void) {
 static void begin(char *note) {
   if (active) return;
   d.note = note;
+  d.output.pages = 0;
   d.home = d.volume = d.graphical = 0;
   for (unsigned i = 0; i < UI_TASKS; ++i) {
     d.windows[i].x = UI_WIN_X;
@@ -437,11 +452,64 @@ static void search_apps(void) {
   fs_close(fd);
 }
 
+// Store the last six pages of the UART stream, independent of screen escapes
+// and the desktop file preview. Start a row lazily so a final CRLF, including
+// one after exactly UI_OUT_WIDTH bytes, does not add an empty page.
+static void capture_output(char c) {
+  struct ui_output *o = &d.output;
+  if (c == '\r' || c == 30) return;
+  if (!o->count || o->column > UI_OUT_WIDTH || (o->column == UI_OUT_WIDTH && c != '\n')) {
+    if (o->count < UI_OUT_LINES) ++o->count;
+    else {
+      o->first = (o->first+1)%UI_OUT_LINES;
+      o->clipped = 1;
+    }
+    o->column = 0;
+  }
+  char *line = o->lines[(o->first+o->count-1)%UI_OUT_LINES];
+  if (c == '\n') {
+    line[o->column] = 0;
+    o->column = UI_OUT_WIDTH+1;
+  } else {
+    if (c == '\t') {
+      do line[o->column++] = ' '; while (o->column < UI_OUT_WIDTH && (o->column & 3));
+    } else line[o->column++] = c >= 32 && c <= 126 ? c : '.';
+    line[o->column] = 0;
+  }
+}
+
+static void run_program(char *path, const char *name) {
+  struct ui_output *o = &d.output;
+  memcpy(o->name,name,word_length(name)+1);
+  o->first = o->count = o->column = o->clipped = 0;
+  leave();
+  console_capture(capture_output);
+  run_app(path,1,0);
+  console_capture(0);
+  if (!video_wide()) return;  // Keep the serial shell usable after a video failure.
+  o->pages = o->count ? (o->count+UI_OUT_ROWS-1)/UI_OUT_ROWS : 1;
+  o->page = o->pages-1;
+  // Reclaim the console without starting a new workspace or reopening files.
+  console_suspend();
+  console_overlay(1);
+  active = 1;
+  if (d.page == SYSTEM) ui_number(d.used,ram_used_kib());
+  d.apps.mode = APPS_OUTPUT;
+}
+
 // Modal input never falls through to the window behind the overlay. A result
 // click only opens a review card. Enter and repeated clicks cannot run an ELF.
 static int app_action(const char *a) {
   struct ui_launcher *p = &d.apps;
-  if (same(a,"apps")) {
+  if (p->mode == APPS_OUTPUT) {
+    if (same(a,"open") || same(a,"back")) p->mode = APPS_CLOSED;
+    else if (same(a,"prev") && d.output.page) --d.output.page;
+    else if (same(a,"next") && d.output.page+1 < d.output.pages) ++d.output.page;
+    else return 0;
+  } else if (same(a,"output")) {
+    if (p->mode || !d.output.pages || !wide_desktop() || d.switching) return 0;
+    p->mode = APPS_OUTPUT;
+  } else if (same(a,"apps")) {
     if (p->mode) p->mode = APPS_CLOSED;
     else if (wide_desktop() && !d.switching) {
       p->query[0] = 0;
@@ -454,10 +522,7 @@ static int app_action(const char *a) {
     const struct ui_result *r = &p->items[p->index];
     char path[sizeof PROGRAMS + UI_APP_NAME+1];
     if (r->app != UI_TASKS || !executable(path,r->name)) search_apps();
-    else {
-      leave();
-      run_app(path,1,0);
-    }
+    else run_program(path,r->name);
   } else if (verb(a,"find") || same(a,"refresh")) {
     if (*a == 'f') {
       const char *query = a[4] ? a+5 : "";
@@ -571,7 +636,8 @@ int ui_command(const char *line, char *note) {
     return 1;
   }
   if (same(a, "exit")) { leave(); status(); return 1; }
-  if (d.apps.mode || same(a,"apps") || verb(a,"pick") || verb(a,"find") || verb(a,"launch")) {
+  if (d.apps.mode || same(a,"apps") || same(a,"output") || verb(a,"pick") ||
+      verb(a,"find") || verb(a,"launch")) {
     if (a == line+3 && app_action(a)) draw();
     status();
     return 1;
@@ -639,7 +705,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|pick N|launch|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

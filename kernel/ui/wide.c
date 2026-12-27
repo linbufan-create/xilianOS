@@ -308,7 +308,7 @@ static void applications(const struct ui_launcher *p) {
     text(68,43,SNOW,"Run Linux i386 program?",23);
     text(47,61,JADE,"/ram/bin/",9);
     text(101,61,JADE,item->name,UI_APP_NAME);
-    text(47,75,PAPER,"Leaves desktop. No arguments.",29);
+    text(47,75,PAPER,"Runs once. No arguments.",24);
     text(47,86,PEACH,"Only run programs you trust.",28);
     panel(48,99,84,18,RIM);
     text(60,105,PAPER,"Esc Cancel",10);
@@ -354,6 +354,31 @@ static void applications(const struct ui_launcher *p) {
   text(215,86,PAPER,binary ? "Linux i386" : "Desktop app",11);
   text(215,99,ICE,binary ? "/ram/bin" : "Built in",8);
   text(209,117,JADE,binary ? "Enter Review" : "Enter Open",12);
+}
+
+static void program_output(const struct ui_output *o) {
+  panel(21,21,284,122,DARK);
+  panel(18,18,284,122,HILL);
+  panel(19,19,282,120,PANEL);
+  app_icon(29,24,3);
+  text(51,27,ICE,"Output",6);
+  text(101,27,SNOW,o->name,UI_APP_NAME);
+  if (o->clipped) text(254,27,PEACH,"Tail",4);
+  panel(26,41,268,71,DARK);
+  unsigned start = o->page*UI_OUT_ROWS;
+  for (unsigned i = 0; i < UI_OUT_ROWS && start+i < o->count; ++i) {
+    unsigned line = (o->first+start+i)%UI_OUT_LINES;
+    text(34,46+i*9,PAPER,o->lines[line],UI_OUT_WIDTH);
+  }
+  if (!o->count) text(34,46,ICE,"No console output",17);
+  panel(27,118,51,16,RIM);
+  text(35,122,o->page ? SNOW : LILAC,"< Prev",6);
+  char pages[] = {(char)('1'+o->page),' ','/',' ',(char)('0'+o->pages),0};
+  text(87,122,PINK,pages,5);
+  panel(125,118,51,16,RIM);
+  text(133,122,o->page+1 < o->pages ? SNOW : LILAC,"Next >",6);
+  panel(189,118,104,16,JADE);
+  text(206,122,DARK,"Enter Return",12);
 }
 
 // Only called for a real window. Home can have the Shell favorite selected.
@@ -664,14 +689,15 @@ int ui_wide(const struct desktop *d) {
   box(0,0,WIDTH,14,DARK);
   star(9,7,PINK);
   text(18,4,SNOW,"XilianOS",8);
-  text(78,4,ICE,d->apps.mode ? "F9 Apps" : d->switching ? "Tasks" :
+  text(78,4,ICE,d->apps.mode == APPS_OUTPUT ? "F12" : d->apps.mode ? "F9 Apps" : d->switching ? "Tasks" :
        d->page == HOME || d->hidden ? "Desktop" : ui_apps[d->home],7);
   if (d->hidden && !d->switching && !d->apps.mode) text(142,4,JADE,"F4 Restore",10);
   else text(142,4,PINK,"Cyrene",6);
   text(213,4,PAPER,d->apps.mode ? "Esc Back" : "Tab  TUI",8);
   text(274,4,JADE,"1080p",5);
   star(310,7,JADE);
-  if (d->apps.mode) applications(&d->apps);
+  if (d->apps.mode == APPS_OUTPUT) program_output(&d->output);
+  else if (d->apps.mode) applications(&d->apps);
   else if (d->switching) switcher(d);
   else if (d->page == HOME) launcher(d);
   else if (!d->hidden) window(d);

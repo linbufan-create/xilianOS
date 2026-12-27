@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Run the resident offline client with real Linux i386 ELF archives in RAMFS."""
 import argparse
+import tarfile
 from pathlib import Path
 
 from boot_i386 import IMAGE, boot
@@ -40,6 +41,20 @@ command("ls /ram/db/db.lck", "Not found")
 command("cp /ram/local.pkg.tar /ram/repo/data.pkg.tar", "OK")
 command("pacman -Slq", "motd\nmotd-data\nExit 0")
 command("pacman -Sl", "offline motd 1.0-1\noffline motd-data 1.10-1\nExit 0")
+command("pacman -Ss message", "offline/motd 1.0-1\n    Print the message of the day\nExit 0")
+command("pacman -Ssq MOTD WelCome", "motd-data\nExit 0")
+command("pacman -Ss print text", "Exit 1")
+with tarfile.open(IMAGE.with_name("motd-1.0-1-i386.pkg.tar.gz")) as archive:
+    app_size = archive.getmember("bin/motd").size
+command("pacman --sync --info motd-data motd",
+        "Repository     : offline\nName           : motd-data\nVersion        : 1.10-1\n"
+        "Depends On     : None\nInstalled Size : 29 bytes\nArchitecture   : i386\n"
+        "Description    : Welcome text\n\n"
+        "Repository     : offline\nName           : motd\nVersion        : 1.0-1\n"
+        f"Depends On     : motd-data>=1.9\nInstalled Size : {app_size} bytes\nArchitecture   : i386\n"
+        "Description    : Print the message of the day\n\nExit 0")
+command("pacman -Si missing", "error: package 'missing' was not found\nExit 1")
+command("ls /ram/db/db.lck", "Not found")
 
 # 64 nodes, 14 occupied. With eight left, the lock, first package and
 # second package through desc all fit. Its files record cannot be created.
@@ -54,6 +69,9 @@ for i in range(42):
     command(f"rmdir /ram/fill{i}", "OK")
 command(install, "installed motd-data 1.10-1\ninstalled motd 1.0-1\nExit 0")
 command("pacman -Sl", "offline motd 1.0-1 [installed]\noffline motd-data 1.10-1 [installed]\nExit 0")
+command("pacman --sync --search",
+        "offline/motd 1.0-1 [installed]\n    Print the message of the day\n"
+        "offline/motd-data 1.10-1 [installed]\n    Welcome text\nExit 0")
 command(install, "error: already installed: motd\nExit 1")
 command("pacman -T motd motd-data>=1.9", "Exit 0")
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
@@ -61,14 +79,19 @@ video = None
 if args.desktop:
     from desktop_i386 import Wide
     video = Wide()
-    command("gui", "UI GUI Home Files [HD]")
+    home = command("gui", "UI GUI Home Files [HD]")
     command("ui apps", "UI GUI Apps 1/5 [HD]")
     # Only executables appear. Matching "m" yields System, motd and
     # pacman, not the newly installed data file motd.txt.
     command("ui find m", "UI GUI Apps 1/3 [HD]")
     filtered = command("ui next", "UI GUI Apps 2/3 [HD]")
     confirm = command("ui open", "UI GUI Confirm motd [HD]")
-    command("ui launch", "Welcome to XilianOS, Cyrene!\nExit 0\nUI Shell")
+    status = "UI GUI Output motd 1/1 [HD]"
+    result = command("ui launch", "Welcome to XilianOS, Cyrene!\nExit 0\n" + status)
+    restored = command("ui open", "UI GUI Home Files [HD]")
+    replay = command("ui output", status)
+    closed = command("ui back", "UI GUI Home Files [HD]")
+    command("ui exit", "UI Shell")
 command("pacman -R --noconfirm motd", "removed motd 1.0-1\nExit 0")
 # A second install must reuse the provider and leave its original record.
 command(install, "installed motd 1.0-1\nExit 0")
@@ -79,10 +102,15 @@ command("pacman -Slq", "motd\nmotd-data\nExit 0")
 boot(args.kernel.read_bytes(), tuple(cases), packets, video=video)
 if video:
     before, after = video.frames[filtered][0], video.frames[confirm][0]
-    if not before or not after or before == after:
-        raise AssertionError("Expected distinct application picker and confirmation frames")
+    output = video.frames[result][0]
+    if not all((before, after, output)) or len({before, after, output}) != 3:
+        raise AssertionError("Expected distinct picker, confirmation and output frames")
+    if video.frames[replay][0] != output or any(
+            video.frames[i][0] != video.frames[home][0] for i in (restored, closed)):
+        raise AssertionError("Reopening output must preserve both output and desktop")
     if args.preview:
         from desktop_i386 import save_frames
         save_frames([("Applications", "applications.png", before),
-                     ("Confirm launch", "confirm-launch.png", after)], args.preview)
+                     ("Confirm launch", "confirm-launch.png", after),
+                     ("Program output", "program-output.png", output)], args.preview)
 print("XILIANOS PACMAN OFFLINE SYNC PASS")

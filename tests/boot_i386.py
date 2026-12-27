@@ -224,6 +224,8 @@ def boot(image, cases, packets=None, *, video=None):
             raise AssertionError(f"{cmd!r} expected {expected!r}, got {reply!r}")
         tool = (cmd.split()[0] in ("uname", "echo", "id", "wc", "pacman") or
                 cmd == "ui launch") and "Exit " in expected
+        if cmd.startswith("ui ") and not tool and seen:
+            raise AssertionError(f"Unexpected interrupt during desktop navigation: {cmd!r} {seen}")
         if i in packets and "Exit " not in expected:
             if seen:
                 raise AssertionError(f"Rejected ELF used interrupts {seen}")

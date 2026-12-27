@@ -14,7 +14,13 @@ struct ui_origin { unsigned x, y, maximized; enum ui_side side; };
 
 // Display the complete program basename, including on the confirmation card.
 enum { UI_APP_ROWS = 4, UI_APP_NAME = 22, UI_APP_LIMIT = UI_TASKS + UI_ENTRIES };
-enum ui_picker { APPS_CLOSED, APPS_LIST, APPS_CONFIRM };
+enum ui_picker { APPS_CLOSED, APPS_LIST, APPS_CONFIRM, APPS_OUTPUT };
+enum { UI_OUT_WIDTH = 42, UI_OUT_ROWS = 7, UI_OUT_LINES = UI_OUT_ROWS * 6 };
+struct ui_output {
+  char name[UI_APP_NAME+1];
+  char lines[UI_OUT_LINES][UI_OUT_WIDTH+1];
+  unsigned first, count, column, page, pages, clipped;
+};
 struct ui_result {
   unsigned app;  // Built-in index or UI_TASKS for an executable in /ram/bin.
   char name[UI_APP_NAME+1];
@@ -37,6 +43,7 @@ struct desktop {
   unsigned home, volume, index, count, scroll, lines, cropped;
   struct ui_origin windows[UI_TASKS];
   struct ui_launcher apps;
+  struct ui_output output;
   char path[272];
   struct xos_dirent files[UI_ENTRIES];
   unsigned sizes[UI_ENTRIES];

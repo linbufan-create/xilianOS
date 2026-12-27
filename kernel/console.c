@@ -8,6 +8,7 @@
 static unsigned x, y, ink, shell_ink;
 static int bold;
 static int overlay;
+static void (*capture)(char);
 static int wrap;
 enum state { PLAIN, ESCAPE, CSI, DISCARD };
 static enum state state;
@@ -15,6 +16,7 @@ static unsigned param[8], last;
 static int private_mode;
 
 void console_overlay(int on) { overlay = on; }
+void console_capture(void (*sink)(char)) { capture = sink; }
 
 int screen_at(unsigned col, unsigned row) {
   if (col >= COLS || row >= ROWS || video_type() != VIDEO_DIRECT) return 0;
@@ -42,6 +44,7 @@ void screen_clear(void) {
 void console_init(void) {
   video_init();
   overlay = 0;
+  capture = 0;
   x = y = wrap = 0;
   state = PLAIN;
   bold = 0;
@@ -154,6 +157,15 @@ void screen_puts(const char *s) { while (*s) screen_putc(*s++); }
 
 void con_putc(char c) {
   tn20_putc(c);
+  if (capture) capture(c);
   if (!overlay && c != 30) screen_putc(c);
 }
 void con_puts(const char *s) { while (*s) con_putc(*s++); }
+
+// This prompt is a serial input request, not part of the program output.
+void console_read_prompt(void) {
+  void (*sink)(char) = capture;
+  capture = 0;
+  con_puts("\036read> ");
+  capture = sink;
+}

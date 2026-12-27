@@ -90,7 +90,7 @@ class OfflineSync(unittest.TestCase):
         self.call("-S", "alpha", error=usage)
         self.call("-S", "--noconfirm", "alpha", "zulu", error=usage)
         self.call("-Sq", "--noconfirm", "alpha",
-                  error="invalid option: --quiet requires --list for offline sync")
+                  error="invalid option: --quiet requires --list or --search for offline sync")
         self.call("-Sl", "alpha", error="invalid option: offline list takes no targets")
 
     def test_listing_propagates_output_failure(self):

@@ -151,6 +151,23 @@ only names. The full listing marks an exact local version as `[installed]`
 and another installed version as `[installed: VERSION]`. The equivalent
 long options are `--sync --list` and `--sync --list --quiet`.
 
+Use `pacman -Ss message` to find a program by name or description before
+installing it. Each term must appear in at least one of the two fields.
+Matching uses case-insensitive ASCII substrings. Punctuation is literal,
+so `.*` does not select everything. Leave off all terms to show every
+package. `-Ssq` prints just the matching names. No matches produce no
+output and exit status 1. Each term accepts 1 to 127 printable ASCII
+bytes, subject to the shell's shorter command line limit.
+
+`pacman -Si motd-data motd` takes one or more exact, case-sensitive
+package names. It prints each record in argument order with its version,
+direct dependencies, unpacked file bytes, architecture and description.
+Missing descriptions and empty dependency lists display as `None`.
+A missing name gives an error and exit status 1, while other valid names
+still print. The long forms are `--sync --search` and `--sync --info`.
+These queries read the entire directory and the local package cache
+without starting a transaction or creating a lock.
+
 For a reproducible example, start with the current resident pacman and
 unused inbox names. Close the serial terminal before sending the archives.
 The first contains a text file. The second contains a static Linux i386
@@ -172,17 +189,25 @@ mkdir /ram/repo
 cp /ram/local.pkg.tar.gz /ram/repo/app.pkg.tar.gz
 cp /ram/local.pkg.tar /ram/repo/data.pkg.tar
 pacman -Sl
+pacman -Ssq MOTD WelCome
+pacman -Si motd-data motd
 pacman -S --noconfirm motd
+pacman -Ss message
 pacman -Sl
 pacman -T motd motd-data>=1.9
 linux /ram/bin/motd
 ```
 
+The first search finds `motd-data`. Its name matches `MOTD` and its
+description contains `Welcome`. The information view shows a 29-byte text
+file in that package and a `motd-data>=1.9` requirement in `motd`.
 The first install prints `installed motd-data 1.10-1` and then
 `installed motd 1.0-1`. The program prints `Welcome to XilianOS, Cyrene!`.
 On the HD kernel, you can also launch it from the
 [Apps menu](desktop.md#finding-and-launching-applications). Open `gui`,
 press F9 and then F11, search for `motd` and check the path before F10.
+Press Enter to return from the output window. F12 reopens the previous
+output without executing the program again.
 
 ```text
 pacman -R --noconfirm motd
@@ -339,7 +364,10 @@ dependencies first. There is no automatic multi-package upgrade.
   and `arch = i386` or `arch = any`. Names start with an ASCII letter or
   digit and can also contain `_`, `.`, `+` and `-`. The version has one
   hyphen before a numeric release. Name and version are each limited to
-  23 bytes, and the relative payload path to 31 bytes.
+  23 bytes, and the relative payload path to 31 bytes. The optional
+  `pkgdesc` field may occur once. After trimming surrounding spaces and
+  tabs, it must contain 1 to 127 printable ASCII bytes. The client rejects
+  malformed metadata even if a search would exclude the package.
 - Install, upgrade and removal require `--noconfirm` and one explicit
   target. `-U` accepts fresh installs and strictly newer versions. A reinstall or downgrade
   reports `duplicate target`. Install scripts, links and unmanaged file
@@ -445,7 +473,10 @@ The [transaction selection](../ports/pacman/trans_port.py) retains the
 upstream lock, initialization, target lists, `alpm_add_pkg` version
 comparison via `_alpm_pkg_compare_versions`, prepare, commit and release.
 The [frontend selection](../ports/pacman/frontend_port.py) keeps the
-`sync.c` listing, installed markers and `sync_trans` control flow. The
+`sync.c` listing, search output, installed markers, named information
+lookup and `sync_trans` control flow. The port selects `package.c` fields
+available in the guest and displays exact bytes. The local search uses
+literal terms in place of the upstream regular expression engine. The
 [offline resolver](../ports/pacman/repository.c) uses `alpm_pkg_load`,
 `alpm_find_satisfier` and `alpm_add_pkg` to build a dependency-first target
 list from the directory. The [local adapter](../ports/pacman/transaction.c)
@@ -478,6 +509,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_w
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_max_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrade_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
@@ -547,13 +579,20 @@ database file list. It compares restored bytes, modes and link counts,
 checks that the lock is gone, then upgrades and removes the same package
 with the unmodified client.
 
-`-Sync` tests the missing-provider case, installs a two-package set by name,
+`-Sync` tests a missing provider, searches for matching and nonmatching
+terms, checks both package records against the demo payloads before
+installation, installs a two-package set by name,
 verifies the installed markers and payloads, runs the installed i386
 program and removes both temporary trees. The [kernel test](../tests/pacman_sync.py)
 also exhausts RAMFS nodes during the second package's database write and
 checks rollback, successful retry and reuse of an installed dependency.
 Pass a current HD kernel path and `--desktop` to test launching the newly
-installed ELF from Apps through `int 0x80`. The [WSL tests](../tests/pacman_sync_wsl.py)
+installed ELF from Apps through `int 0x80`. It compares the output and
+desktop frames after dismissing and reopening the result.
+The [search and info tests](../tests/pacman_search_wsl.py) run the same
+i386 client in WSL. They check a busy database lock, query ordering,
+unchanged directory metadata, invalid fields and output errors.
+The [WSL tests](../tests/pacman_sync_wsl.py)
 include an eight-level chain, invalid archives, conflicts and a late short
 write. Filesystem events show the order of writes and rollback.
 

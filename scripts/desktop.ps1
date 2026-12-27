@@ -31,7 +31,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
   }
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host 'HD applications: F9 opens, F11 searches, Esc cancels. F10 runs a reviewed program and returns to the shell.'
+  Write-Host 'HD applications: F9 opens, F11 searches, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
   Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. HD: F4 Show Desktop, F5 Switch task, F6 Maximize/Restore, F7/F8 Snap left/right. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
@@ -46,14 +46,20 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     }
     $apps = $response -cmatch '^UI GUI Apps [0-9]{1,2}/[0-9]{1,2} \[HD\]\z'
     $confirm = $response -cmatch '^UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]\z'
+    $output = $response -cmatch '^UI GUI Output [A-Za-z0-9._+-]{1,22} [1-6]/[1-6] \[HD\]\z'
     if ($confirm -and $key -ceq 'F10') {
       $response = Invoke-XosCommand 'ui launch'
-      # The guest leaves the desktop before entering the Linux ELF loader.
-      # Return program output to the terminal and close the viewer normally.
-      $suffix = "`r`nUI Shell"
-      if ($response.EndsWith($suffix)) {
-        Write-Output $response.Substring(0,$response.Length-$suffix.Length)
-        $response = 'UI Shell'
+      # Only the final line is desktop state. Preserve earlier text, even if
+      # a program printed a status-looking line. Older kernels return to Shell.
+      $end = $response.LastIndexOf("`r`n",[StringComparison]::Ordinal)
+      if ($end -ge 0) {
+        $status = $response.Substring($end+2)
+        if ($status -cne 'UI Shell' -and
+            $status -cnotmatch '^UI GUI Output [A-Za-z0-9._+-]{1,22} [1-6]/[1-6] \[HD\]\z') {
+          throw 'Missing desktop status after launch'
+        }
+        Write-Output $response.Substring(0,$end)
+        $response = $status
       }
     } elseif ($apps -and ($key -ceq 'F11' -or ($Viewer -and $key -cmatch '^FIND( |\z)'))) {
       $value = if ($key -ceq 'F11') { Read-XosLine 'Filter by name (blank clears)' }
@@ -66,7 +72,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
       $response = Invoke-XosCommand ("ui find " + $value).TrimEnd()
     } elseif ($apps -and $Viewer -and $key -cmatch '^PICK ([1-4])\z') {
       $response = Invoke-XosCommand "ui pick $($Matches[1])"
-    } elseif (($key -eq 'E' -or $key.StartsWith('NOTE ')) -and !$apps -and !$confirm) {
+    } elseif (($key -eq 'E' -or $key.StartsWith('NOTE ')) -and !$apps -and !$confirm -and !$output) {
       $value = if ($key -eq 'E') { Read-XosLine 'Note (1-55 ASCII characters, blank cancels)' }
                else { $key.Substring(5) }
       if (!$value) { continue }
@@ -75,12 +81,13 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
         continue
       }
       $response = Invoke-XosCommand "ui note $value"
-    } elseif ($key -in 'F4','F5','F6','F7','F8','F9' -or ($Viewer -and $key -eq 'SHOW')) {
+    } elseif ($key -in 'F4','F5','F6','F7','F8','F9','F12' -or ($Viewer -and $key -eq 'SHOW')) {
       $action = if ($key -eq 'F5') { 'ui switch' }
                 elseif ($key -eq 'F6') { 'ui maximize' }
                 elseif ($key -eq 'F7') { 'ui snap left' }
                 elseif ($key -eq 'F8') { 'ui snap right' }
                 elseif ($key -eq 'F9') { 'ui apps' }
+                elseif ($key -eq 'F12') { 'ui output' }
                 else { 'ui desktop' }
       $response = Invoke-XosCommand $action
       # Older panels used the screen button for Home. Ignore unsupported keys.

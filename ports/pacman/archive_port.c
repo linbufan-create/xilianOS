@@ -87,16 +87,23 @@ static char *trim(char *s) {
   return s;
 }
 
+// Both search terms and displayed descriptions must fit one plain text field.
+int pm_valid_text(const char *s) {
+  if (!s || !*s || strlen(s) >= PM_DESCRIPTION_LEN) return 0;
+  for (; *s; ++s)
+    if ((unsigned char)*s < 32 || (unsigned char)*s > 126) return 0;
+  return 1;
+}
+
 static int metadata(char *text, unsigned size, struct pm_archive *out, unsigned *declared) {
   // Only ignore descriptive fields from makepkg 3.5.4. Reject optional
   // dependencies, conflicts, replacements, backups and unknown directives.
   static const char *const optional[] = {
-    "pkgbase", "pkgdesc", "url", "builddate", "packager", "license", "makepkgopt", NULL
+    "pkgbase", "url", "builddate", "packager", "license", "makepkgopt", NULL
   };
   for (unsigned i = 0; i < size; ++i)
     if ((unsigned char)text[i] < 32 && text[i] != '\n' && text[i] != '\t') return -1;
   text[size] = 0;
-  int arch = 0;
   while (*text) {
     char *line = text;
     text = strchr(line, '\n');
@@ -117,8 +124,11 @@ static int metadata(char *text, unsigned size, struct pm_archive *out, unsigned 
         return -1;
       strcpy(out->version, value);
     } else if (!strcmp(key, "arch")) {
-      if (arch || (strcmp(value, "i386") && strcmp(value, "any"))) return -1;
-      arch = 1;
+      if (*out->arch || (strcmp(value, "i386") && strcmp(value, "any"))) return -1;
+      strcpy(out->arch, value);
+    } else if (!strcmp(key, "pkgdesc")) {
+      if (*out->description || !pm_valid_text(value)) return -1;
+      strcpy(out->description, value);
     } else if (!strcmp(key, "depend")) {
       if (pm_add_dep(&out->deps, value)) return -1;
     } else if (!strcmp(key, "size")) {
@@ -137,7 +147,8 @@ static int metadata(char *text, unsigned size, struct pm_archive *out, unsigned 
     }
   }
   // A depend line can precede pkgname in the same metadata record.
-  if (!*out->name || !*out->version || !arch || pm_depends_on_self(&out->deps, out->name))
+  if (!*out->name || !*out->version || !*out->arch ||
+      pm_depends_on_self(&out->deps, out->name))
     return -1;
   return 0;
 }
@@ -226,7 +237,9 @@ static int unpack(const unsigned char *tar, unsigned left, struct pm_archive *ou
     if (zeros(&h, BLOCK)) {
       // Require at least one more zero block and no trailing data.
       if (!left || !*out->name || !out->count || !zeros(tar, left)) return -1;
-      return declared && declared != total ? -1 : 0;
+      if (declared && declared != total) return -1;
+      out->size = total;
+      return 0;
     }
     unsigned size, mode;
     if (check(&h, &size, &mode) || size > left) return -1;
@@ -270,7 +283,8 @@ static int decode(const unsigned char *raw, unsigned n, struct pm_archive *out) 
 int pm_read_archive(const char *path, struct pm_archive *out) {
   if (!path || !out) return -1;
   out->name[0] = out->version[0] = 0;
-  out->count = out->deps.count = 0;
+  out->arch[0] = out->description[0] = 0;
+  out->size = out->count = out->deps.count = 0;
   struct stat st;
   if (lstat(path, &st) || !S_ISREG(st.st_mode)) return -1;
   int fd = open(path, O_RDONLY);

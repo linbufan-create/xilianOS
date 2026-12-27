@@ -41,7 +41,7 @@ pacman -R --noconfirm machine
 
 [版本依赖示例](docs/pacman.md#checking-local-dependencies)把欢迎文字和读取它的 Linux i386 程序分成 `motd-data`、`motd` 两个包。板端执行 `pacman -T motd-data>=1.9`，版本满足时返回 0，缺少依赖时列出未满足的条件并返回 127。每个包可声明最多 8 项直接依赖。用 `-U` 安装单个归档时，需要先装好依赖。只要仍有程序依赖 `motd-data`，pacman 就会拒绝卸载它。
 
-[离线软件仓库](docs/pacman.md#offline-repository)使用 `/ram/repo` 下的受信任归档。`pacman -Sl` 列出仓库内的包和已安装状态。首次安装时，只需执行 `pacman -S --noconfirm motd`，板上的 i386 客户端就会在同一事务中先安装缺少的 `motd-data`，再安装程序。后续安装失败时会尝试逆序回滚。仓库最多容纳 8 个归档，同名包只保留一个版本。
+[离线软件仓库](docs/pacman.md#offline-repository)使用 `/ram/repo` 下的受信任归档。`pacman -Sl` 列出仓库内的包和已安装状态。用 `pacman -Ss message` 搜索包名和描述，安装前可用 `pacman -Si motd` 查看依赖和解包后的文件总大小。首次安装时，只需执行 `pacman -S --noconfirm motd`，板上的 i386 客户端就会在同一事务中先安装缺少的 `motd-data`，再安装程序。后续安装失败时会尝试逆序回滚。仓库最多容纳 8 个归档，同名包只保留一个版本。
 
 [本地升级](docs/pacman.md#upgrading-a-local-package)使用 `pacman -U --noconfirm` 加同名高版本归档。客户端会先检查旧文件是否被修改、新版的依赖是否满足，以及升级会不会破坏依赖它的其他包。若写入失败，会尝试从内存恢复旧文件和数据库记录。运行 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade` 可在已准备好默认配置的空闲板卡上，用独立的临时目录验证两次升级。
 
@@ -51,7 +51,7 @@ pacman -R --noconfirm machine
 
 在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。
 
-按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序，运行结束后回到命令行，输入 `gui` 可重新打开桌面。
+按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 

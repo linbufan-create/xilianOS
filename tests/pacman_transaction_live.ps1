@@ -108,6 +108,10 @@ function Test-XosSync {
   $other = [guid]::NewGuid().ToString('N').Substring(0,8)
   $second = "/ram/t$other"
   $repo = "$base/repo"
+  # Compare the guest's size to the actual ELF member, independent of .PKGINFO.
+  $readSize = "import sys, tarfile; print(tarfile.open(sys.argv[1]).getmember('bin/motd').size)"
+  $appSize = & python -B -c $readSize "$root/build/motd-1.0-1-i386.pkg.tar.gz"
+  if ($LASTEXITCODE -or $appSize -notmatch '^[1-9][0-9]*$') { throw 'Cannot size motd fixture.' }
   $add = "-S --noconfirm -r $base motd"
   $remove = "-R --noconfirm -r $base"
   $one = $two = $folder = $appCopy = $dataCopy = $installed = $false
@@ -128,10 +132,22 @@ function Test-XosSync {
     Test-XosShell "cp $base/a $repo/data.pkg.tar" @('OK')
     $dataCopy = $true
     Test-XosGuest $pm "-Slq -r $base" "motd`r`nmotd-data`r`nExit 0"
+    Test-XosGuest $pm "-Ssq -r $base MOTD WelCome" "motd-data`r`nExit 0"
+    Test-XosGuest $pm "-Ss -r $base print text" "Exit 1"
+    $details = "Repository     : offline`r`nName           : motd-data`r`nVersion        : 1.10-1`r`n" +
+               "Depends On     : None`r`nInstalled Size : 29 bytes`r`nArchitecture   : i386`r`n" +
+               "Description    : Welcome text`r`n`r`n" +
+               "Repository     : offline`r`nName           : motd`r`nVersion        : 1.0-1`r`n" +
+               "Depends On     : motd-data>=1.9`r`nInstalled Size : $appSize bytes`r`n" +
+               "Architecture   : i386`r`nDescription    : Print the message of the day`r`n`r`nExit 0"
+    Test-XosGuest $pm "-Si -r $base motd-data motd" $details
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosGuest $pm $add "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0"
     $installed = $true
     $listing = "offline motd 1.0-1 [installed]`r`noffline motd-data 1.10-1 [installed]`r`nExit 0"
     Test-XosGuest $pm "-Sl -r $base" $listing
+    $found = "offline/motd 1.0-1 [installed]`r`n    Print the message of the day`r`nExit 0"
+    Test-XosGuest $pm "-Ss -r $base message" $found
     Test-XosGuest $pm "-Q -r $base" "motd 1.0-1`r`nmotd-data 1.10-1`r`nExit 0"
     Test-XosGuest $pm $add "error: already installed: motd`r`nExit 1"
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')

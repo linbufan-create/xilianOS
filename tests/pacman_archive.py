@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
         iout += n;
       }
     }
-    if (end != total) return 1; // No holes in the shared payload buffer.
+    if (end != total || result.size != total) return 1; // No holes in the shared payload buffer.
   }
   return 0;
 }
@@ -258,6 +258,9 @@ def cases():
         yield f"missing {line!r}", package((".PKGINFO", INFO.replace(line, b"")), FILE), invalid
     desc = INFO + b"pkgdesc = Demo\nurl = https://example.org/\nlicense = MIT\nsize = 8\n"
     yield "descriptive", package((".PKGINFO", desc), FILE), valid
+    yield "max desc", package((".PKGINFO", INFO + b"pkgdesc = " + b"x"*127), FILE), valid
+    for bad in (b"", b"x"*128, b"a\tb", b"z\x7f", b"bad\xff", b"x\npkgdesc = y"):
+        yield "bad desc", package((".PKGINFO", INFO + b"pkgdesc = " + bad), FILE), invalid
     yield "any", package((".PKGINFO", INFO.replace(b"i386\n", b"any")), FILE), valid
     data = bytes(range(256)) * 256
     yield "64 KiB", package(META, ("bin/x", data, 0o644)), b"star-tool 1.2-3 bin/x 420 65536\n" + data

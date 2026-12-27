@@ -3,6 +3,9 @@
 #define XOS_CONSOLE_H
 void console_init(void);
 void console_overlay(int on);
+// Optional observer of the foreground console stream. NULL detaches it.
+void console_capture(void (*sink)(char));
+void console_read_prompt(void);
 void console_suspend(void);
 void console_resume(void);
 void con_putc(char c);

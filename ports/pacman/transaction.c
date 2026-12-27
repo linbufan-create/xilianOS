@@ -34,9 +34,9 @@ static struct file_set *find_set(const pmpkg_t *pkg) {
   return NULL;
 }
 
-const struct pm_deps *pm_loaded_deps(const pmpkg_t *pkg) {
+const struct pm_archive *pm_loaded_archive(const pmpkg_t *pkg) {
   const struct file_set *set = find_set(pkg);
-  return set ? &set->payload.deps : NULL;
+  return set ? &set->payload : NULL;
 }
 
 // Only an initialized, single-user tree may be modified. The /tmp/<dir>

@@ -2,7 +2,7 @@
 #pragma once
 
 enum { PM_MAX_FILES = 8, PM_MAX_PAYLOAD = 65536 };
-enum { PM_MAX_DEPS = 8, PM_DEP_LEN = 49 };
+enum { PM_MAX_DEPS = 8, PM_DEP_LEN = 49, PM_DESCRIPTION_LEN = 128 };
 
 struct pm_deps {
   unsigned count;
@@ -16,6 +16,8 @@ struct pm_entry {
 
 struct pm_archive {
   char name[24], version[24];
+  char arch[8], description[PM_DESCRIPTION_LEN];
+  unsigned size; // Sum of extracted file sizes, even without a declared size.
   unsigned count;
   // Entries are sorted by filename. Payload bytes stay in archive order.
   struct pm_entry entries[PM_MAX_FILES];
@@ -24,6 +26,7 @@ struct pm_archive {
 };
 
 // Validators require NUL-terminated strings. Callers enforce field lengths.
+int pm_valid_text(const char *s);
 int pm_valid_name(const char *s);
 int pm_valid_version(const char *s);
 

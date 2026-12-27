@@ -44,7 +44,7 @@ static int valid(uint32_t p, unsigned n) {
 static int input(char *buf, unsigned count) {
   if (pos == used) {
     pos = used = 0;
-    con_puts("\036read> ");
+    console_read_prompt();
     for (;;) {
       int c = tn20_getc();
       if (!used && c == 4) return 0;

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../kernel/app.h"
+#include "../kernel/ui/pixels.h"
 #include "../kernel/ui/ui.h"
 #include "../kernel/video.h"
 #include "../kernel/console.h"
@@ -16,6 +17,7 @@ extern int stalled;
 static char note[UI_NOTE];
 static unsigned sd_opens;
 static unsigned launches;
+static unsigned resize_to;
 
 // Only the dispatch boundary is mocked here. The i386 desktop regression
 // runs an actual Linux ELF from the guest's volatile executable directory.
@@ -23,6 +25,26 @@ void run_app(char *args, int linux_abi, const char *executable) {
   assert(!ui_active() && linux_abi == 1 && !executable);
   assert(!strcmp(args,"/ram/bin/test-app"));
   ++launches;
+  if (resize_to) {
+    char data[1025];
+    assert(resize_to <= sizeof data);
+    memset(data,resize_to == 3 ? 'z' : 'A',resize_to);
+    int fd = fs_open("/ram/a",XOS_O_WRONLY | XOS_O_TRUNC);
+    assert(fd >= 3 && fs_write(fd,data,resize_to) == (int)resize_to);
+    assert(!fs_close(fd));
+  } else if (launches == 1) con_puts("Loader rejected image\r\n");
+  else if (launches == 2) {
+    for (unsigned i = 0; i < 42; ++i) con_putc('A');
+    con_puts("\r\n\r\nB\tC\033[2J\n");
+    for (unsigned i = 0; i < 43; ++i) con_putc('D');
+    con_puts("\nEnd\nExit 2\r\n");
+  } else if (launches == 3) {
+    for (unsigned i = 0; i < 45; ++i) {
+      char line[16];
+      snprintf(line,sizeof line,"row %02u\r\n",i);
+      con_puts(line);
+    }
+  }
 }
 
 static int no_card(struct file *f, const char *path) {
@@ -553,6 +575,29 @@ static void program(const char *path) {
   assert(!fs_close(fd));
 }
 
+// Match the complete 42-column row in video RAM, including trailing blanks.
+static void output_row(unsigned row, const char *expected) {
+  size_t length = strlen(expected);
+  assert(length <= 42 && row < 7);
+  for (unsigned i = 0; i < 42; ++i) {
+    unsigned ch = i < length ? (unsigned)expected[i] : ' ';
+    for (unsigned x = 0; x < 5; ++x) {
+      for (unsigned y = 0; y < 7; ++y) {
+        unsigned ink = (px_glyphs[ch-32][x] >> y) & 1 ? 14 : 0;
+        assert(color_at(wide_frame,34+6*i+x,46+9*row+y) == ink);
+      }
+    }
+  }
+}
+
+static void launch_test_app(void) {
+  key("ui apps");
+  key("ui find test-app");
+  key("ui open");
+  key("ui launch");
+  assert(ui_active() && video_wide_showing());
+}
+
 static void applications(void) {
   static uint8_t previous[sizeof wide_frame], review[sizeof wide_frame];
   assert(!fs_mkdir("/ram/bin"));
@@ -598,9 +643,87 @@ static void applications(void) {
   key("ui refresh");
   key("ui open");
   key("ui launch");
-  assert(launches == 1 && !ui_active());
+  assert(launches == 1 && ui_active());
+  output_row(0,"Loader rejected image");
+  output_row(1,"");
   ignored("ui launch");
+  ignored("ui output");
+  key("ui open");
+  assert(!memcmp(previous,wide_frame,sizeof previous));
+  key("ui output");
+  output_row(0,"Loader rejected image");
+  key("ui back");
   assert(launches == 1);
+  launch_test_app();
+  ignored("ui prev");
+  ignored("ui next");
+  output_row(0,"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+  output_row(1,"");
+  output_row(2,"B   C.[2J");
+  output_row(3,"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD");
+  output_row(4,"D");
+  output_row(5,"End");
+  output_row(6,"Exit 2");
+  key("ui open");
+  launch_test_app();
+  ignored("ui next");
+  output_row(0,"row 38");
+  output_row(6,"row 44");
+  for (unsigned i = 0; i < 5; ++i) key("ui prev");
+  ignored("ui prev");
+  output_row(0,"row 03");
+  output_row(6,"row 09");
+  key("ui next");
+  output_row(0,"row 10");
+  key("ui open");
+  con_puts("Outside the program\r\n");
+  key("ui output");
+  output_row(0,"row 10");
+  key("ui back");
+  assert(launches == 3 && !memcmp(previous,wide_frame,sizeof previous));
+  launch_test_app();  // No output. A previous result must not leak.
+  output_row(1,"");
+  ignored("ui prev");
+  key("ui exit");
+  key("gui");
+  ignored("ui output");
+  assert(launches == 4);
+}
+
+static void resized_preview(void) {
+  file("/ram/a","a");
+  key("ui files");
+  key("ui row 1");
+  resize_to = 1025;
+  launch_test_app();
+  key("ui open");
+  key("tui");
+  check(37,9,"a");
+  check(37,22,"1 ");  // The listing still shows the previous snapshot.
+  key("ui open");
+  check(30,9,"AAAA");
+  check(30,19,"Preview truncated");
+  key("ui back");
+  check(37,22,"1025");
+  key("gui");
+  resize_to = 3;
+  launch_test_app();
+  key("ui back");
+  key("tui");
+  check(37,22,"1025");
+  key("ui open");
+  check(30,9,"zzz ");
+  check(30,19,"                 ");
+  key("gui");
+  resize_to = 1025;
+  launch_test_app();
+  key("ui open");
+  key("tui");
+  check(30,9,"zzz ");  // An already open preview keeps its original bytes.
+  check(30,19,"                 ");
+  key("ui back");
+  check(37,22,"1025");
+  resize_to = 0;
 }
 
 static void wide_graphics(const char *dir) {
@@ -705,6 +828,7 @@ static void wide_graphics(const char *dir) {
   switch_tasks();
   snap_windows();
   applications();
+  resized_preview();
   key("ui exit");
   assert(!ui_active() && !video_showing() && cursor_on);
 }

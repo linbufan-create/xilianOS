@@ -3,10 +3,11 @@
 #include <alpm.h>
 
 enum { PM_REPO_LIMIT = 8 };
-struct pm_deps;
+struct pm_archive;
 int pm_repo_scan(alpm_list_t **packages);
+int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages);
 int pm_repo_add(const char *name);
-const struct pm_deps *pm_loaded_deps(const pmpkg_t *pkg);
+const struct pm_archive *pm_loaded_archive(const pmpkg_t *pkg);
 
 int pm_root_valid(void);
 pmpkg_t *pm_load_package(const char *filename, int full);

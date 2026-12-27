@@ -79,12 +79,13 @@ def save_frames(items, hardware):
     return directory
 
 
-def save_previews(switcher, files, split, apps, review, hardware):
+def save_previews(switcher, files, split, apps, review, output, hardware):
     return save_frames([("Task switcher", "task-switcher.png", switcher),
                         ("Maximized Files", "maximized-files.png", files),
                         ("Snapped windows", "snapped-windows.png", split),
                         ("Applications", "applications.png", apps),
-                        ("Confirm launch", "confirm-launch.png", review)], hardware)
+                        ("Confirm launch", "confirm-launch.png", review),
+                        ("Program output", "program-output.png", output)], hardware)
 
 
 def test(kernel, hardware=None):
@@ -100,6 +101,11 @@ def test(kernel, hardware=None):
     def gui(command, expected):
         i = step(command, "UI GUI " + expected + " [HD]")
         visible[i] = command
+        return i
+
+    def launch(name, output):
+        i = step("ui launch", output + f"\r\nUI GUI Output {name} 1/1 [HD]")
+        visible[i] = "ui launch"
         return i
 
     # Build a two-page preview in the emulated RAMFS. Lines wrap at 23 bytes.
@@ -269,10 +275,32 @@ def test(kernel, hardware=None):
     gui("ui apps", "Apps 1/6")
     gui("ui find ID", "Apps 1/1")
     selected = gui("ui open", "Confirm id")
-    step("ui launch", "uid=1000 gid=1000\r\nExit 0\r\nUI Shell")
+    output = launch("id", "uid=1000 gid=1000\r\nExit 0")
+    stale_output = [gui(cmd, "Output id 1/1") for cmd in
+                    ("ui launch", "ui apps", "ui output", "ui pick 4", "ui prev", "ui next",
+                     "ui switch", "ui desktop", "ui note Overwritten", "ui find uname")]
+    after_output = gui("ui open", "Home Files")
+    reopen = gui("ui output", "Output id 1/1")
+    gui("ui back", "Home Files")
+    step("ui exit", "UI Shell")
     step("get", "Review the board notes.Confirm the boot path.")
+    step("xpm -S wc", "Installed /ram/bin/wc")
     gui("gui", "Home Files")
+    fresh = gui("ui output", "Home Files")
     gui("ui files", "Volumes /ram")
+    gui("ui move 85 27", "Volumes /ram @85,27")
+    gui("ui snap left", "Volumes /ram @left")
+    gui("ui notes", "Notes")
+    gui("ui snap right", "Notes @right+Files")
+    pair = gui("ui files", "Volumes /ram @left+Notes")
+    gui("ui apps", "Apps 1/7")
+    gui("ui find wc", "Apps 1/1")
+    gui("ui open", "Confirm wc")
+    error = launch("wc", "Usage: wc [-l|-w|-c] FILE\r\nExit 2")
+    returned = gui("ui back", "Volumes /ram @left+Notes")
+    last_error = gui("ui output", "Output wc 1/1")
+    again = gui("ui open", "Volumes /ram @left+Notes")
+    gui("ui snap left", "Volumes /ram @85,27")
     step("ui exit", "UI Shell")
     boot(kernel, tuple(cases), video=video)
 
@@ -284,9 +312,15 @@ def test(kernel, hardware=None):
             raise AssertionError(f"Unexpected visibility at prompt {i}")
     if not 0 < frames[folder][1] < 28800 or frames[restored_folder][1] != 28800:
         raise AssertionError("Expected a partial redraw followed by a full restoration")
-    if any(frames[i][1] for i in [no_window, prevent_move, stale, no_launch,
-                                  *unchanged, *blocked, *locked, *reject_run]):
+    if any(frames[i][1] for i in [no_window, prevent_move, stale, no_launch, fresh,
+                                  *unchanged, *blocked, *locked, *reject_run, *stale_output]):
         raise AssertionError("An ignored command repainted the desktop")
+    # Two distinct real programs, one writing to stderr and returning 2.
+    # Their text bodies and their exit-status rows must both differ.
+    for y in (46, 55):
+        rows = slice(y*160, (y+7)*160)
+        if frames[output][0][rows] == frames[error][0][rows]:
+            raise AssertionError("Expected different output text and exit statuses")
     if any(not 0 < frames[i][1] < 3600 for i in (wrap_left, wrap_right, cycle)):
         raise AssertionError("Task focus should repaint just two cards")
     if frames[full_cycle][1] != 28800 or frames[cards][0][57*160+30] != 0x77:
@@ -314,6 +348,8 @@ def test(kernel, hardware=None):
                  (floating, displaced), (floating, normal), (split, refocus),
                  (split, from_launcher), (apps, cancel_run), (apps, no_launch),
                  (home, close_apps), (review, selected), *[(review, i) for i in reject_run],
+                 (home, after_output), (output, reopen), (home, fresh), (error, last_error),
+                 (pair, returned), (pair, again), *[(output, i) for i in stale_output],
                  *[(lone, i) for i in locked],
                  (split, tile_restore), (split, show_pair), (split, cancel_pair),
                  (last, resumed_page),
@@ -341,9 +377,10 @@ def test(kernel, hardware=None):
     print("Snapped windows SHA256", sha256(frames[split][0]).hexdigest())
     print("Applications SHA256", sha256(frames[apps][0]).hexdigest())
     print("Confirm launch SHA256", sha256(frames[review][0]).hexdigest())
+    print("Program output SHA256", sha256(frames[output][0]).hexdigest())
     if hardware is not None:
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
-                      frames[apps][0], frames[review][0], hardware)
+                      frames[apps][0], frames[review][0], frames[output][0], hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 

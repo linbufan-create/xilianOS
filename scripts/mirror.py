@@ -91,6 +91,7 @@ KEYS = {
     "KP_1": "1", "KP_2": "2", "KP_3": "3",
     "F1": "F1", "F2": "F2", "F3": "F3", "F4": "F4", "F5": "F5", "F6": "F6",
     "F7": "F7", "F8": "F8", "F9": "F9", "F10": "F10", "F11": "F11",
+    "F12": "F12",
 }
 
 
@@ -111,9 +112,17 @@ class WideView(NamedTuple):
     maximized: bool = False
     tile: bool = False
     companion_key: str = ""
+    output_page: int = 0
+    output_pages: int = 0
 
     @classmethod
     def parse(cls, status, ram=None):
+        output = re.fullmatch(r"UI GUI Output [A-Za-z0-9._+-]{1,22} ([1-6])/([1-6]) \[HD\]", status)
+        if output:
+            i, count = int(output[1]), int(output[2])
+            if i > count:
+                return None
+            return cls("Output", "", 0, 0, 0, True, output_page=i, output_pages=count)
         apps = re.fullmatch(r"UI GUI Apps ([0-9]{1,2})/([0-9]{1,2}) \[HD\]", status)
         if apps:
             i, count = int(apps[1]), int(apps[2])
@@ -163,10 +172,21 @@ class WideView(NamedTuple):
             return 0 <= x-self.x < 103 and 14 <= y < 30
         if self.maximized:
             return 0 <= x < 220 and 14 <= y < 30
-        return (self.page not in ("Home", "Desktop", "Switcher", "Apps", "Confirm") and
+        return (self.page not in ("Home", "Desktop", "Switcher", "Apps", "Confirm", "Output") and
                 2 <= x-self.x < 180 and 4 <= y-self.y < 17)
 
     def key(self, x, y):
+        if self.page == "Output":
+            if 213 <= x <= 261 and 0 <= y <= 13:
+                return "Escape"
+            if 118 <= y < 134:
+                if 27 <= x < 78 and self.output_page > 1:
+                    return "LeftArrow"
+                if 125 <= x < 176 and self.output_page < self.output_pages:
+                    return "RightArrow"
+                if 189 <= x < 293:
+                    return "Enter"
+            return None
         if self.page in ("Apps", "Confirm"):
             if 213 <= x <= 261 and 0 <= y <= 13:
                 return "Escape"
@@ -407,7 +427,10 @@ class Viewer:
         scale = self.picture.width() // 320
         x = (event.x_root - self.panel.winfo_rootx()) // scale - self.view.x
         y = (event.y_root - self.panel.winfo_rooty()) // scale - self.view.y
-        if self.view.page == "Apps":
+        if self.view.page == "Output":
+            if not (26 <= x < 294 and 41 <= y < 112 and self.view.output_pages > 1):
+                return
+        elif self.view.page == "Apps":
             if not (31 <= x < 195 and 61 <= y < 132 and self.view.rows):
                 return
         elif self.view.page == "Confirm":
@@ -433,7 +456,7 @@ class Viewer:
             return
         if key == "F11" and (not self.view or self.view.page != "Apps"):
             return
-        if key == "E" and self.view and self.view.page in ("Apps", "Confirm"):
+        if key == "E" and self.view and self.view.page in ("Apps", "Confirm", "Output"):
             return
         self.busy = True
         self.panel.configure(cursor="")

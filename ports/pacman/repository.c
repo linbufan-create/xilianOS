@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include "transaction.h"
@@ -63,6 +64,51 @@ invalid:
   return -1;
 }
 
+static char fold(char c) {
+  return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+// No locale or regex engine in the guest. Search each field separately
+// so that the end of a name cannot match the start of its description.
+static int contains(const char *text, const char *term) {
+  for (; *text; ++text) {
+    unsigned i = 0;
+    while (term[i] && fold(text[i]) == fold(term[i])) ++i;
+    if (!term[i]) return 1;
+  }
+  return 0;
+}
+
+int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages) {
+  *packages = NULL;
+  for (alpm_list_t *t = terms; t; t = t->next) {
+    if (!pm_valid_text(t->data)) {
+      fprintf(stderr, "error: invalid search term\n");
+      return -1;
+    }
+  }
+  alpm_list_t *list;
+  if (pm_repo_scan(&list)) return -1;
+  // Filter only after validating the entire repo. The archive loader
+  // retains the packages, so unlink and free only the discarded nodes.
+  for (alpm_list_t *p = list, *next; p; p = next) {
+    next = p->next;
+    const struct pm_archive *a = pm_loaded_archive(p->data);
+    if (!a) {
+      fprintf(stderr, "error: cannot read offline repository\n");
+      return -1;
+    }
+    for (alpm_list_t *t = terms; t; t = t->next) {
+      if (contains(a->name, t->data) || contains(a->description, t->data)) continue;
+      list = alpm_list_remove_item(list, p);
+      free(p);
+      break;
+    }
+  }
+  *packages = list;
+  return 0;
+}
+
 struct plan {
   alpm_list_t *repo, *local;
   pmpkg_t *seen[PM_REPO_LIMIT];
@@ -80,8 +126,9 @@ static int resolve(struct plan *plan, pmpkg_t *pkg) {
     fprintf(stderr, "error: dependency cycle through %s\n", pkg->name);
     return -1;
   }
-  const struct pm_deps *deps = pm_loaded_deps(pkg);
-  if (index >= PM_REPO_LIMIT || !deps) goto invalid;
+  const struct pm_archive *a = pm_loaded_archive(pkg);
+  if (index >= PM_REPO_LIMIT || !a) goto invalid;
+  const struct pm_deps *deps = &a->deps;
   plan->seen[index] = pkg;
   plan->done[index] = 0;
   ++plan->count;

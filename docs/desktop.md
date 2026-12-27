@@ -49,8 +49,9 @@ and accepts the shell commands below.
 | F6 | `ui maximize` | Maximize the active HD window or restore its original position |
 | F7 / F8 | `ui snap left` / `ui snap right` | Tile the active HD window on the left or right. Repeat to restore it. |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
+| F10 | `ui launch` | Run the reviewed program once and display its console output |
 | F11 | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
-| F10 | `ui launch` | Run the program shown on the confirmation card and return to the shell |
+| F12 | `ui output` | Review the last program's output in this HD desktop session |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
@@ -135,11 +136,9 @@ The confirmation card shows the absolute path. **Escape** returns to the
 list. Press Escape again to restore the previous desktop. Repeated Enter
 presses or row clicks cannot run a binary.
 
-Only choose **F10** or **Run** for a program you trust. The kernel leaves
-the desktop, uses its Linux i386 ELF loader and returns program output to
-the console. Type `gui` at the shell to start a new desktop session. The
-launcher passes no arguments. Use the shell for commands such as
-`linux /ram/bin/pacman -Q`.
+Only choose **F10** or **Run** for a program you trust. The desktop yields
+the console to the Linux i386 ELF loader. The launcher passes no arguments.
+Use the shell for commands such as `linux /ram/bin/pacman -Q`.
 
 To reproduce the review in line mode with `motd` already installed, enter
 `ui apps`, `ui find motd` and `ui open`. Check for `UI GUI Confirm motd [HD]`
@@ -153,6 +152,36 @@ The kernel rechecks eligibility on confirmation. The loader checks the
 ELF itself. No package is installed by opening or refreshing this list.
 The launcher requires an updated HD kernel. Other views keep their usual
 shortcuts.
+
+### Reviewing program output
+
+After the program returns, the desktop displays its console output and
+exit status. If the loader rejects the executable, the window shows the
+loader diagnostic. The serial console still receives the original output.
+
+![Output and exit status from the pacman-installed motd program under Unicorn](display/program-output.png)
+
+Press **Enter**, **Escape** or click **Enter Return** to resume the view
+you left, including snapped windows and the selected file or preview page.
+Press **F12** to review the result again. Neither action reruns the program.
+Files keeps its cached view, so press **R** in a folder to see any changes
+the program made. Reopening a file checks its current size even if the
+folder view is cached. Running another program replaces the saved output.
+Exiting to the shell ends the session.
+
+The window opens on the last page. Use the arrows, mouse wheel or **Prev**
+and **Next** to read up to six pages of seven 42-column lines each.
+**Tail** means older lines have scrolled out. The window treats the console
+stream as text, expands tabs and replaces nonprintable bytes with dots.
+The serial input prompt and the user's typed response stay out of the
+history unless the program itself prints them.
+It does not execute terminal escape sequences.
+
+In line mode, the final line after `ui launch` identifies the result.
+For example, `UI GUI Output motd 1/1 [HD]` shows page one of one.
+Use `ui prev` or `ui next` to page, `ui open` or `ui back` to resume and
+`ui output` to reopen the saved page. Older firmware that reports
+`UI Shell` still returns to the shell after launch.
 
 ### Switching tasks
 
@@ -343,7 +372,8 @@ python -B tests/desktop_i386.py build/XilianOS.bin
 To export the desktop previews at USB viewer size, supply the path of the
 hardware checkout. This optional step uses Python with Tk and saves
 `task-switcher.png`, `maximized-files.png`, `snapped-windows.png`,
-`applications.png` and `confirm-launch.png` in a new directory under `build/`.
+`applications.png`, `confirm-launch.png` and `program-output.png` in a new
+directory under `build/`.
 
 ```powershell
 python -B tests/desktop_i386.py build/XilianOS.bin --preview C:/Tools/x86_cpu_from_scratch
@@ -360,9 +390,12 @@ recall. The maximize tests cover restoring a moved window, paired preview
 pages, opening the eighth entry and crossing into a short final page.
 The split view tests compare the two halves across focus changes and
 check swapping, selection updates and restoration after displacement.
-The launcher test stages three Linux ELF fixtures with XPM in the emulated
-guest. It verifies filtering, cancellation and an explicit launch of
-`/ram/bin/id` through `int 0x80`, including its output and exit status.
+The launcher test stages four Linux ELF fixtures with XPM in the emulated
+guest. It verifies filtering, cancellation and explicit launches through
+`int 0x80`. The test compares the output of `id` and a missing-argument
+error from `wc`, checks their exit codes and verifies pixel-for-pixel
+restoration of a split view. The host UI test checks exact-width lines,
+blank lines, tabs, long output, paging and loader diagnostics.
 The launcher screenshots on this page come from a separate Unicorn test
 with `motd` installed by [pacman](pacman.md). To regenerate them, build
 the pacman bootstrap and both `motd` package fixtures, then run the
@@ -379,7 +412,10 @@ video RAM. RTL replay checks pixel generation up to the scanout. Verifying
 the physical video link requires a monitor.
 
 The [mirror test](../tests/mirror.ps1) checks frame sizes, invalid rows,
-checksums, Tk readback, scaling, input gating and note validation. With
+checksums, Tk readback, scaling, input gating and note validation. Its
+[keyboard test](../tests/desktop_keys.ps1) checks both desktop return
+and the older firmware's shell return. A program may print a line that
+looks like a desktop status without affecting the next key. With
 `-Port`, it attaches without rebooting, selects TUI, switches to GUI and
 back, then returns to the shell. The test compares all four displayed
 frames to the menu, TUI and GUI images on this page, decoded to raw RGB.

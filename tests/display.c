@@ -25,6 +25,24 @@ static void start(unsigned version) {
   assert(video_type() == (int)version);
 }
 
+static char output[16];
+static unsigned received;
+static void collect(char c) {
+  assert(received < sizeof output);
+  output[received++] = c;
+}
+
+static void prompt(void) {
+  start(0);
+  console_capture(collect);
+  con_puts("a");
+  console_read_prompt();
+  con_puts("read> b");
+  console_capture(NULL);
+  con_putc('c');
+  assert(serial_bytes == 16 && received == 8 && !memcmp(output, "aread> b", 8));
+}
+
 static void fallback(void) {
   start(0);
   con_puts("serial");
@@ -168,6 +186,7 @@ static void descriptors(void) {
 }
 
 int main(void) {
+  prompt();
   fallback();
   terminal();
   files();

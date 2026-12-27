@@ -50,6 +50,8 @@ def prepare(src: Path, out: Path) -> list[Path]:
     # mbasename, strtrim and the normal (non-progress-bar) log path.
     select("util", (1, 23), (28, 32), 35, (44, 50),
            (53, 55), 57, (63, 65), (73, 87), (184, 191), (298, 326),
+           # No terminal width or locale queries in the guest.
+           (441, 448), 'printf("%s", string);', (452, 454),
            # Keep sync diagnostics out of the package list and install log,
            # including errors from the upstream option and config parsers.
            (997, 1003),
@@ -57,7 +59,25 @@ def prepare(src: Path, out: Path) -> list[Path]:
            "ret = pm_vfprintf(out, level, format, args);",
            (1005, 1021), (1075, 1121))
     select("callback", (1, 25), (32, 37), (690, 695), 703, 705)
-    select("package", (1, 25), (31, 36), (232, 251))  # dump_pkg_files
+    # Keep dump_pkg_sync's field labels and ordering for available metadata.
+    # The archive reader retains direct dependencies as literal strings.
+    # Show exact byte counts without requiring floating-point formatting.
+    select("package", (1, 25), (31, 36), '#include "transaction.h"',
+           '#include "archive_port.h"', (149, 155),
+           """(void)level;
+const struct pm_archive *archive = pm_loaded_archive(pkg);
+if(!archive) {
+    pm_errno = PM_ERR_PKG_INVALID;
+    return;
+}""", 156, (95, 96),
+           r"""printf("Depends On     : ");
+if(!archive->deps.count) printf("None");
+for(unsigned i = 0; i < archive->deps.count; ++i)
+    printf("%s%s", i ? "  " : "", archive->deps.items[i]);
+printf("\nInstalled Size : %u bytes\n", archive->size);
+string_display(_("Architecture   :"), archive->arch);
+string_display(_("Description    :"), archive->description);""",
+           (142, 143), 159, (232, 251))
     select("query", (1, 38),
            # File names in local metadata must stay relative to the chosen root.
            # lstat checks a leaf symlink itself, but would follow any parent link.
@@ -126,7 +146,26 @@ pm_errno = 0;""",
     # A single offline directory replaces the remote sync database loop.
     # Retain sync_list's output and installed-version check. For installs,
     # resolve the target only after sync_trans acquires the transaction lock.
-    select("sync", (1, 39), '#include "transaction.h"', (301, 315),
+    select("sync", (1, 39), '#include "transaction.h"', '#include "archive_port.h"',
+           (301, 316), "static int sync_search(alpm_list_t *targets)", 318,
+           "alpm_list_t *j, *ret = NULL;", 322,
+           "if(pm_repo_search(targets, &ret)) return(1);",
+           "int found = ret != NULL;", 339, (341, 343),
+           'printf("%s/%s %s", "offline", alpm_pkg_get_name(pkg),',
+           (345, 348), 358, (373, 376),
+           """const struct pm_archive *archive = pm_loaded_archive(pkg);
+if(!archive) return(1);
+printf("%s", archive->description[0] ? archive->description : _("None"));""",
+           (378, 380), (387, 389),
+           # Keep target order and upstream per-name diagnostics for -Si.
+           "static int sync_info(alpm_list_t *targets)", 439,
+           "alpm_list_t *i, *k, *packages = NULL;", 441,
+           "if(pm_repo_scan(&packages)) return(1);", 444, 446,
+           "const char *pkgstr = i->data;",
+           "for(k = packages; k; k = alpm_list_next(k)) {", (494, 496),
+           "pm_errno = 0;", 'dump_pkg_sync(pkg, "offline", config->op_s_info);',
+           "if(pm_errno) return(1);", (498, 501), (503, 505),
+           "ret = 1;", 507, 509, (520, 522),
            "static int sync_list(void)", 524, "alpm_list_t *packages = NULL;", 526,
            "if(pm_repo_scan(&packages)) return(1);",
            "for(alpm_list_t *j = packages; j; j = alpm_list_next(j)) {",
@@ -134,7 +173,9 @@ pm_errno = 0;""",
            (563, 569), (576, 578),
            (702, 704), "return pm_repo_add(target) ? 1 : 0;",
            (735, 740), (742, 757), (768, 771), (807, 810),
-           (838, 840), (873, 890), (943, 944), "return(sync_list());", 946,
+           (838, 840), (873, 890),
+           (928, 929), "return(sync_search(targets));", 931,
+           (938, 939), "return(sync_info(targets));", (941, 944), "return(sync_list());", 946,
            "return(sync_trans(targets));", 993)
     select("pacman", (1, 31), (34, 35), (49, 62), '#include "archive_port.h"',
            # Restrict help to options actually compiled into this binary.
@@ -143,6 +184,8 @@ pm_errno = 0;""",
     (void)op;
     printf("usage: %s -Q [-klq] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
     printf("       %s -T [DEPENDENCY ...]\n", myname);
+    printf("       %s -Ss [-q] [TERM ...]    --sync --search\n"
+           "       %s -Si PACKAGE [...]      --sync --info\n", myname, myname);
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
            "       %s -S --noconfirm PACKAGE    (offline)\n", myname, myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
@@ -170,9 +213,13 @@ pm_errno = 0;""",
            "free(config->rootdir); config->rootdir = strdup(optarg);",
            "if(!config->rootdir) return(1);", "break;",
            (519, 522), (534, 536), (542, 543), 547, (551, 554),
-           (620, 621), 624, (629, 630), (639, 642),
-           (644, 653), 'const char *optstring = "QRSTUVb:hklqr:";',
-           (655, 656), (658, 664), 673, (676, 677), (683, 684), (694, 695),
+           # A repeated -i is unsupported. Saturate the upstream unsigned
+           # short so a long option cluster cannot wrap back to installation.
+           (620, 621), 624,
+           "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
+           (629, 631), (639, 642),
+           (644, 653), 'const char *optstring = "QRSTUVb:hiklqr:s";',
+           (655, 656), (658, 664), (673, 674), (676, 677), (683, 684), 686, (694, 695),
            (709, 753), (757, 759), (763, 765), (769, 788),
            "char *target = strdup(argv[optind]);",
            "size_t count = alpm_list_count(pm_targets);",
@@ -188,24 +235,38 @@ pm_errno = 0;""",
             return(1);
         }
     }
-    if(config->op == PM_OP_SYNC && config->op_q_list) {
-        if(!pm_targets) return(0);
-        pm_printf(PM_LOG_ERROR, "invalid option: offline list takes no targets\n");
-        return(1);
+    if(config->op == PM_OP_SYNC) {
+        if(config->op_q_list + config->op_s_search + config->op_s_info > 1) {
+            pm_printf(PM_LOG_ERROR, "invalid option: select one offline query\n");
+            return(1);
+        }
+        if(config->op_s_search) return(0);
+        if(config->op_q_list) {
+            if(!pm_targets) return(0);
+            pm_printf(PM_LOG_ERROR, "invalid option: offline list takes no targets\n");
+            return(1);
+        }
+        if(config->op_s_info && !pm_targets) {
+            pm_printf(PM_LOG_ERROR, "invalid option: --info requires at least one package name\n");
+            return(1);
+        }
     }
-    if(!config->noconfirm || !pm_targets || pm_targets->next || !*(char *)pm_targets->data) {
+    if(!config->op_s_info && (!config->noconfirm || !pm_targets ||
+            pm_targets->next || !*(char *)pm_targets->data)) {
         pm_printf(PM_LOG_ERROR, "invalid option: specify --noconfirm and one local target\n");
         return(1);
     }
     if(config->op == PM_OP_SYNC) {
-        const char *name = pm_targets->data;
         if(config->quiet) {
-            pm_printf(PM_LOG_ERROR, "invalid option: --quiet requires --list for offline sync\n");
+            pm_printf(PM_LOG_ERROR, "invalid option: --quiet requires --list or --search for offline sync\n");
             return(1);
         }
-        if(strlen(name) >= sizeof(((struct pm_archive *)0)->name) || !pm_valid_name(name)) {
-            pm_printf(PM_LOG_ERROR, "invalid package name: %s\n", name);
-            return(1);
+        for(alpm_list_t *i = pm_targets; i; i = alpm_list_next(i)) {
+            const char *name = i->data;
+            if(strlen(name) >= sizeof(((struct pm_archive *)0)->name) || !pm_valid_name(name)) {
+                pm_printf(PM_LOG_ERROR, "invalid package name: %s\n", name);
+                return(1);
+            }
         }
     }
 }""", (793, 794),
@@ -232,6 +293,7 @@ pm_errno = 0;""",
 }''',
            (1403, 1407), (1456, 1457), (1461, 1468),
            "if(ferror(stdout)) ret = EXIT_FAILURE;", (1469, 1471),
-           "if(config->op_q_list && ferror(stdout)) ret = EXIT_FAILURE;", (1472, 1474),
+           "if((config->op_q_list || config->op_s_search || config->op_s_info) && ferror(stdout)) ret = EXIT_FAILURE;",
+           (1472, 1474),
            "if(ferror(stdout)) ret = EXIT_FAILURE;", (1475, 1484))
     return units

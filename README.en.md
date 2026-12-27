@@ -46,7 +46,9 @@ Pacman refuses to remove a package that another installed one needs.
 
 For a fresh installation by name, place trusted packages in the
 [offline repository](docs/pacman.md#offline-repository) at `/ram/repo`.
-`pacman -Sl` lists its contents. `pacman -S --noconfirm motd` installs
+`pacman -Sl` lists its contents. Try `pacman -Ss message` to search names
+and descriptions, then `pacman -Si motd` to check the dependencies and
+installed size before installing. `pacman -S --noconfirm motd` installs
 the missing `motd-data` dependency and the program in one transaction.
 The i386 guest resolves versions, checks all paths and rolls back earlier
 members if a later install fails. The repository holds up to eight archives,
@@ -81,7 +83,9 @@ Only one app accepts input at a time. The other shows its last view.
 Press F9 to open the [application launcher](docs/desktop.md#finding-and-launching-applications).
 F11 filters built-in apps and executables in `/ram/bin`. Select `motd`,
 check its path, then press F10 to run it or Esc to cancel. External programs
-run without arguments and return to the shell. Type `gui` to reopen the desktop.
+run without arguments. The HD desktop shows the program's output and exit
+status. Press Enter to return to your workspace or F12 to review the last
+output without starting the program again.
 
 In the wide USB viewer, drag a title bar, click a file or scroll the preview.
 For a board already running the desktop, run the following in an interactive
