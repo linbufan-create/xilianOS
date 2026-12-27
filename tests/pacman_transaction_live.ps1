@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Use a fresh isolated -r root on an idle, already staged XilianOS session.
 # No reboot, persistent storage operation, cwd change or resident replacement.
-param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip, [switch]$Tools)
+param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
+      [switch]$Tools, [switch]$Dependencies)
+if ($Dependencies -and ($Tools -or $Gzip)) { throw 'Use -Dependencies on its own.' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $boot = "$root/scripts/boot.ps1"
@@ -44,20 +46,93 @@ function Test-XosGuest([string]$File, [string]$Words, [string]$Expected) {
   if ($reply -cne $Expected) { throw "Guest reply differs from [$Expected]" }
 }
 
+# Two fresh fixtures leave both input packages intact until cleanup. All
+# package operations use the first root. The second holds only the app tar.
+function Test-XosDependencies {
+  $other = [guid]::NewGuid().ToString('N').Substring(0,8)
+  $second = "/ram/t$other"
+  $need = "error: motd requires motd-data>=1.9`r`n" +
+          "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1"
+  $install = "-U --noconfirm -r $base"
+  $remove = "-R --noconfirm -r $base"
+  $firstReady = $secondReady = $dataInstalled = $appInstalled = $false
+  try {
+    Test-XosGuest $provider "init $token" "Archive ready`r`nExit 0"
+    $firstReady = $true
+    Test-XosGuest $consumer "init $other" "Archive ready`r`nExit 0"
+    $secondReady = $true
+    Test-XosGuest $pm "-T -r $base motd-data>=1.9" "motd-data>=1.9`r`nExit 127"
+    Test-XosGuest $pm "$install $second/a" $need
+    Test-XosShell "ls $base/bin" @('(empty)')
+    Test-XosShell "ls $base/db/local" @('(empty)')
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosGuest $pm "$install $base/a" "installed motd-data 1.10-1`r`nExit 0"
+    $dataInstalled = $true
+    Test-XosGuest $pm "-T -r $base motd-data>=1.9" "Exit 0"
+    Test-XosGuest $pm "-T -r $base motd-data>=1.11" "motd-data>=1.11`r`nExit 127"
+    Test-XosGuest $pm "$install $second/a" "installed motd 1.0-1`r`nExit 0"
+    $appInstalled = $true
+    Test-XosGuest $pm "-Q -r $base" "motd 1.0-1`r`nmotd-data 1.10-1`r`nExit 0"
+    Test-XosGuest $pm "-T -r $base motd motd-data=1.10" "Exit 0"
+    Test-XosGuest $pm "$remove motd-data" $need
+    Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
+    Test-XosGuest $provider "check $token" "Payload verified`r`nExit 0"
+    Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
+    Test-XosGuest $pm "$remove motd" "removed motd 1.0-1`r`nExit 0"
+    $appInstalled = $false
+    Test-XosGuest $pm "$remove motd-data" "removed motd-data 1.10-1`r`nExit 0"
+    $dataInstalled = $false
+    Test-XosShell "ls $base/bin" @('(empty)')
+    Test-XosShell "ls $base/db/local" @('(empty)')
+  } finally {
+    if ($appInstalled) {
+      Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $pm "$remove motd" "removed motd 1.0-1`r`nExit 0"
+    }
+    if ($dataInstalled) {
+      Test-XosGuest $provider "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $pm "$remove motd-data" "removed motd-data 1.10-1`r`nExit 0"
+    }
+    if ($secondReady) { Test-XosGuest $consumer "clean $other" "Fixture removed`r`nExit 0" }
+    if ($firstReady) { Test-XosGuest $provider "clean $token" "Fixture removed`r`nExit 0" }
+  }
+  Test-XosShell "ls $second" @('Not found')
+  Test-XosShell "ls $base" @('Not found')
+}
+
 $options = @()
+$guests = @($pm, $carrier, $verifier)
+if ($Dependencies) {
+  $options += '--motd'
+  $provider = "$root/build/pm_motd_data.elf"
+  $consumer = "$root/build/pm_motd_gzip.elf"
+  $checkApp = "$root/build/pm_motd.elf"
+  $guests = @($pm, $provider, $consumer, $checkApp)
+}
 if ($Tools) { $options += '--tools' }
 & python -B "$root/scripts/pacman_demo.py" @options
 if ($LASTEXITCODE) { throw 'Demo build failed' }
 & python -B "$root/scripts/build_pacman.py"
 if ($LASTEXITCODE) { throw 'Pacman build failed' }
 $hashes = @{}
-foreach ($file in @($pm, $carrier, $verifier) | Select-Object -Unique) {
+foreach ($file in $guests | Select-Object -Unique) {
   $hashes[$file] = (Get-FileHash -LiteralPath $file).Hash
   Write-Output "$file SHA256 $($hashes[$file])"
 }
 $status = @(Invoke-XosShell @('ui status'))
 if ($status.Count -ne 2 -or $status[0] -cne 'ui status' -or
     $status[1] -cnotin @('UI Shell', $homeView)) { throw 'Expected idle shell or HD Files home' }
+if ($Dependencies) {
+  try {
+    Test-XosShell 'cat /ram/pm.conf' @('[options]')
+    Test-XosDependencies
+  } finally {
+    if ($status[1] -ceq $homeView) { Test-XosShell 'gui' @($homeView) }
+    Test-XosShell 'ui status' @($status[1])
+  }
+  Write-Output 'XILIANOS LIVE PACMAN DEPENDENCIES PASS'
+  return
+}
 $created = $false
 $installed = $false
 $remove = "-R --noconfirm -r $base $package"

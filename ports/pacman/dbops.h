@@ -9,6 +9,7 @@ const struct pm_archive *pm_payload(void);
 unsigned pm_payload_sum(unsigned index);
 
 enum { PM_DB_INCOMPLETE = -2 };
+int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out);
 int pm_db_write(pmdb_t *db, pmpkg_t *pkg);
 int pm_db_remove(pmdb_t *db, pmpkg_t *pkg);
 
@@ -35,21 +36,44 @@ static int pm_db_parents(const char *base) {
   return 0;
 }
 
-// Worst case: 23-byte package name and version, plus eight records of
-// 5 size digits, 3 mode digits, 10 checksum digits and a 31-byte path.
+// Includes 23-byte package and version fields, one newline per dependency,
+// and room for 5 size digits, 3 mode digits, 10 checksum digits and a 31-byte path.
+enum { PM_DESC_CAP = 128 + PM_MAX_DEPS * PM_DEP_LEN + 64 * PM_MAX_FILES };
 struct pm_db_records {
-  char desc[128 + 64 * PM_MAX_FILES], files[16 + 32 * PM_MAX_FILES];
+  char desc[PM_DESC_CAP], files[16 + 32 * PM_MAX_FILES];
   unsigned marker;
 };
 
+static unsigned pm_db_header(char *buf, unsigned capacity, const pmpkg_t *pkg) {
+  return snprintf(buf, capacity, "%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n",
+                  pkg->name, pkg->version);
+}
+
 // Compute the expected bytes once, including each file's change detector.
-// The upstream writers produce NAME, VERSION and FILES independently.
+// The upstream writers produce NAME, VERSION, DEPENDS and FILES independently.
 static int pm_db_format(pmpkg_t *info, struct pm_db_records *r) {
   const struct pm_archive *a = pm_payload();
   if (!a || !a->count || a->count > PM_MAX_FILES) return -1;
-  unsigned d = snprintf(r->desc, sizeof r->desc, "%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n",
-                        info->name, info->version);
-  if (d >= sizeof r->desc) return -1;
+  unsigned d = pm_db_header(r->desc, sizeof r->desc, info);
+  if (d >= sizeof r->desc || a->deps.count > PM_MAX_DEPS) return -1;
+  if (a->deps.count) {
+    struct pm_deps checked;
+    checked.count = 0;
+    unsigned n = snprintf(r->desc + d, sizeof r->desc - d, "%%DEPENDS%%\n");
+    if (n >= sizeof r->desc - d) return -1;
+    d += n;
+    for (unsigned i = 0; i < a->deps.count; ++i) {
+      const char *spec = a->deps.items[i];
+      unsigned len = 0;
+      while (len < PM_DEP_LEN && spec[len]) ++len;
+      if (len == PM_DEP_LEN || pm_add_dep(&checked, spec)) return -1;
+      n = snprintf(r->desc + d, sizeof r->desc - d, "%s\n", spec);
+      if (n >= sizeof r->desc - d) return -1;
+      d += n;
+    }
+    if (pm_depends_on_self(&checked, info->name) || d + 1 >= sizeof r->desc) return -1;
+    r->desc[d++] = '\n';
+  }
   r->marker = d;
   unsigned n = snprintf(r->desc + d, sizeof r->desc - d, "%s\n",
                         a->count == 1 ? "%XOSFILE%" : "%XOSFILES%");
@@ -94,17 +118,113 @@ static int pm_db_format(pmpkg_t *info, struct pm_db_records *r) {
 }
 
 static char *pm_db_path(pmdb_t *db, pmpkg_t *info, struct pm_db_records *r) {
-  if (!db || !db->is_local || strcmp(db->treename, "local") ||
-      !info || !info->name || !info->version || info->backup ||
+  if (!db || !db->is_local || !db->treename || strcmp(db->treename, "local") ||
+      !info || !info->name || !info->version ||
       strlen(info->name) >= 24 || strlen(info->version) >= 24 ||
       !pm_valid_name(info->name) || !pm_valid_version(info->version) ||
-      pm_db_parents(_alpm_db_path(db)) || pm_db_format(info, r)) return NULL;
+      !_alpm_db_path(db) || (r && (info->backup || pm_db_format(info, r)))) return NULL;
   char *path = get_pkgpath(db, info);
-  if (path && strlen(path) + sizeof "files" > PATH_MAX) {
+  // A write may create the package directory, a dependency read requires
+  // that directory to exist already. Neither may follow a parent symlink.
+  if (path && (strlen(path) + sizeof "files" > PATH_MAX ||
+               pm_db_parents(r ? _alpm_db_path(db) : path))) {
     free(path);
     return NULL;
   }
   return path;
+}
+
+// Consume a canonical unsigned decimal and exactly one separator.
+static int pm_db_number(char **cursor, char sep, unsigned *out) {
+  char *p = *cursor;
+  if (*p < '0' || *p > '9' || (*p == '0' && p[1] != sep)) return -1;
+  unsigned n = 0;
+  do {
+    unsigned digit = *p++ - '0';
+    if (n > UINT32_MAX / 10 || (n == UINT32_MAX / 10 && digit > UINT32_MAX % 10)) return -1;
+    n = n * 10 + digit;
+  } while (*p >= '0' && *p <= '9');
+  if (*p != sep) return -1;
+  *out = n;
+  *cursor = p + 1;
+  return 0;
+}
+
+// Reject unexpected fields even after a valid marker. A parser that stops
+// early could miss a dependent and allow its provider to be removed.
+static int pm_db_marker(char *p) {
+  if (!*p) return 0; // Minimal local record without a payload fingerprint.
+  int multi = !strncmp(p, "%XOSFILES%\n", sizeof "%XOSFILES%\n" - 1);
+  if (!multi && strncmp(p, "%XOSFILE%\n", sizeof "%XOSFILE%\n" - 1)) return -1;
+  p += multi ? sizeof "%XOSFILES%\n" - 1 : sizeof "%XOSFILE%\n" - 1;
+  const char *last = NULL;
+  unsigned count = 0, total = 0;
+  while (*p != '\n') {
+    unsigned size, mode, sum;
+    if (++count > PM_MAX_FILES || pm_db_number(&p, ' ', &size) ||
+        pm_db_number(&p, ' ', &mode) || pm_db_number(&p, multi ? ' ' : '\n', &sum) ||
+        !size || size > sizeof pm_payload()->data - total ||
+        (mode != 0644 && mode != 0755)) return -1;
+    total += size;
+    if (!multi) break;
+    char *end = strchr(p, '\n');
+    if (!end || end - p >= 32) return -1;
+    *end = 0;
+    if (strncmp(p, "bin/", 4) || !pm_valid_name(p + 4) || !strcmp(p, "bin/pacman") ||
+        (last && strcmp(last, p) >= 0)) return -1;
+    last = p;
+    p = end + 1;
+  }
+  return count < (multi ? 2u : 1u) || strcmp(p, "\n") ? -1 : 0;
+}
+
+static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out) {
+  char prefix[96];
+  unsigned len = pm_db_header(prefix, sizeof prefix, info);
+  if (len >= sizeof prefix || strncmp(p, prefix, len)) return -1;
+  p += len;
+  if (!strncmp(p, "%DEPENDS%\n", sizeof "%DEPENDS%\n" - 1)) {
+    p += sizeof "%DEPENDS%\n" - 1;
+    while (*p != '\n') {
+      char *end = strchr(p, '\n');
+      if (!end) return -1;
+      *end = 0;
+      if (pm_add_dep(out, p)) return -1;
+      p = end + 1;
+    }
+    if (!out->count || pm_depends_on_self(out, info->name)) return -1;
+    ++p;
+  }
+  return pm_db_marker(p);
+}
+
+int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out) {
+  if (!out) return -1;
+  out->count = 0;
+  char *dir = pm_db_path(db, info, NULL);
+  if (!dir) return -1;
+  char path[PATH_MAX], text[PM_DESC_CAP];
+  unsigned len = snprintf(path, sizeof path, "%sdesc", dir);
+  free(dir);
+  struct stat st;
+  if (len >= sizeof path || lstat(path, &st) || !S_ISREG(st.st_mode) ||
+      st.st_nlink != 1 || st.st_size <= 0 || st.st_size >= (int)sizeof text) return -1;
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return -1;
+  unsigned done = 0;
+  while (done < sizeof text) {
+    int n = read(fd, text + done, sizeof text - done);
+    if (!n) break;
+    if (n < 0) { close(fd); return -1; }
+    done += n;
+  }
+  if (close(fd) || done != (unsigned)st.st_size) return -1;
+  text[done] = 0;
+  if (strlen(text) != done || pm_db_parse_deps(text, info, out)) {
+    out->count = 0;
+    return -1;
+  }
+  return 0;
 }
 
 // Reserve the stream first, then atomically create a new name. fopen("w")

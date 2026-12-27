@@ -46,6 +46,7 @@ and accepts the shell commands below.
 | F2 / F3 | `ui notes` / `ui system` | Switch directly to Notes or System |
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
 | F5 | `ui switch` | Open the wide task switcher or advance to the next card |
+| F6 | `ui maximize` | Maximize the active HD window or restore its original position |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
@@ -142,6 +143,26 @@ confirm or `ui back` to cancel. A status such as `UI GUI Switcher Notes [HD]`
 identifies the selection. The switcher requires the updated kernel and HD
 graphics. TUI and the smaller GUI retain their normal navigation.
 
+### Maximizing a window
+
+In the HD desktop, press **F6** or double-click the title bar in the USB
+mirror. The active app fills the area between the two panels. Press F6
+again, double-click the title bar or click **F6 Restore** to put the
+window back where you left it. Each app remembers its own size and position
+until you exit to the shell.
+
+![Maximized Files with sample RAMFS entries rendered by the i386 kernel under Unicorn](display/maximized-files.png)
+
+Files shows eight entries per page with byte counts. A text preview shows
+two pages side by side when available. The arrows still move one page at
+a time, so restoring keeps the selected page. Notes uses larger text and
+System spreads its readouts over the extra space.
+
+The line command `ui maximize` toggles the same setting. A status such as
+`UI GUI Folder 3/9 @max [HD]` shows when it is active. Moving the window
+is disabled until you restore it. Show Desktop and the task switcher
+ignore F6, as do Home, the interface selector, TUI and the smaller GUI.
+
 ### Navigating windows
 
 Home and the butterfly open the launcher and end the saved view. From Home,
@@ -158,7 +179,8 @@ the shell. The board redraws the window and reports its position.
 
 The equivalent HD commands are `ui move X Y` for the top-left corner
 (X from 0 to 108, Y from 14 to 33) and `ui row N` to open a visible row
-(1 to 6 on the current page). The title bar starts at 21,24. Non-default
+(1 to 6 on the current page, or 1 to 8 when maximized). The title bar
+starts at 21,24. Non-default
 positions appear as `@X,Y` before `[HD]`. Both commands require the updated
 kernel. An older HD kernel keeps its original keyboard and dock behavior.
 
@@ -249,9 +271,10 @@ pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/desktop_i386.py build/XilianOS.bin
 ```
 
-To export the task switcher image with the same dimensions as the USB viewer,
+To export the task switcher and maximized Files images at USB viewer size,
 supply the path of the hardware checkout. This optional step uses Python
-with Tk and saves a new PNG in a private directory under `build/`.
+with Tk and saves `task-switcher.png` and `maximized-files.png` in a new
+directory under `build/`.
 
 ```powershell
 python -B tests/desktop_i386.py build/XilianOS.bin --preview C:/Tools/x86_cpu_from_scratch
@@ -264,7 +287,9 @@ System and a moved two-page preview. It checks that Show Desktop leaves
 the same landscape behind different apps, ignores stale clicks and restores
 the original window pixel for pixel. Switcher tests check focus wraparound,
 partial updates of the two changed cards, cancellation and previous-app
-recall. The model covers software-visible port behavior only.
+recall. The maximize tests cover restoring a moved window, paired preview
+pages, opening the eighth entry and crossing into a short final page.
+The model covers software-visible port behavior only.
 
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual
 video RAM. RTL replay checks pixel generation up to the scanout. Verifying

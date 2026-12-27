@@ -15,6 +15,7 @@
 #define CACHEDIR "/ram/cache/"
 #define HAVE_STRUCT_DIRENT_D_TYPE 1
 #define HAVE_STRNDUP 1
+char *strstr(const char *, const char *);
 char *strndup(const char *, size_t);
 char *strncpy(char *, const char *, size_t);
 int strcoll(const char *, const char *);

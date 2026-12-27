@@ -23,15 +23,17 @@ def guest(source, output):
         raise ValueError(f"unsupported compact instruction in {output}")
 
 
-def package(name, description, files):
+def package(name, description, files, *, version="1.0-1", deps=(), mode=0o755):
     total = sum(map(len, files.values()))
-    info = (f"pkgname = {name}\npkgver = 1.0-1\narch = i386\nsize = {total}\n"
+    info = (f"pkgname = {name}\npkgver = {version}\narch = i386\nsize = {total}\n"
             f"pkgdesc = {description}\nlicense = GPL3\n").encode()
+    for spec in deps:
+        info += f"depend = {spec}\n".encode("ascii")
     output = BytesIO()
     with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for path, content in [(".PKGINFO", info), *files.items()]:
             entry = tarfile.TarInfo(path)
-            entry.mode, entry.size = 0o644 if path == ".PKGINFO" else 0o755, len(content)
+            entry.mode, entry.size = 0o644 if path == ".PKGINFO" else mode, len(content)
             tar.addfile(entry, BytesIO(content))
     output.seek(0)
     offsets = []
@@ -73,14 +75,45 @@ def publish(item):
     print(item.name, sha256(item.read_bytes()).hexdigest())
 
 
+def build_package(work, name, stem, description, files, *, version="1.0-1", deps=(), mode=0o755):
+    blob, offsets = package(name, description, files, version=version, deps=deps, mode=mode)
+    archive = work / f"{name}-{version}-i386.pkg.tar"
+    archive.write_bytes(blob)
+    carrier = work / (stem + ".elf")
+    transport(carrier, blob, fixture=True, offsets=offsets)
+    codec = zlib.compressobj(level=9, wbits=31)
+    packed = codec.compress(blob) + codec.flush()
+    compressed = work / (archive.name + ".gz")
+    compressed.write_bytes(packed)
+    # Only gzip bytes are carried to the target. The plain carrier is a
+    # separate verifier that is sent after installation has finished.
+    gz_guest = work / (stem + "_gzip.elf")
+    transport(gz_guest, packed, fixture=True)
+    image = gz_guest.read_bytes()
+    if any(data in image for data in files.values()) or zlib.decompress(packed, 31) != blob:
+        raise ValueError("invalid compressed package fixture")
+    for item in archive, carrier, compressed, gz_guest:
+        publish(item)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--motd", action="store_true", help="build motd plus its data dependency")
     group.add_argument("--tools", action="store_true", help="bundle echo, id, uname and wc")
     group.add_argument("--archive", type=Path, help="wrap a local .pkg.tar or .pkg.tar.gz for put")
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="obj_pmdemo_", dir=BUILD))
+    if args.motd:
+        # 1.10 vs 1.9 exercises numeric version segments, not string ordering.
+        build_package(work, "motd-data", "pm_motd_data", "Welcome text",
+                      {"bin/motd.txt": b"Welcome to XilianOS, Cyrene!\n"}, version="1.10-1", mode=0o644)
+        program = work / "motd.elf"
+        guest(ROOT / "apps/tools/motd.c", program)
+        build_package(work, "motd", "pm_motd", "Print the message of the day",
+                      {"bin/motd": program.read_bytes()}, deps=("motd-data>=1.9",))
+        return
     if args.archive:
         if not args.archive.is_file():
             parser.error("expected a regular file")
@@ -108,26 +141,9 @@ def main():
         payload = work / (filename + ".elf")
         guest(ROOT / "apps/tools" / (item + ".c"), payload)
         files["bin/" + filename] = payload.read_bytes()
-    blob, offsets = package(name, description, files)
-    archive = work / (name + "-1.0-1-i386.pkg.tar")
-    archive.write_bytes(blob)
-    carrier = work / (stem + ".elf")
-    transport(carrier, blob, fixture=True, offsets=offsets)
-    codec = zlib.compressobj(level=9, wbits=31)
-    packed = codec.compress(blob) + codec.flush()
-    compressed = work / (archive.name + ".gz")
-    compressed.write_bytes(packed)
-    # Only gzip bytes are carried to the target. The plain carrier is a
-    # separate verifier that is sent after installation has finished.
-    gz_guest = work / (stem + "_gzip.elf")
-    transport(gz_guest, packed, fixture=True)
-    image = gz_guest.read_bytes()
-    if any(data in image for data in files.values()) or zlib.decompress(packed, 31) != blob:
-        raise ValueError("invalid compressed package fixture")
+    build_package(work, name, stem, description, files)
     if not args.tools:
         publish(payload)
-    for item in archive, carrier, compressed, gz_guest:
-        publish(item)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Local adapter for libalpm 3.5.4. One trusted, dependency-free archive per
+// Local adapter for libalpm 3.5.4. One trusted, local archive per
 // invocation. No external helper, package script, recursive delete or overwrite.
 #include <errno.h>
 #include <fcntl.h>
@@ -153,6 +153,48 @@ static int read_installed(unsigned i, const struct stat *st, unsigned offset) {
   return close(fd) || !ok ? -1 : 0;
 }
 
+// Use the literal satisfier from libalpm for the prospective install and
+// for every other package that could lose its provider during removal.
+// No virtual providers or automatic dependency installation in this port.
+static int check_dependencies(pmpkg_t *target, int adding) {
+  pmdb_t *db = alpm_option_get_localdb();
+  pm_errno = 0;
+  alpm_list_t *cache = alpm_db_get_pkgcache(db);
+  if (pm_errno) return -1;
+  for (alpm_list_t *it = cache; it; it = it->next) {
+    pmpkg_t *installed = it->data;
+    struct pm_deps current;
+    if (pm_db_read_deps(db, installed, &current)) return fail(PM_ERR_DB_OPEN);
+    if (adding) continue;
+    if (installed == target) {
+      // Preserve the original dependencies for metadata checks and rollback.
+      memcpy(&payload.deps, &current, sizeof current);
+      continue;
+    }
+    for (unsigned i = 0; i < current.count; ++i) {
+      const char *spec = current.items[i];
+      pmpkg_t *match = alpm_find_satisfier(cache, spec);
+      if (pm_errno) return -1;
+      if (match == target) {
+        fprintf(stderr, "error: %s requires %s\n", installed->name, spec);
+        return fail(PM_ERR_UNSATISFIED_DEPS);
+      }
+    }
+  }
+  if (adding) {
+    for (unsigned i = 0; i < payload.deps.count; ++i) {
+      const char *spec = payload.deps.items[i];
+      pmpkg_t *match = alpm_find_satisfier(cache, spec);
+      if (pm_errno) return -1;
+      if (!match) {
+        fprintf(stderr, "error: %s requires %s\n", target->name, spec);
+        return fail(PM_ERR_UNSATISFIED_DEPS);
+      }
+    }
+  }
+  return 0;
+}
+
 int pm_prepare_local(pmtrans_t *trans) {
   alpm_list_t *list = trans->add ? trans->add : trans->remove;
   if (!list || list->next || (trans->add && trans->remove)) return fail(PM_ERR_TRANS_TYPE);
@@ -189,7 +231,8 @@ int pm_prepare_local(pmtrans_t *trans) {
     }
   }
   if (i != payload.count) return fail(PM_ERR_PKG_INVALID);
-  return shared_file(pkg) ? fail(PM_ERR_FILE_CONFLICTS) : 0;
+  if (shared_file(pkg)) return fail(PM_ERR_FILE_CONFLICTS);
+  return check_dependencies(pkg, trans->add != NULL);
 }
 
 // Verify from the same exclusive descriptor before publishing the metadata.

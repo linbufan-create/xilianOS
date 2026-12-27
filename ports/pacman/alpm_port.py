@@ -18,7 +18,7 @@ SELECTION = {
            (454, 490), (492, 525), (580, 596)],
     "log": [(1, 34), (91, 103)],  # Callback only, no log file.
     # Local name, version and files accessors, allocation, cleanup and sorting.
-    # No dependencies or deltas are populated by this build.
+    # Dependency records use the bounded local transaction adapter.
     "package": [(1, 43), (49, 62), (95, 96), (117, 117),
                 (127, 127), (129, 130), (151, 151), (157, 157), (167, 175), (267, 270), (364, 373), (426, 446),
                 (449, 451), (457, 461), (496, 501), (506, 535)],
@@ -30,8 +30,12 @@ SELECTION = {
                  (323, 323), (329, 329), (351, 546), (671, 697), (706, 718),
                  (932, 1006)],
     "pkghash": [(1, 330)],
+    # 3.5.4 literal satisfiers, operator parsing and version comparison.
+    # We reject provides and repository metadata in the archive reader.
+    "deps": [(1, 33), (35, 44), (231, 256), (349, 371), (373, 386), (409, 455)],
+    "version": [(1, 272)],
 }
-SOURCE_SHA256 = "eb60bffe173f2fa54469794ecf4f3a0512e4b052d0b72128e84227a356428a27"
+SOURCE_SHA256 = "3d5bc1a9d839d456ac33b18b42c205197933841a635ae7261b353c98544697f2"
 
 
 def replace_once(text, old, new):
@@ -50,6 +54,10 @@ def local_io(text):
     scan = replace_once(scan, "rewinddir(dbdir);", """if(!errno) rewinddir(dbdir);
 		if(errno) goto db_error;""")
     scan = replace_once(scan, "while((ent = readdir(dbdir))", "while(errno = 0, (ent = readdir(dbdir))")
+    # Do not let a malformed directory silently disappear from -T or from
+    # the reverse dependency check on removal.
+    invalid = "\n\t\t}\n\n\t\t/* duplicated database entries are not allowed */"
+    scan = replace_once(scan, "continue;" + invalid, "goto db_error;" + invalid)
     # A duplicate name would otherwise select a version by enumeration order.
     tail = "\n\t\t}\n\n\t\tpkg->origin = PKG_FROM_LOCALDB;"
     scan = replace_once(scan, "continue;" + tail, "goto db_error;" + tail)
@@ -103,6 +111,33 @@ db_error:
 
 
 def adapt(name, text):
+    if name == "deps":
+        text = replace_once(text, "pmpkg_t *pkg = find_dep_satisfier(pkgs, dep);",
+                            "if(!dep) return(NULL);\n\tpmpkg_t *pkg = find_dep_satisfier(pkgs, dep);")
+        # No operator means ptr is NULL, not a pointer into the string.
+        text = replace_once(text, "ptr - depstring,",
+                            "ptr ? (size_t)(ptr - depstring) : strlen(depstring),")
+        for call in ("STRNDUP(depend->name", "STRDUP(depend->version"):
+            head, tail = text.split(call)
+            tail = tail.replace("RET_ERR(PM_ERR_MEMORY, NULL)", """{
+                _alpm_dep_free(depend);
+                RET_ERR(PM_ERR_MEMORY, NULL);
+            }""", 1)
+            text = head + call + tail
+        return text
+    if name == "version":
+        # Both levels of the comparator duplicate mutable strings. Propagate
+        # OOM through pm_errno so equality cannot be mistaken for success.
+        for a, b in (("str1", "str2"), ("full1", "full2")):
+            end = f"{b} = strdup(b);"
+            text = replace_once(text, end, end + f"""
+    if(!{a} || !{b}) {{
+        free({a});
+        free({b});
+        pm_errno = PM_ERR_MEMORY;
+        return 0;
+    }}""")
+        return text
     if name == "pkghash":
         # Exact 70% threshold without floating point. At most 976369 buckets.
         return replace_once(text, "(hash->entries + 1) / MAX_HASH_LOAD > hash->buckets",

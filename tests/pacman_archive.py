@@ -17,14 +17,25 @@ from build_pacman import archive_units, compile_guest
 PROBE = r"""
 #include "archive_port.h"
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 static struct pm_archive result;
 int main(int argc, char **argv) {
+  // The database reader passes untrimmed strings to the same helpers.
+  struct pm_deps deps;
+  deps.count = 0;
+  if (pm_add_dep(&deps, "core-lib>=2") || pm_depends_on_self(&deps, "core") ||
+      !pm_depends_on_self(&deps, "core-lib") || !pm_add_dep(&deps, "core-lib<4") ||
+      !pm_add_dep(&deps, " xyz") || !pm_add_dep(&deps, "xyz ") ||
+      deps.count != 1 || strcmp(deps.items[0], "core-lib>=2")) return 1;
   for (int i = 1; i < argc; ++i) {
     if (pm_read_archive(argv[i], &result)) {
       if (printf("invalid\n") < 0) return 1;
       continue;
     }
+    if (result.deps.count > PM_MAX_DEPS) return 1;
+    for (unsigned k = 0; k < result.deps.count; ++k)
+      if (printf("depend %s\n", result.deps.items[k]) < 0) return 1;
     if (!result.count || result.count > PM_MAX_FILES) return 1;
     unsigned total = 0, end = 0;
     for (unsigned j = 0; j < result.count; ++j) {
@@ -202,6 +213,34 @@ def multi_cases(invalid):
         yield "invalid size " + size, package(sized(size), *mixed), invalid
 
 
+def dependency_cases(valid, invalid):
+    def bundle(specs, first=False):
+        records = b"".join(f"depend = {spec}\n".encode() for spec in specs)
+        info = records + INFO if first else INFO + records
+        return package((".PKGINFO", info), FILE)
+
+    # Keep the exact input order and test both the 23+2+23 and count limits.
+    longest = "n" * 23 + "<=" + "v" * 21 + "-1"
+    full = ["tools", "abc>=1.2", "abc-tools", "z>1-2", "libX=1.0-1",
+            "abc2<3", "x.y_+8<=rc1", longest]
+    for specs in (["abc"], ["star", "star-tool-extra=3", "foo.software"], full):
+        prefix = b"".join(f"depend {spec}\n".encode() for spec in specs)
+        yield f"literal dependencies {specs}", bundle(specs, first=len(specs) > 1), prefix + valid
+    yield "ninth dependency", bundle(full + ["ninth"]), invalid
+    yield "duplicate dependency", bundle(["abc", "xyz", "abc"]), invalid
+    yield "duplicate constrained", bundle(["x>=2", "x<4"]), invalid
+    yield "duplicate plain and constrained", bundle(["x", "x=2"]), invalid
+    yield "self before name", bundle(["star-tool>=1.0"], first=True), invalid
+    for bad in ("", "star-tool", "star-tool=1", "abc=1:2", "-abc", ".hidden", "abc def",
+                "/bin/x", "abc !=2", "abc|def", "libxyz.so", "libxyz.so=2-32", "libxyz.so.2",
+                "lib:libxyz.so.2", "a >1", "a= 1", "a\t=2", "a==1", "a=>2", "a=<3", "a>>1",
+                "a<>1", "a<=", "a>=-1", "abc=1-", "abc=x-r", "abc=1-2-3", "a=1.0~=2",
+                "n" * 24, "a=" + "v" * 24, "n" * 23 + ">=" + "v" * 24):
+        yield f"invalid dependency {bad!r}", bundle([bad]), invalid
+    for field in ("optdepend", "provides", "conflict", "replaces"):
+        yield field, package((".PKGINFO", INFO + f"{field} = abc\n".encode()), FILE), invalid
+
+
 def cases():
     base = package(META, FILE)
     valid = b"star-tool 1.2-3 bin/star 493 8\npayload\0"
@@ -223,7 +262,7 @@ def cases():
     data = bytes(range(256)) * 256
     yield "64 KiB", package(META, ("bin/x", data, 0o644)), b"star-tool 1.2-3 bin/x 420 65536\n" + data
     yield "oversize", package(META, ("bin/x", data + b"x")), invalid
-    for bad in (b"no-key", b"backup = bin/star", b"depend = abc", b"conflict = xyz",
+    for bad in (b"no-key", b"backup = bin/star", b"depend = abc>=", b"conflict = xyz",
                 b"optdepend = a", b"unknown = x", b"pkgname = repeated", b"arch = any",
                 b"pkgver = 2-1", b"#embedded\0", b"#" + b"x" * 2048):
         yield bad[:30], package((".PKGINFO", INFO + bad), FILE), invalid
@@ -253,6 +292,9 @@ def cases():
     yield "reuse", base, valid
     yield from gzip_cases(base, valid, invalid)
     for case, raw, expected in multi_cases(invalid):
+        yield case, raw, expected
+        yield "gzip " + case, member(raw), expected
+    for case, raw, expected in dependency_cases(valid, invalid):
         yield case, raw, expected
         yield "gzip " + case, member(raw), expected
     yield "back to one file", base, valid

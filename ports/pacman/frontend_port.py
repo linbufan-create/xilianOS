@@ -11,6 +11,7 @@ from pathlib import Path
 
 # Refuse to apply a line selection to another version or a modified file.
 HASHES = {
+    "deptest": "6cdfc53d92cf7a77daa21e94579d19539b7d742413a1a2e11a2afbbd46cd4832",
     "upgrade": "937a5de9569823fe74383b0d66d63f6c2407c53dda3fcd761f0f79ece7a1606a",
     "remove": "57d770125fcff3ccecb419348e88103f5ecc14328afe51c4551e8288373af39f",
     "pacman": "2619e0ad682d1c28d6f02a5443fa9c84e9bab93af7199d0502125f97cbe43ed6",
@@ -89,6 +90,28 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (481, 499), (523, 524), 528, (534, 535), "{", (537, 551),
            (560, 562), 566, (568, 574), "{", (576, 582), (587, 594))
 
+    # Retain the upstream -T traversal, reporting order and exit status.
+    # Invalid syntax, I/O and allocation errors cannot be reported as a
+    # satisfied dependency or an ordinary missing package.
+    select("deptest", (1, 33), '#include "archive_port.h"', (35, 43),
+           r"""struct pm_deps spec;
+spec.count = 0;
+if(pm_add_dep(&spec, target)) {
+    pm_fprintf(stderr, PM_LOG_ERROR, "invalid dependency: %s\n", target);
+    alpm_list_free(deps);
+    return(1);
+}
+pm_errno = 0;""",
+           (44, 45),
+           """if(!deps || alpm_list_last(deps)->data != target) {
+    alpm_list_free(deps);
+    return(1);
+}""", 46,
+           """if(pm_errno) {
+    alpm_list_free(deps);
+    return(1);
+}""", (47, 60))
+
     # Single target only. No downloads, dependency solver or interactive
     # prompts. Require explicit --noconfirm before taking a database lock.
     select("upgrade", (1, 51), (68, 97), (136, 142), (165, 167), (198, 207))
@@ -100,9 +123,10 @@ def prepare(src: Path, out: Path) -> list[Path]:
 {
     (void)op;
     printf("usage: %s -Q [-klq] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
+    printf("       %s -T [DEPENDENCY ...]\n", myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
            "       %s -R --noconfirm PACKAGE\n", myname, myname);
-    printf("  -Q --query    local database only\n"
+    printf("  -Q --query    local database only    -T --deptest\n"
            "  -q --quiet    -l --list    -k --check    -b --dbpath PATH\n"
            "  -r --root ROOT    -h --help    -V --version\n");
 }''',
@@ -115,7 +139,7 @@ def prepare(src: Path, out: Path) -> list[Path]:
            "if(!config->dbpath) cleanup(EXIT_FAILURE);",
            (376, 383), (397, 401),
            # parsearg_op, parsearg_global, parsearg_query and parseargs.
-           (423, 426), (430, 435), (442, 463), (478, 479),
+           (423, 426), (430, 435), (439, 463), (478, 479),
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);", (480, 483),
            "if(!config->configfile) return(1);", 484, (512, 514),
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);",
@@ -125,9 +149,9 @@ def prepare(src: Path, out: Path) -> list[Path]:
            "free(config->rootdir); config->rootdir = strdup(optarg);",
            "if(!config->rootdir) return(1);", "break;",
            (519, 522), (534, 536), (542, 543), 547, (551, 554),
-           (644, 653), 'const char *optstring = "QRUVb:hklqr:";',
-           (655, 656), (658, 659), (662, 664), 673, (676, 677), (683, 684), (694, 695),
-           (709, 753), (757, 759), (770, 788),
+           (644, 653), 'const char *optstring = "QRTUVb:hklqr:";',
+           (655, 656), (658, 659), (661, 664), 673, (676, 677), (683, 684), (694, 695),
+           (709, 753), (757, 759), (769, 788),
            "char *target = strdup(argv[optind]);",
            "size_t count = alpm_list_count(pm_targets);",
            "if(!target) return(1);",
@@ -169,5 +193,6 @@ def prepare(src: Path, out: Path) -> list[Path]:
     cleanup(EXIT_FAILURE);
 }''',
            (1403, 1407), (1456, 1457), (1461, 1468),
-           "if(ferror(stdout)) ret = EXIT_FAILURE;", 1469, (1476, 1484))
+           "if(ferror(stdout)) ret = EXIT_FAILURE;", 1469, (1473, 1474),
+           "if(ferror(stdout)) ret = EXIT_FAILURE;", (1475, 1484))
     return units

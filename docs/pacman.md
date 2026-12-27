@@ -4,9 +4,10 @@ XilianOS runs a **local port of pacman 3.5.4** as a static i386 Linux
 executable. It uses the upstream query, upgrade and removal frontends and
 libalpm's local database and transaction state machine. The source comes from the
 [Arch release archive](https://sources.archlinux.org/other/pacman/pacman-3.5.4.tar.gz).
-Use trusted, dependency-free ustar packages (raw or gzip) and a small private
-database. There is no network sync, signature check, xz or zstd support, or
-compatibility with current Arch repository binaries. The guest and kernel
+Use trusted ustar packages (raw or gzip) and a small private database.
+Install required packages locally before their dependents. There is no
+network sync, signature check, xz or zstd support, or compatibility with
+current Arch repository binaries. The guest and kernel
 share privileges. A package can contain executable code.
 
 ## Start a session
@@ -142,6 +143,57 @@ and no missing members before removal. The `wc` result should match the
 size of `build/xostools-1.0-1-i386.pkg.tar.gz` in bytes. Removing the package
 leaves the transferred archive in place.
 
+### Checking local dependencies
+
+This example packages the welcome text separately from the [Linux i386
+program](../apps/tools/motd.c) that reads it. Start with the current client
+in a clean session. The two transports create different archive files and
+refuse to overwrite either name. Close the serial terminal before transfer.
+
+```powershell
+python -B scripts/pacman_demo.py --motd
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_motd_data.elf -Arguments put
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_motd_gzip.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+Run these commands in the XilianOS shell. Both archives stay in RAMFS
+after removal. To test on an existing session without using these fixed
+paths, see the isolated `-Dependencies` test below.
+
+```text
+pacman -T motd-data>=1.9
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -T motd-data>=1.9
+pacman -U --noconfirm /ram/local.pkg.tar.gz
+linux /ram/bin/motd
+pacman -R --noconfirm motd
+pacman -R --noconfirm motd-data
+```
+
+The first `-T` reports a missing dependency with status 127. Installing
+`motd-data 1.10-1` makes the second check return 0 because libalpm compares
+numeric version segments. The program opens the adjacent `motd.txt` file
+and prints `Welcome to XilianOS, Cyrene!`. Trying to install the program
+first, or remove its data while the program is installed, returns 1.
+
+Each `depend = NAME` line in `.PKGINFO` declares one required package.
+A literal name can include a version constraint using `=`, `<`, `>`, `<=`
+or `>=`, with no spaces. Examples include `depend = libfoo` and
+`depend = motd-data>=1.9`. The release is optional in a requirement and
+compared only when both versions specify it. Use up to eight distinct
+names. Each name and version is limited to 23 bytes. Self dependencies,
+duplicate names, epochs, library sonames, virtual providers and optional
+dependencies are unsupported. There is no repository solver or automatic
+download. Each `-U` still installs one package.
+
+The local database stores the dependency list in `%DEPENDS%`. A mutation
+validates the installed descriptions before changing package files.
+Before removal, the client reads the dependency lists of other packages
+and rejects the operation if it would take away their required provider.
+This checks installed package records. File existence is checked separately
+with `-Qk`. Use only a trusted database and packages.
+
 ### Supported format and safeguards
 
 - The [archive reader](../ports/pacman/archive_port.c) accepts POSIX ustar
@@ -158,7 +210,7 @@ leaves the transferred archive in place.
   hyphen before a numeric release. Name and version are each limited to
   23 bytes, and the relative payload path to 31 bytes.
 - Both operations require `--noconfirm` and exactly one target. `-U` accepts
-  new installations only. Dependencies, install scripts, links, upgrades and
+  new installations only. Install scripts, links, upgrades and
   existing file or package names are refused. The `pacman` package and
   `bin/pacman` path are reserved. Running an installed program requires a
   compatible static i386 Linux ELF. Use its explicit path with `linux`.
@@ -188,6 +240,10 @@ leaves the transferred archive in place.
   with an optional `DBPath` directive. An explicit `-b` overrides it. With
   `-r` and no database override, the database defaults to `ROOT/db/`.
   Mutations require this layout even with an explicit override. Use absolute paths.
+- `-T` or `--deptest` tests the named requirements against the local package
+  cache. It prints only unsatisfied requirements in argument order and
+  returns 127 if any are missing, or 0 when all match. Invalid syntax and
+  database scan failures return 1. This operation takes no transaction lock.
 - `pacman -Qk machine` checks for the existence of each recorded path under
   the chosen root and prints a summary. `pacman -Qqk` lists only missing
   paths with the package name. A missing file makes the query return 1.
@@ -197,7 +253,7 @@ leaves the transferred archive in place.
   and reads the `%FILES%` section on demand. Listing installed paths reports
   database metadata. It does not check each file's existence or integrity.
   Duplicate names, overlong records and I/O errors cause query failure.
-  Detailed package info, dependencies, repository sections and Include
+  Detailed package info, repository sections and Include
   directives are outside this build.
 
 ## Reproduce the port
@@ -241,6 +297,14 @@ disassembly. The [POSIX layer](../ports/pacman/posix.c) uses Linux i386
 stat64, fstat64 and getdents64 records. It supports F_OK existence checks
 and absolute paths in XilianOS's namespace without symlinks.
 
+The port keeps the `deptest.c` reporting loop, the literal-package path of
+`deps.c` (`alpm_find_satisfier`, `_alpm_splitdep` and `_alpm_depcmp`) and the
+comparison algorithm from `version.c`. The [source selections](../ports/pacman/alpm_port.py)
+guard allocation failures and avoid subtracting a null operator pointer
+when a dependency has no version. The [local database port](../ports/pacman/dbops_port.py)
+uses the upstream section delimiters and a bounded list of validated
+dependency strings. Existing dependency-free records keep their format.
+
 The [transaction selection](../ports/pacman/trans_port.py) retains the
 upstream lock, initialization, target lists, prepare, commit and release
 logic. The [local adapter](../ports/pacman/transaction.c) handles the one
@@ -260,23 +324,28 @@ client, bootstrap and query fixture.
 ```powershell
 python -B scripts/pacman_demo.py
 python -B scripts/pacman_demo.py --tools
+python -B scripts/pacman_demo.py --motd
 python -B scripts/pacman_demo.py --archive build/machine-1.0-1-i386.pkg.tar
 python -B tests/prepare_tinf.py -v
 python -B tests/pacman_archive.py
 python -B tests/pacman_rollback.py
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_dbops_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_max_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
 python -B tests/pacman_transaction.py
 python -B tests/pacman_tools.py
+python -B tests/pacman_deps.py
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Tools -Gzip
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Dependencies
 ```
 
 The `-Resident` check uses the shell command and absolute ELF path with
@@ -309,6 +378,13 @@ and checks refusal to remove modified or missing members. The separate
 with a test-only unlink fault on the third payload. Held file descriptors
 confirm which files disappeared. The test compares restored contents and
 permissions and uses the regular client to remove the recovered package.
+
+`-Dependencies` uses two exclusive temporary RAMFS directories on the board.
+It verifies missing, satisfied and too-new requirements, the two refusal
+paths, installed bytes, program output and cleanup. The [kernel test](../tests/pacman_deps.py)
+also replaces the text inside its emulated RAMFS to demonstrate that the
+program reads the installed file. WSL tests cover multi-level removal
+guards, malformed records and an eight-dependency, eight-file package.
 
 ## Version comparison utility
 

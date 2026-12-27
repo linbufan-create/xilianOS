@@ -20,6 +20,14 @@ char *strrchr(const char *s, int c) {
 #ifdef XOS_PACMAN
 #include <errno.h>
 
+char *strstr(const char *s, const char *needle) {
+  size_t n = strlen(needle);
+  if (!n) return (char *)s;
+  for (; *s; ++s)
+    if (*s == *needle && !strncmp(s, needle, n)) return (char *)s;
+  return NULL;
+}
+
 char *strndup(const char *s, size_t n) {
   size_t len = 0;
   while (len < n && s[len]) ++len;

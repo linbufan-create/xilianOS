@@ -70,6 +70,101 @@ class Pacman(unittest.TestCase):
         self.success("zeta\nlib-core\n", "--query", "--quiet", *self.paths, "zeta", "lib-core")
         self.success("lib-core 1.2-3\n", "-Q", *self.paths, "lib-core")
 
+    def missing_deps(self, expected, *args):
+        p = self.invoke(*args)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (127, expected, ""), p)
+
+    def test_deptest_targets_and_order(self):
+        # CLI arguments can repeat or exceed the per-package .PKGINFO limit.
+        self.success("", "-T", *self.paths)
+        self.success("", *self.paths, "--deptest", "zeta", "lib-core", "zeta")
+        self.missing_deps("z\nlib\nlib-core>1.2\nz\nlib-core<1.2-3\na\nz\n",
+                          "-T", *self.paths, "z", "lib", "zeta", "lib-core>1.2", "z",
+                          "lib-core=1.2-3", "lib-core<1.2-3", "a", "z")
+        # Literal names only. Neither partial names nor package-version names match.
+        self.missing_deps("core\nlib-core-1.2-3\nZeta\n", "--deptest", *self.paths,
+                          "core", "lib-core-1.2-3", "Zeta")
+
+    def test_deptest_versions_and_releases(self):
+        self.success("", "-T", *self.paths, "lib-core=1.2", "lib-core=1.2-3",
+                     "lib-core<=1.2", "lib-core>=1.2", "lib-core<1.2-4", "lib-core>1.2-2",
+                     "lib-core=01.02-03", "lib-core>1.2rc", "lib-core<1.10")
+        self.missing_deps("lib-core=1.2-2\nlib-core>1.2\nlib-core>=1.2-4\nlib-core<=1.2-2\n",
+                          "--deptest", *self.paths, "lib-core=1.2-2", "lib-core>1.2",
+                          "lib-core>=1.2-4", "lib-core<=1.2-2")
+
+    def test_deptest_upstream_vercmp(self):
+        # Read the pinned 3.5.4 upstream vectors as data. Epoch syntax is
+        # excluded by this port and tested as an invalid target separately.
+        from hashlib import sha256
+        script = IMAGE.parent / "pacman-3.5.4/test/util/vercmptest.sh"
+        raw = script.read_bytes()
+        self.assertEqual(sha256(raw).hexdigest(),
+                         "27a1c3e7361bb6714343cd78524bd5a2d9de7c977992f7bf282339a09804891b")
+        pairs = [line.split()[1:] for line in raw.decode().splitlines()
+                 if line.startswith("runtest ") and ":" not in line]
+        self.assertEqual(len(pairs), 29)
+        for i, (a, b, sign) in enumerate(pairs):
+            directions = ((a, b, int(sign)), (b, a, -int(sign)))
+            for mirror, (installed, wanted, cmp) in enumerate(directions):
+                with self.subTest(installed=installed, wanted=wanted, cmp=cmp):
+                    name = f"dep{i}m{mirror}"
+                    # Local package directories require a release. The
+                    # mixed-release cases in this corpus all use release 1.
+                    version = installed if "-" in installed else installed + "-1"
+                    package(self.local, name, version, [])
+                    ops = {"=": cmp == 0, ">": cmp > 0, ">=": cmp >= 0,
+                           "<": cmp < 0, "<=": cmp <= 0}
+                    args = [name + op + wanted for op in ops]
+                    missing = "".join(name + op + wanted + "\n" for op in ops if not ops[op])
+                    self.missing_deps(missing, "-T", *self.paths, *args)
+
+    def test_deptest_invalid_targets(self):
+        for target in ("", "-bad", " abc", "lib-core ", "a b", "name<", "name>=",
+                       "name==1", "name=>1", "name=1:2", "name=1-beta", "abc=1-2-3",
+                       "libc.so", "lib:foo.so.1", "a|b", "../escape", "x" * 24, "a=" + "1" * 24):
+            with self.subTest(target=target):
+                # A late syntax error must not print earlier missing names.
+                p = self.invoke("-T", *self.paths, "--", "unknown", target, "zeta")
+                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                 (1, "", f"error: invalid dependency: {target}\n"), p)
+        for opt in ("-Tq", "-Tk"):
+            self.failure("invalid option", opt, *self.paths, "zeta")
+        self.failure("only one operation", "-QT", *self.paths, "zeta")
+
+    def test_deptest_config_and_lock(self):
+        other = self.root / "alternate"
+        (other / "local").mkdir(parents=True)
+        package(other / "local", "zeta", "8-1", [])
+        self.conf.write_text(f"[options]\nDBPath = {other}\n")
+        (other / "db.lck").write_text("existing lock")
+        self.success("", "--deptest", "--root", self.root, f"--config={self.conf}", "zeta=8")
+        self.missing_deps("zeta=2\n", "-T", "-r", self.root, "--config", self.conf, "zeta=2")
+        self.success("", "-T", *self.paths, "zeta=2", "lib-core")
+
+    def test_deptest_invalid_database(self):
+        # Bad cache data cannot satisfy an installed name or masquerade as
+        # a missing dependency with the normal status 127.
+        invalid = self.local / "broken"
+        invalid.mkdir()
+        for target in ("zeta", "unknown"):
+            p = self.invoke("-T", *self.paths, target)
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (1, "error: invalid name for database entry 'broken'\n", ""), p)
+        invalid.rmdir()
+        package(self.local, "lib-core", "9-1", [])
+        p = self.invoke("--deptest", *self.paths, "lib-core", "unknown")
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (1, "error: duplicated database entry 'lib-core'\n", ""), p)
+
+    def test_deptest_output_failure(self):
+        before = snapshot(self.root)
+        with open("/dev/full", "wb") as full:
+            p = subprocess.run([self.binary, "-T", *self.paths, "unknown"], stdout=full,
+                               stderr=subprocess.PIPE, timeout=5)
+        self.assertEqual(p.returncode, 1, p)
+        self.assertEqual(snapshot(self.root), before)
+
     def test_file_lists_are_read_on_each_run(self):
         self.success(f"lib-core {self.root}/usr/\nlib-core {self.root}/usr/lib/test.so\n"
                      f"zeta {self.root}/bin/zeta\n", "-Ql", *self.paths)

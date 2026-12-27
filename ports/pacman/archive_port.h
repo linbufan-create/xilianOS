@@ -2,6 +2,12 @@
 #pragma once
 
 enum { PM_MAX_FILES = 8 };
+enum { PM_MAX_DEPS = 8, PM_DEP_LEN = 49 };
+
+struct pm_deps {
+  unsigned count;
+  char items[PM_MAX_DEPS][PM_DEP_LEN];
+};
 
 struct pm_entry {
   char file[32]; // Includes the "bin/" prefix.
@@ -14,11 +20,16 @@ struct pm_archive {
   // Entries are sorted by filename. Payload bytes stay in archive order.
   struct pm_entry entries[PM_MAX_FILES];
   unsigned char data[65536];
+  struct pm_deps deps;
 };
 
 // Validators require NUL-terminated strings. Callers enforce field lengths.
 int pm_valid_name(const char *s);
 int pm_valid_version(const char *s);
+
+// Initialize count to zero. A failed append leaves the list unchanged.
+int pm_add_dep(struct pm_deps *deps, const char *spec);
+int pm_depends_on_self(const struct pm_deps *deps, const char *name);
 
 // Use static storage for out. Only consume the result when this returns 0.
 int pm_read_archive(const char *path, struct pm_archive *out);

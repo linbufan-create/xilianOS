@@ -27,16 +27,57 @@ int pm_valid_name(const char *s) {
   return 1;
 }
 
-int pm_valid_version(const char *s) {
+static int valid_version(const char *s, int require_release) {
   if (!alphanumeric(*s)) return 0;
   while (*s && *s != '-') {
     if (!alphanumeric(*s) && !strchr("_.+", *s)) return 0;
     ++s;
   }
-  if (*s != '-' || !s[1]) return 0;
+  if (!*s) return !require_release;
+  if (!s[1]) return 0;
   for (++s; *s; ++s)
     if (*s < '0' || *s > '9') return 0;
   return 1;
+}
+
+int pm_valid_version(const char *s) {
+  return valid_version(s, 1);
+}
+
+// Match the entire name, never a prefix such as "core" in "core-utils".
+int pm_depends_on_self(const struct pm_deps *deps, const char *name) {
+  size_t n = strlen(name);
+  if (n >= PM_DEP_LEN) return 0;
+  for (unsigned i = 0; i < deps->count; ++i) {
+    const char *spec = deps->items[i];
+    if (!strncmp(spec, name, n) && (!spec[n] || strchr("<>=", spec[n]))) return 1;
+  }
+  return 0;
+}
+
+int pm_add_dep(struct pm_deps *deps, const char *spec) {
+  if (!deps || !spec || deps->count >= PM_MAX_DEPS || strlen(spec) >= PM_DEP_LEN) return -1;
+  char name[24];
+  unsigned n = 0;
+  while (spec[n] && !strchr("<>=", spec[n])) {
+    if (n == sizeof name - 1) return -1;
+    name[n] = spec[n];
+    ++n;
+  }
+  name[n] = 0;
+  if (!pm_valid_name(name) || pm_depends_on_self(deps, name)) return -1;
+  // Direct package dependencies only. No soname or versioned soname lookup.
+  for (const char *p = name; *p; ++p) {
+    if (!strncmp(p, ".so", 3) && (!p[3] || p[3] == '.')) return -1;
+  }
+  if (spec[n]) {
+    const char *version = spec + n + 1;
+    if (spec[n] != '=' && *version == '=') ++version;
+    if (strlen(version) > 23 || !valid_version(version, 0)) return -1;
+  }
+  strcpy(deps->items[deps->count], spec);
+  ++deps->count;
+  return 0;
 }
 
 static char *trim(char *s) {
@@ -47,8 +88,8 @@ static char *trim(char *s) {
 }
 
 static int metadata(char *text, unsigned size, struct pm_archive *out, unsigned *declared) {
-  // Only ignore descriptive fields from makepkg 3.5.4. Reject dependency,
-  // conflict, replacement, backup and unknown semantics rather than losing them.
+  // Only ignore descriptive fields from makepkg 3.5.4. Reject optional
+  // dependencies, conflicts, replacements, backups and unknown directives.
   static const char *const optional[] = {
     "pkgbase", "pkgdesc", "url", "builddate", "packager", "license", "makepkgopt", NULL
   };
@@ -78,6 +119,8 @@ static int metadata(char *text, unsigned size, struct pm_archive *out, unsigned 
     } else if (!strcmp(key, "arch")) {
       if (arch || (strcmp(value, "i386") && strcmp(value, "any"))) return -1;
       arch = 1;
+    } else if (!strcmp(key, "depend")) {
+      if (pm_add_dep(&out->deps, value)) return -1;
     } else if (!strcmp(key, "size")) {
       // Zero denotes an absent field. A nonempty payload cannot declare zero.
       if (*declared) return -1;
@@ -93,7 +136,10 @@ static int metadata(char *text, unsigned size, struct pm_archive *out, unsigned 
       if (!optional[i]) return -1;
     }
   }
-  return *out->name && *out->version && arch ? 0 : -1;
+  // A depend line can precede pkgname in the same metadata record.
+  if (!*out->name || !*out->version || !arch || pm_depends_on_self(&out->deps, out->name))
+    return -1;
+  return 0;
 }
 
 static int zeros(const void *data, unsigned size) {
@@ -224,7 +270,7 @@ static int decode(const unsigned char *raw, unsigned n, struct pm_archive *out) 
 int pm_read_archive(const char *path, struct pm_archive *out) {
   if (!path || !out) return -1;
   out->name[0] = out->version[0] = 0;
-  out->count = 0;
+  out->count = out->deps.count = 0;
   struct stat st;
   if (lstat(path, &st) || !S_ISREG(st.st_mode)) return -1;
   int fd = open(path, O_RDONLY);

@@ -91,6 +91,7 @@ static void graphics(void) {
   key("ui open");
   ignored("ui desktop");
   ignored("ui switch");
+  ignored("ui maximize");
   ignored("ui move 0 14");
   ignored("ui row 3");
   for (unsigned i = 0; i < 3; ++i) compare_move("ui prev",1);
@@ -211,6 +212,7 @@ static void drag(const char *action, unsigned x, unsigned y) {
 static void wide_windows(void) {
   static uint8_t files[sizeof wide_frame], notes[sizeof wide_frame], system[sizeof wide_frame];
   key("ui home");
+  ignored("ui maximize");
   ignored("ui desktop");
   ignored("ui move 0 14");
   ignored("ui row 3");
@@ -244,6 +246,7 @@ static void wide_windows(void) {
   key("ui toggle");
   ignored("ui desktop");
   ignored("ui switch");
+  ignored("ui maximize");
   ignored("ui row 3");
   ignored("ui move 5 17");
   check(30,6,"Storage");
@@ -285,6 +288,7 @@ static void wide_windows(void) {
   key("ui exit");
   ignored("ui desktop");
   ignored("ui switch");
+  ignored("ui maximize");
   ignored("ui row 1");
   ignored("ui move 1 16");
   key("gui");
@@ -303,6 +307,7 @@ static void show_desktop(unsigned app, const char *restore) {
   assert(color_at(wide_frame,311,153) == 11);
   assert(color_at(wide_frame,38+58*app,173) == 3);
   assert(color_at(wide_frame,60+58*app,173) == 11);
+  ignored("ui maximize");
   ignored("ui move 7 21");
   ignored("ui row 1");
   ignored("ui prev");
@@ -323,6 +328,7 @@ static void picker(unsigned focus, unsigned current) {
   assert(video_wide_showing());
   assert(!memcmp(saved+146*160,wide_frame+146*160,34*160));
   memcpy(cycle,wide_frame,sizeof cycle);
+  ignored("ui maximize");
   ignored("ui move 42 23");
   ignored("ui row 1");
   ignored("ui refresh");
@@ -349,10 +355,30 @@ static void picker(unsigned focus, unsigned current) {
   assert(!memcmp(saved,wide_frame,sizeof saved));
 }
 
+static void expanded(void) {
+  static uint8_t floating[sizeof wide_frame], full[sizeof wide_frame];
+  memcpy(floating,wide_frame,sizeof floating);
+  key("ui maximize");
+  assert(video_wide_showing() && !cursor_on);
+  assert(!memcmp(floating,wide_frame,14*160));
+  assert(!memcmp(floating+146*160,wide_frame+146*160,34*160));
+  assert(memcmp(floating,wide_frame,sizeof floating));
+  assert(color_at(wide_frame,0,14) == 2 && color_at(wide_frame,319,145) == 1);
+  memcpy(full,wide_frame,sizeof full);
+  ignored("ui move 23 27");
+  key("ui toggle");
+  ignored("ui maximize");
+  key("ui toggle");
+  assert(!memcmp(full,wide_frame,sizeof full));
+  key("ui maximize");
+  assert(!memcmp(floating,wide_frame,sizeof floating));
+}
+
 static void switch_tasks(void) {
   static uint8_t saved[sizeof wide_frame];
   file("/ram/pages.txt","Page one\n2\n3\n4\n5\n6\n7\nPage two\n9");
   key("ui files");
+  expanded();
   show_desktop(0,"ui back");
   key("ui move 9 28");
   key("ui row 1");
@@ -362,6 +388,7 @@ static void switch_tasks(void) {
   check(30,6,"pages.txt");
   check(30,9,"Page two");
   key("gui");
+  expanded();
   show_desktop(0,"ui desktop");
   show_desktop(0,"ui files");
   memcpy(saved,wide_frame,sizeof saved);
@@ -373,12 +400,14 @@ static void switch_tasks(void) {
   key("ui desktop");
   picker(2,0);
   key("ui note Page two needs review");
+  expanded();
   picker(0,1);
   check_panel(1,0);
   show_desktop(1,"ui open");
   assert(color_at(wide_frame,60,173) == 12);
   key("ui desktop");
   key("ui system");
+  expanded();
   picker(1,2);
   check_panel(2,0);
   show_desktop(2,"ui system");
@@ -403,6 +432,17 @@ static void switch_tasks(void) {
   key("ui back");
   key("gui");
   for (unsigned i = 0; i < UI_ROWS; ++i) key("ui next");
+  expanded();
+  key("ui maximize");
+  assert(color_at(wide_frame,12,33+6*12) == 7);
+  wide_move("ui next",1);  // Eighth slot, still on the same page.
+  assert(color_at(wide_frame,12,33+7*12) == 7);
+  wide_move("ui next",0);
+  ignored("ui row 8");
+  ignored("ui row 9");
+  wide_move("ui prev",0);
+  wide_move("ui prev",1);
+  key("ui maximize");
   show_desktop(0,"ui desktop");
   memcpy(saved,wide_frame,sizeof saved);
   key("ui system");

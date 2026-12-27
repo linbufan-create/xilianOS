@@ -27,7 +27,7 @@ Then enter `pacman -Q`, `pacman -Qq` or `pacman -Ql pacman` at the XilianOS
 prompt. System shows whether the executable is present. The
 [local package walkthrough](docs/pacman.md#local-transactions) installs
 a Linux i386 program with `-U`, invokes its uname syscall and removes it
-with `-R`. Use dependency-free ustar packages, either raw or gzip-compressed.
+with `-R`. Use ustar packages, either raw or gzip-compressed.
 Run `pacman -Qk machine` before removal to check for missing files. The
 database is separate from XPM. There is no repository sync, signature
 verification or support for current Arch Linux binary packages.
@@ -37,6 +37,12 @@ To install four Linux programs in one transaction, build the
 `python -B scripts/pacman_demo.py --tools`. The client checks every path
 before creating files. `pacman -R --noconfirm xostools` checks all four
 installed files before removing any of them.
+
+The [dependency example](docs/pacman.md#checking-local-dependencies) pairs a
+Linux i386 `motd` program with its welcome text. Use `pacman -T motd-data>=1.9`
+at the XilianOS prompt to check the installed version. Each package can
+declare up to eight direct dependencies. Install them locally first.
+Pacman refuses to remove a package that another installed one needs.
 
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#wide-desktop)
@@ -52,6 +58,8 @@ press F4 or click the far-right panel button to show the desktop. Repeat
 to restore the window at its previous position and reading page.
 Press F5 or click Cyrene to [switch between applications](docs/desktop.md#switching-tasks).
 Use the arrows or mouse wheel to select a card, Enter to switch or Esc to cancel.
+F6 or a double-click on the title bar maximizes or restores a window.
+Maximized Files shows eight rows with sizes and previews two pages side by side.
 In the wide USB viewer, drag a title bar, click a file or scroll the preview.
 For a board already running the desktop, run the following in an interactive
 PowerShell terminal to see C2 video RAM or the wide desktop's drawing buffer on the computer.

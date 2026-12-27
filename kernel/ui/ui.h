@@ -5,10 +5,11 @@
 #include "../vfs.h"
 enum ui_page { HOME, VOLUMES, BROWSE, PREVIEW, NOTES, SYSTEM, CHOOSE };
 enum { UI_TASKS = 3 };  // Files, Notes and System. Shell ends the session.
-enum { UI_ENTRIES = 64, UI_ROWS = 6, UI_WIDTH = 23, UI_LINES = 7, UI_NOTE = 64 };
+enum { UI_ENTRIES = 64, UI_ROWS = 6, UI_MAX_ROWS = 8, UI_WIDTH = 23, UI_LINES = 7,
+       UI_NOTE = 64 };
 // The 209x110 window has a three-pixel shadow between the top bar and dock.
 enum { UI_WIN_X = 21, UI_WIN_Y = 24, UI_MAX_X = 320-212, UI_MIN_Y = 14, UI_MAX_Y = 146-113 };
-struct ui_origin { unsigned x, y; };
+struct ui_origin { unsigned x, y, maximized; };
 
 struct desktop {
   enum ui_page page;
@@ -26,6 +27,7 @@ struct desktop {
   const char *message;
   char *note;
   char content[UI_LINES][UI_WIDTH + 1];
+  char adjacent[UI_LINES][UI_WIDTH + 1];  // Other page in a maximized preview.
   char used[11];
 };
 

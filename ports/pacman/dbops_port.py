@@ -37,7 +37,14 @@ if(!pkgpath) return(-1);"""),
         opening = upstream(start, end).replace('fopen(path, "w")', 'pm_db_create(path)')
         unit += [opening, port(f"created_{stem} = 1;"), upstream(*records)]
         if stem == "desc":
-            unit += [port("fputs(records.desc + records.marker, fp);")]
+            # Keep 3.5.4's section delimiters and serialization. The bounded
+            # archive stores dependency strings directly, in input order.
+            unit += [port("const struct pm_deps *deps = &pm_payload()->deps;"),
+                     upstream(834, 835).replace("info->depends", "deps->count"),
+                     port("for(unsigned i = 0; i < deps->count; ++i) {"),
+                     upstream(838, 838).replace("depstring", "deps->items[i]"),
+                     upstream(840, 842),
+                     port("fputs(records.desc + records.marker, fp);")]
         unit += [port("""retval = pm_db_finish(fp);
 if(retval) goto cleanup;
 }""")]

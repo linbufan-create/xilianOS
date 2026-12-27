@@ -31,7 +31,10 @@ void ui_number(char *out, unsigned value) {
 // Never interpret file contents as cursor controls or UART prompts.
 static void wrap(const unsigned char *p, unsigned n) {
   unsigned row = 0, col = 0;
+  // Pair pages 1-2, 3-4, etc. The normal GUI and TUI still use the active page.
+  unsigned other = ((d.scroll / UI_LINES) ^ 1u) * UI_LINES;
   memset(d.content, 0, sizeof d.content);
+  memset(d.adjacent, 0, sizeof d.adjacent);
   for (unsigned i = 0; i < n; ++i) {
     unsigned ch = p[i];
     if (ch == '\r' || ch == '\n') {
@@ -40,8 +43,9 @@ static void wrap(const unsigned char *p, unsigned n) {
       col = 0;
     } else {
       if (col == UI_WIDTH) { ++row; col = 0; }
-      if (row >= d.scroll && row - d.scroll < UI_LINES)
-        d.content[row - d.scroll][col] = ch >= 32 && ch < 127 ? ch : '.';
+      char safe = ch >= 32 && ch < 127 ? ch : '.';
+      if (row >= d.scroll && row - d.scroll < UI_LINES) d.content[row - d.scroll][col] = safe;
+      if (row >= other && row - other < UI_LINES) d.adjacent[row - other][col] = safe;
       ++col;
     }
   }
@@ -262,7 +266,8 @@ static void status(void) {
   if (d.graphical && video_wide_showing()) {
     if (d.page != HOME) {
       const struct ui_origin *w = &d.windows[d.home];
-      if (w->x != UI_WIN_X || w->y != UI_WIN_Y) {
+      if (w->maximized) con_puts(" @max");
+      else if (w->x != UI_WIN_X || w->y != UI_WIN_Y) {
         char number[11];
         con_puts(" @");
         ui_number(number,w->x);
@@ -284,6 +289,7 @@ static void begin(char *note) {
   for (unsigned i = 0; i < UI_TASKS; ++i) {
     d.windows[i].x = UI_WIN_X;
     d.windows[i].y = UI_WIN_Y;
+    d.windows[i].maximized = 0;
   }
   workspace();
   console_suspend();
@@ -358,22 +364,25 @@ static void switch_task(int forward) {
 // outside a visible HD window. Row numbers are relative to the drawn page.
 static int window_action(const char *a) {
   if (d.switching || d.hidden || d.page == HOME || !wide_desktop()) return 0;
-  if (*a == 'm') {
+  struct ui_origin *w = &d.windows[d.home];
+  if (same(a,"maximize")) {
+    w->maximized = !w->maximized;
+  } else if (*a == 'm') {
     unsigned x, y;
-    if (a[4] != ' ') return 0;
+    if (w->maximized || a[4] != ' ') return 0;
     a += 5;
     if (!coordinate(&a,UI_MAX_X,&x) || *a++ != ' ' ||
         !coordinate(&a,UI_MAX_Y,&y) || *a || y < UI_MIN_Y) return 0;
-    struct ui_origin *w = &d.windows[d.home];
     if (w->x == x && w->y == y) return 0;
     w->x = x;
     w->y = y;
   } else {
-    if (a[3] != ' ' || a[4] < '1' || a[4] > '0'+UI_ROWS || a[5]) return 0;
+    unsigned rows = w->maximized ? UI_MAX_ROWS : UI_ROWS;
+    if (a[3] != ' ' || a[4] < '1' || (unsigned)(a[4]-'0') > rows || a[5]) return 0;
     unsigned row = a[4] - '1';
     if (d.page == VOLUMES && row < 3) d.volume = row;
     else if (d.page == BROWSE) {
-      unsigned at = d.index/UI_ROWS*UI_ROWS + row;
+      unsigned at = d.index/rows*rows + row;
       if (at >= d.count) return 0;
       d.index = at;
     } else return 0;
@@ -414,7 +423,7 @@ int ui_command(const char *line, char *note) {
     status();
     return 1;
   }
-  if (verb(a,"move") || verb(a,"row")) {
+  if (verb(a,"move") || verb(a,"row") || same(a,"maximize")) {
     if (a == line+3 && window_action(a)) draw();
     status();
     return 1;
@@ -468,7 +477,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

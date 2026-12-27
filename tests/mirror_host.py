@@ -15,9 +15,9 @@ from mirror import Viewer, key_name, simpledialog, wide_key
 
 
 def check_actions(viewer, desktop, legacy):
-    for key in ("F1", "F2", "F3", "F4", "F5"):
+    for key in ("F1", "F2", "F3", "F4", "F5", "F6"):
         assert key_name(key) == key
-    assert key_name("F6") is None
+    assert key_name("F7") is None
     for page, edges in (
         ("Home Files", (90, 158, 182, 206, 230)),
         ("Home Notes", (90, 114, 182, 206, 230)),
@@ -264,6 +264,56 @@ def check_windows(viewer, desktop, legacy):
             assert out.getvalue() == "ROW 6\nUpArrow\nDownArrow\nUpArrow\n"
 
 
+def check_maximized(viewer, desktop):
+    status = "UI GUI Folder 3/9 @max [HD]"
+    for i in range(8):
+        top = 33 + i*12
+        assert wide_key(status, 7, top) == wide_key(status, 312, top+10) == f"ROW {i+1}"
+        for x, y in ((6, top), (313, top), (7, top+11)):
+            assert wide_key(status, x, y) is None
+        assert wide_key(status.replace("3/9", "9/9"), 8, top) == ("ROW 1" if i == 0 else None)
+    assert wide_key(status, 220, 14) == wide_key(status, 288, 29) == "F6"
+    assert wide_key(status, 289, 14) == wide_key(status, 319, 29) == "Escape"
+    assert wide_key(status, 201, 28) is None
+    for page in ("Home Shell @max", "Switcher Notes @max", "System @max @1,16", "Notes @max @max"):
+        assert wide_key(f"UI GUI {page} [HD]", 220, 18) is None
+
+    for factor in (1, 2):
+        viewer.wide_scale = factor
+        s = 3*factor
+
+        def point(x, y):
+            return SimpleNamespace(x=x*s, y=y*s, x_root=viewer.panel.winfo_rootx()+x*s,
+                                   y_root=viewer.panel.winfo_rooty()+y*s, delta=120, num=0)
+
+        folder = desktop.replace("Home Files", "Folder 3/9 @max")
+        out = StringIO()
+        with redirect_stdout(out):
+            viewer.draw(folder.replace(" @max", ""))
+            title = point(50, 32)
+            viewer.click(title)
+            viewer.release(title)
+            viewer.double_click(title)
+            viewer.double_click(title)
+            assert viewer.busy and out.getvalue() == "F6\n"
+            viewer.draw(folder)
+            title = point(100, 18)
+            viewer.click(title)
+            assert not viewer.busy and not viewer.drag
+            viewer.double_click(title)
+            viewer.draw(folder)
+            viewer.click(point(240, 22))
+            viewer.draw(folder)
+            viewer.wheel(point(312, 129))
+            viewer.wheel(point(313, 80))
+            viewer.click(point(312, 127))
+            viewer.draw(folder.replace("Folder 3/9", "Preview 2/5"))
+            viewer.wheel(point(312, 128))
+            viewer.draw(folder)
+            viewer.key(SimpleNamespace(keysym="F6"))
+        assert out.getvalue() == "F6\nF6\nF6\nROW 8\nUpArrow\nF6\n"
+
+
 def run(root, hardware):
     viewer = Viewer(root, hardware)
     scan = viewer.scan
@@ -306,6 +356,7 @@ def run(root, hardware):
     check_panel(viewer)
     check_switcher(viewer, desktop)
     check_windows(viewer, desktop, frame)
+    check_maximized(viewer, desktop)
     out = StringIO()
     with redirect_stdout(out):
         viewer.scale = 1
