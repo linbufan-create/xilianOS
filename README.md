@@ -30,6 +30,7 @@ Commands take at most 63 printable ASCII characters including the command itself
 | help | List commands |
 | info | Show version and compiled hardware target |
 | screen info | Identify the [screen console and framebuffer](#screen-console-and-framebuffer) |
+| sdboot | Boot the trusted SD kernel and discard the current RAM session |
 | sd | Verify sector zero and show FAT32 partition, starting LBA and sector count |
 | save /ram/note NOTE.TXT | Create a new file on a compatible SD card using a write-enabled FPGA build |
 | mounts | Show fixed mount paths and access modes |
@@ -559,9 +560,41 @@ upload a temporary kernel, then open the console.
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 ```
 
+## Embedded Flash boot
+
+This build starts the C2 console and the complete kernel directly from the
+FPGA configuration, including when no SD boot file is present. The build
+commands only produce files. Programming external Flash replaces the startup
+configuration. Test the same bitstream in SRAM first and retain a verified
+copy of the previous configuration.
+
+```powershell
+pwsh -NoProfile -File scripts/build_flash.ps1
+pwsh -NoProfile -File tests/embedded.ps1
+pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -Video -SdWrite -BootImage ./build/embedded.bin
+```
+
+Use the [video-console hardware branch](https://github.com/linbufan-create/xilian32/tree/feat/video-console)
+with its wider pROM counter. The [build script](scripts/build_flash.ps1)
+uses Python 3 and liblz4 in WSL Ubuntu to compress XOS1 into a single
+[LZ4 block](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md).
+The ROM verifies the XL33 payload, then the [bootstrap](boot/embedded.c)
+unpacks into SDRAM at 0x40000. It verifies the length, address and CRC32
+before copying the kernel to 0x2000 via the handoff at 0x80000. Failure
+returns to the serial ROM. The C2 configuration permits up to 50 KiB for
+the combined stub and compressed image. Check the final memory and timing
+reports after each build.
+
+- `halt` returns to XL32 READY. Reload the FPGA or power cycle to boot Flash again.
+- `sdboot` starts the trusted /XOSBOOT.BIN on the card, replacing the running
+  session and RAMFS. Invalid images leave the shell running. This command
+  reads the file without updating the card or the Flash image.
+- Omit `-SdWrite` for read-only card hardware. Enabling it preserves the
+  existing create-only `save` facility. Booting never invokes it.
+
 ## SD kernel boot
 
-The FPGA ROM still accepts a pROM guest of at most 32 KiB. It starts a small
+The separate SD-first configuration starts a small
 [read-only first stage](boot/stage1.c) at 0x2000. This stage reads XOSBOOT.BIN
 from the FAT32 root into 0x40000, validates it and copies a short
 [handoff routine](boot/handoff.asm) to 0x80000. The routine copies the payload

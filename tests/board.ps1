@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if ($Idt) { $Int80 = $true }
 & "$root/scripts/fatfs.ps1"
+& "$root/scripts/handoff.ps1"
 & "$root/scripts/demo.ps1"
 & "$root/scripts/demo.ps1" -StatusTest
 & "$root/scripts/demo.ps1" -SysTest

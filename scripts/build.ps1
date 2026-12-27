@@ -2,6 +2,7 @@ param([switch]$Pack, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 & "$PSScriptRoot/fatfs.ps1"
+& "$root/scripts/handoff.ps1"
 & "$root/scripts/demo.ps1"
 & "$root/scripts/demo.ps1" -SysTest
 & "$root/scripts/demo.ps1" -Int80

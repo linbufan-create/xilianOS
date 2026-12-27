@@ -131,6 +131,17 @@ static int mount_card(int report) {
 #ifndef XOS_STAGE1
 void fat_probe(void) { mount_card(1); }
 
+#if !defined(XOS_HOST_SD) && !defined(XOS_UART_ONLY)
+#include "video.h"
+#include "../boot/load_sd.h"
+void fs_sdboot(void) {
+  // Only called at an idle prompt. Preserve the shell on read or CRC failure.
+  if (!load_sd()) return;
+  video_shutdown();
+  start_sd();
+}
+#endif
+
 static union { FIL file; DIR dir; } objects[4];
 static unsigned open_count;
 #include "sd_publish.h"

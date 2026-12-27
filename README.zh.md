@@ -21,6 +21,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | help | 列出命令 |
 | info | 显示版本和编译的硬件目标 |
 | screen info | 查看[屏幕控制台与帧缓冲](#屏幕控制台与帧缓冲) |
+| sdboot | 从受信任的 SD 内核启动，替换当前 RAM 会话 |
 | sd | 验证扇区零并显示 FAT32 分区、起始 LBA 和扇区数 |
 | save /ram/note NOTE.TXT | 使用支持写入的 FPGA 构建在兼容 SD 卡上创建新文件 |
 | mounts | 显示固定挂载路径和访问模式 |
@@ -340,9 +341,25 @@ pwsh -NoProfile -File scripts/build.ps1
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 ```
 
+## 内置内核的 Flash 启动
+
+此配置把 C2 显示控制器、启动程序和压缩内核一起放入 FPGA 配置。上电直接启动内置系统，无需从串口上传，也不依赖 SD 上的启动文件。以下命令只构建文件。写外部 Flash 会替换启动配置，应先保留已核验的旧配置，再用 SRAM 测试同一份新位流。
+
+```powershell
+pwsh -NoProfile -File scripts/build_flash.ps1
+pwsh -NoProfile -File tests/embedded.ps1
+pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -Video -SdWrite -BootImage ./build/embedded.bin
+```
+
+需要带扩展 pROM 计数器的[硬件分支](https://github.com/linbufan-create/xilian32/tree/feat/video-console)。[构建脚本](scripts/build_flash.ps1)使用 WSL Ubuntu 中的 Python 3 和 liblz4 将 XOS1 压成单个 [LZ4 块](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md)。ROM 校验 XL33 后，[引导程序](boot/embedded.c)将内核解压到 SDRAM 的 0x40000，验证长度、地址及 CRC32，再由 0x80000 的交接代码复制到 0x2000 执行。校验失败则返回串口加载器。C2 配置下压缩内核与引导程序合计最多 50 KiB，每次构建均应核查资源和时序。
+
+- `halt` 返回 XL32 READY。重新加载 FPGA 配置或断电重启即可再次启动 Flash 内的系统。
+- `sdboot` 从卡上读取受信任的 /XOSBOOT.BIN。加载成功会替换当前会话和 RAMFS，文件无效则留在原 Shell。此命令不改写 SD 文件或 Flash。
+- 省略 `-SdWrite` 可构建只读 SD 硬件。启用它可保留原有的 `save` 新建文件功能，启动时不会执行保存。
+
 ## SD 内核启动
 
-FPGA ROM 仍然接受最多 32 KiB 的 pROM 客户机。它在 0x2000 启动一个小的[只读第一级](boot/stage1.c)。该级从 FAT32 根目录读取 XOSBOOT.BIN 到 0x40000，验证它并将一个短的[交接例程](boot/handoff.asm)复制到 0x80000。该例程将有效负载复制到第一级之上，将 ESP 重置为 0x800000 并跳转到 0x2000。SDK 启动清除新的 BSS。文件缺失、读取错误、无效头或 CRC 失败返回 XL32 READY。只使用受信任的卡。CRC 检测损坏，不认证可执行代码。
+单独构建的 SD 优先配置在 0x2000 启动一个小的[只读第一级](boot/stage1.c)。该级从 FAT32 根目录读取 XOSBOOT.BIN 到 0x40000，验证它并将一个短的[交接例程](boot/handoff.asm)复制到 0x80000。该例程将有效负载复制到第一级之上，将 ESP 重置为 0x800000 并跳转到 0x2000。SDK 启动清除新的 BSS。文件缺失、读取错误、无效头或 CRC 失败返回 XL32 READY。只使用受信任的卡。CRC 检测损坏，不认证可执行代码。
 
 [打包器](scripts/pack_kernel.py)发出 XOS1 魔数，后跟三个小端 32 位字（加载地址 0x2000、有效负载字节长度和有效负载的 IEEE CRC32），然后是平面内核。格式将有效负载限制为 192 KiB，构建检查 BSS 在 0x40000 之前结束。第一级在打开文件后将 FAT 遍历限制为 1536 次扇区读取。因此碎片可能会影响哪些文件启动。使用 Python 3 进行打包。
 
