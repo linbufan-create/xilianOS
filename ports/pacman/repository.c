@@ -87,7 +87,7 @@ int pm_valid_print_format(const char *format) {
 
 // Stream exactly one pass. Expanded paths can contain percent signs;
 // never feed them back through the format parser or use them as formats.
-void pm_print_archive(pmpkg_t *pkg, const char *format) {
+void pm_print_package(pmpkg_t *pkg, const char *format, int removing) {
   for (const char *p = format; *p; ++p) {
     if (*p != '%') {
       putchar(*p);
@@ -96,9 +96,10 @@ void pm_print_archive(pmpkg_t *pkg, const char *format) {
     ++p;
     if (*p == 'n') fputs(alpm_pkg_get_name(pkg), stdout);
     else if (*p == 'v') fputs(alpm_pkg_get_version(pkg), stdout);
-    else if (*p == 'r') fputs("offline", stdout);
+    else if (*p == 'r') fputs(removing ? "local" : "offline", stdout);
+    else if (*p == 'l' && removing) printf("%s-%s", pkg->name, pkg->version);
     else if (*p == 'l') fputs(pkg->filename, stdout);
-    else if (*p == 's') printf("%u", (unsigned)pkg->size);
+    else if (*p == 's') printf("%u", (unsigned)(removing ? pkg->isize : pkg->size));
     else putchar('%');
   }
   putchar('\n');

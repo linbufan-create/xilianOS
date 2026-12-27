@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run the production Linux i386 ELF's offline -Sp plans in private WSL trees."""
+"""Run the production Linux i386 ELF's -Sp and -Rp plans in private WSL trees."""
 import os
 import unittest
 
@@ -158,10 +158,135 @@ class PrintPlan(unittest.TestCase):
         (self.local / "core-1.9-3" / "unmanaged").write_bytes(b"preserve")
         self.plan("-Sp", "core", reject=True)
 
+    def test_previews_validate_the_root_without_taking_a_lock(self):
+        self.bundle("app")
+        self.bundle("data")
+        self.install("app", output="installed app 1-1\n")
+        alternate = self.root / "other"
+        (alternate / "local").mkdir(parents=True)
+        (alternate / "db.lck").write_bytes(b"other owner")
+        self.lock.write_bytes(b"local owner")
+        for command, target in (("-Sp", "data"), ("-Rp", "app")):
+            self.plan(command, "--dbpath", alternate, target,
+                      error="error: invalid transaction root")
+        # Even with a mode probe in the way, printing checks the installed
+        # bytes without trying to create a temporary executable.
+        (self.bin / ".pm-mode").write_bytes(b"keep")
+        self.plan("-Rp", "app", output="app-1-1\n")
+        self.plan("-Sp", "data", output=f"{self.repo}/data.pkg.tar\n")
+
+    def test_removal_default_and_format_use_installed_bytes(self):
+        files = [("bin/z", b"A"*8192, 0o755), ("bin/a", b"b\0c", 0o644)]
+        archive = self.bundle("star-kit", version="1.10-12", files=files, gzip=True)
+        self.install("star-kit", output="installed star-kit 1.10-12\n")
+        # The local plan must not require a valid repository. Neither the
+        # archive length nor a newer offline candidate is the installed size.
+        archive.write_bytes(b"bad archive")
+        self.bundle("star-kit", version="2-1")
+        self.plan("-Rp", "star-kit", output="star-kit-1.10-12\n")
+        fmt = "%r/%n %v %s %l %%s"
+        expected = "local/star-kit 1.10-12 8195 star-kit-1.10-12 %s\n"
+        self.plan("--remove", "--print", "--print-format", fmt, "star-kit", output=expected)
+        self.query("-Qqkk")
+
+    def test_removal_eight_targets_in_commit_order_and_ninth_rejected(self):
+        # Install a ninth package outside the eight-entry offline catalog.
+        extra = self.bundle("extra")
+        self.call("-U", "--noconfirm", extra, output="installed extra 1-1\n")
+        extra.unlink()
+        self.bundle("core")
+        self.bundle("left", "core")
+        self.bundle("right", "core")
+        self.bundle("editor", "left", "right")
+        self.bundle("ui", "left", "right")
+        self.bundle("printer", "core")
+        self.bundle("plugin", "right")
+        self.bundle("docs")
+        names = ["core", "editor", "right", "ui", "left", "printer", "plugin", "docs"]
+        self.install(*names, output="".join(f"installed {name} 1-1\n" for name in
+                     ["core", "left", "right", "editor", "ui", "printer", "plugin", "docs"]))
+        # Earlier blocked arguments take priority over docs when eligible.
+        order = ["editor", "ui", "left", "printer", "plugin", "right", "core", "docs"]
+        self.plan("-Rp", *names, output="".join(f"{name}-1-1\n" for name in order))
+        self.lock.write_bytes(b"another writer")
+        self.plan("-Rp", "--print-format=%n", *names, output="".join(f"{n}\n" for n in order))
+        self.plan("-Rp", *names, "extra", reject=True)
+        self.plan("-Rp", *names[:-1], "ui", reject=True)
+        self.lock.unlink()
+        self.call("-R", "--noconfirm", *names,
+                  output="".join(f"removed {n} 1-1\n" for n in order))
+        self.query("-Q", output="extra 1-1\n")
+
+    def test_removal_dependents_and_cycles_block_the_entire_plan(self):
+        self.bundle("base", version="1.10-2")
+        self.bundle("reader", "base>=1.9")
+        self.bundle("viewer", "base=1.10")
+        self.bundle("free")
+        self.install("reader", "viewer", "free",
+                     output="installed base 1.10-2\ninstalled reader 1-1\n"
+                            "installed viewer 1-1\ninstalled free 1-1\n")
+        self.plan("-Rp", "base", reject=True)
+        self.plan("-Rp", "free", "reader", "base", reject=True)
+        self.plan("-Rp", "viewer", "reader", output="viewer-1-1\nreader-1-1\n")
+        # The installed dependency graph can be edited independently.
+        # A ready leaf must not be printed before a cycle is detected.
+        desc = self.local / "base-1.10-2/desc"
+        original = desc.read_bytes()
+        desc.write_bytes(original.replace(b"%XOSFILE%", b"%DEPENDS%\nreader\n\n%XOSFILE%"))
+        self.query("-Qqkk")
+        self.plan("-Rp", "free", "base", "viewer", "reader", reject=True)
+        desc.write_bytes(original)
+        self.plan("-Rp", "free", "base", "viewer", "reader",
+                  output="free-1-1\nviewer-1-1\nreader-1-1\nbase-1.10-2\n")
+
+    def test_removal_validates_every_record_and_payload_before_printing(self):
+        self.bundle("first")
+        self.bundle("last", files=[("bin/a", b"tool", 0o755), ("bin/z", b"data", 0o644)])
+        self.install("first", "last", output="installed first 1-1\ninstalled last 1-1\n")
+        self.lock.write_bytes(b"foreign lock")
+        record = self.local / "last-1-1"
+        for path in (record / "desc", record / "files", self.bin / "z"):
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                path.write_bytes(original[:-1] + b"!")
+                self.plan("-Rp", "last", reject=True)
+                self.plan("-Rp", "first", "last", reject=True)
+                path.write_bytes(original)
+        (record / "depends").write_bytes(b"")
+        self.plan("-Rp", "first", "last", reject=True)
+        (record / "depends").unlink()
+        (self.bin / "z").chmod(0o600)
+        self.plan("-Rp", "first", "last", reject=True)
+        (self.bin / "z").chmod(0o644)
+        self.plan("-Rp", "first", "last", output="first-1-1\nlast-1-1\n")
+        self.assertEqual(self.lock.read_bytes(), b"foreign lock")
+
+    def test_removal_invalid_options_and_bad_later_names(self):
+        self.bundle("old")
+        self.install("old", output="installed old 1-1\n")
+        for bad in ("missing", "old", "old=1", "../old", "", "x"*24):
+            with self.subTest(name=bad):
+                self.plan("-Rp", "old", bad, reject=True)
+        for args in (("-Rp",), ("-Rpq", "old"), ("-Rp", "--needed", "old"),
+                     ("-R", "--file", "old"), ("-R", "--print-format=%n", "old"),
+                     ("-R", "--noconfirm", "--print-format=%n", "old"),
+                     ("--remove", "--noconfirm", "--print", "old"),
+                     ("-Rp", "--print-format=%n", "--print-format=%s", "old")):
+            with self.subTest(args=args):
+                self.plan(*args, reject=True)
+        for fmt in ("", "%", "%x", "%n%", "%n\n%l", "x"*128):
+            with self.subTest(fmt=fmt):
+                self.plan("-Rp", "--print-format", fmt, "old", reject=True)
+        with open("/dev/full", "wb") as full:
+            self.plan("-Rp", "old", fail=True, stdout=full)
+            self.plan("-Rp", "--print-format=%s", "old", fail=True, stdout=full)
+        self.query("-Qqkk")
+
     def test_invalid_formats_and_unsupported_combinations(self):
         fresh = self.bundle("fresh")
         self.bundle("old")
         self.install("old", output="installed old 1-1\n")
+        self.plan("-Rp", "old", output="old-1-1\n")
         for fmt in ("", "%", "%x", "%n%", "%n %10s", "%n\n%l", "\x7f", "\u00e9", "x"*128):
             with self.subTest(fmt=fmt):
                 self.plan("-Sp", "--print-format", fmt, "fresh", reject=True)
@@ -169,7 +294,8 @@ class PrintPlan(unittest.TestCase):
                      ("-Ssp", "fresh"), ("-S", "--file", "fresh"),
                      ("-S", "--print-format=%n", "fresh"), ("-Q", "--print", fresh),
                      ("-Sp", "--print-format=%n", "--print-format=%v", "fresh"),
-                     ("-Qp", "--print-format=%n", fresh), ("-Rp", "old"), ("-Up", fresh),
+                     ("-Qp", "--print-format=%n", fresh), ("-Rp", "--noconfirm", "old"),
+                     ("-Up", fresh),
                      ("-Sp", "--noconfirm", "fresh"), ("-S", "--noconfirm", "--print", "fresh"),
                      ("-S", "--noconfirm", "--print-format=%n", "fresh")):
             with self.subTest(args=args):

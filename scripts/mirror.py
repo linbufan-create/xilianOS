@@ -409,6 +409,28 @@ SNAP_LEFT = Drop(0, 14, 160, 132, "F7", "Snap left", "#9be9d8")
 SNAP_RIGHT = Drop(160, 14, 160, 132, "F8", "Snap right", "#b3c5ef")
 
 
+class WindowMenu:
+    """A local overlay tied to the active window in one verified frame."""
+    width, row = 104, 14
+
+    def __init__(self, view, x, y):
+        self.view = view
+        self.actions = (("Restore" if view.maximized else "Maximize", "F6"),
+                        ("Untile" if view.tile and not view.x else "Tile left", "F7"),
+                        ("Untile" if view.tile and view.x else "Tile right", "F8"),
+                        ("Show desktop", "F4"))
+        # Keep the border and shadow on screen at either edge of the title.
+        self.x = max(2, min(x, 317-self.width))
+        self.y = y+2
+        self.selected = None
+
+    def hit(self, x, y):
+        index = (y-self.y)//self.row
+        if self.x <= x < self.x+self.width and 0 <= index < len(self.actions):
+            return index
+        return None
+
+
 class Viewer:
     def __init__(self, root, hardware, check=False):
         self.root = root
@@ -422,6 +444,8 @@ class Viewer:
         self.view = None
         self.toggle_slot = None
         self.launcher_keys = False
+        self.window_menu = None
+        self.stale_menu = None
         self.drag = None
         self.drag_escape = False
         self.drop_key = ""
@@ -448,6 +472,7 @@ class Viewer:
         self.panel.pack()
         self.image = self.panel.create_image(0, 0, anchor="nw")
         self.panel.bind("<Button-1>", self.click)
+        self.panel.bind("<Button-3>", self.open_window_menu)
         self.panel.bind("<Double-Button-1>", self.double_click)
         self.panel.bind("<Motion>", self.hover)
         self.panel.bind("<ButtonRelease-1>", self.release)
@@ -479,6 +504,7 @@ class Viewer:
 
     def close(self):
         self.closing = True
+        self.dismiss_window_menu()
         self.panel.delete("dock-tasks")
         self.cycle = None
         self.cancel_drag()
@@ -584,6 +610,7 @@ class Viewer:
 
     def focus_out(self, event):
         self.controls.clear()
+        self.dismiss_window_menu(stale=True)
         # Keep shortcut reservations across blur. A held 3 or Space could
         # otherwise exit to the shell after Ctrl was released elsewhere.
         self.blurred_arrows.update(self.arrows)
@@ -625,13 +652,27 @@ class Viewer:
         ctrl = state & 4 or self.controls
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
-        if not repeat and digit not in TASK_DIGITS and not (ctrl and launcher):
+        menu_chord = symbol == "F3" and state & ALT
+        if (not repeat and not self.window_menu and not menu_chord and digit not in TASK_DIGITS
+                and not (ctrl and launcher)):
             return False
         self.shortcut_release = None
         self.held_shortcuts.add(code)
         # Never reinterpret a rejected chord or a delayed repeat as a
         # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
+            return True
+        if menu_chord:
+            # Consume even a rejected chord so releasing Alt while holding
+            # F3 cannot switch to System on the next keyboard repeat.
+            if not ctrl and not state & 1:
+                self.open_window_menu()
+            return True
+        if self.window_menu:
+            # Reserve keys until release, even after the menu has closed.
+            # Holding Enter or Escape must not also open a file or go Back.
+            if not ctrl and not state & (ALT | CTRL_SHIFT):
+                self.window_menu_key(symbol)
             return True
         if not ctrl:
             return False
@@ -699,6 +740,86 @@ class Viewer:
         scale = self.picture.width() // 320
         return event.x // scale, event.y // scale
 
+    def window_menu_ready(self):
+        return (self.view and self.view.can_place and not self.busy and not self.closing
+                and not self.drag and not self.cycle and self.inbox.empty()
+                and self.root.focus_displayof() is not None)
+
+    def open_window_menu(self, event=None):
+        if self.window_menu:
+            self.dismiss_window_menu()
+            return
+        if (getattr(event, "state", 0) & (ALT | CTRL_SHIFT) or self.controls
+                or not self.window_menu_ready()):
+            return
+        if event is None:
+            x, y = self.view.x+6, self.view.y+12
+        else:
+            x, y = self.position(event)
+            if not self.view.title_bar(x, y):
+                return
+        self.stale_menu = None
+        menu = self.window_menu = WindowMenu(self.view, x, y)
+        self.cancel_click = True
+        self.panel.configure(cursor="")
+        s = self.picture.width() // 320
+        x0, y0 = menu.x*s, menu.y*s
+        x1, y1 = x0+menu.width*s, y0+len(menu.actions)*menu.row*s
+        self.panel.create_rectangle(x0+s, y0+s, x1+2*s, y1+2*s, fill="#10172b",
+                                    outline="", tags="window-menu")
+        self.panel.create_rectangle(x0-s, y0-s, x1, y1, fill="#242040",
+                                    outline="#ffcbeb", width=s, tags="window-menu")
+        for i, (label, key) in enumerate(menu.actions):
+            top = y0+i*menu.row*s
+            middle = top+menu.row*s//2
+            self.panel.create_rectangle(x0, top, x1-1, top+menu.row*s-1, outline="",
+                                        tags=("window-menu", f"menu-row-{i}"))
+            for text, x, anchor, color in ((label, x0+6*s, "w", "#fffaff"),
+                                           (key, x1-6*s, "e", "#9be9d8")):
+                self.panel.create_text(x, middle, text=text, anchor=anchor, fill=color,
+                                       font=("Consolas", -8*s, "bold"), tags="window-menu")
+        self.status.configure(text=f"{self.view.selected}   /   Up, Down and Enter   /   Esc to cancel")
+
+    def highlight_window_menu(self, index):
+        menu = self.window_menu
+        if index == menu.selected:
+            return
+        if menu.selected is not None:
+            self.panel.itemconfigure(f"menu-row-{menu.selected}", fill="")
+        menu.selected = index
+        if index is not None:
+            self.panel.itemconfigure(f"menu-row-{index}", fill="#635494")
+        self.panel.configure(cursor="hand2" if index is not None else "")
+
+    def dismiss_window_menu(self, index=None, stale=False):
+        menu = self.window_menu
+        if not menu:
+            return
+        self.window_menu = None
+        if stale:
+            self.stale_menu = menu
+        self.panel.delete("window-menu")
+        self.panel.configure(cursor="")
+        self.status.configure(text=self.last)
+        if index is not None and self.view is menu.view and self.window_menu_ready():
+            self.send(menu.actions[index][1])
+
+    def window_menu_key(self, symbol):
+        menu = self.window_menu
+        if symbol == "Escape":
+            self.dismiss_window_menu()
+        elif symbol in ("Up", "Down"):
+            delta = 1 if symbol == "Down" else -1
+            current = menu.selected if menu.selected is not None else (-1 if delta > 0 else 0)
+            self.highlight_window_menu((current+delta) % len(menu.actions))
+        elif symbol in ("Return", "KP_Enter") and menu.selected is not None:
+            self.dismiss_window_menu(menu.selected)
+        else:
+            for i, (_, key) in enumerate(menu.actions):
+                if key == symbol:
+                    self.dismiss_window_menu(i)
+                    break
+
     def destination(self, event):
         x, y = self.position(event)
         # Older fixed panels tagged W0 and the original dock only support
@@ -745,6 +866,9 @@ class Viewer:
     def hover(self, event):
         if self.busy or not self.view:
             return
+        if self.window_menu:
+            self.highlight_window_menu(self.window_menu.hit(*self.position(event)))
+            return
         if self.drag:
             # Reuse the target graphics until crossing a region boundary.
             self.preview_drop(self.destination(event))
@@ -784,6 +908,17 @@ class Viewer:
                 self.view.floating_at(x, y) and self.root.focus_displayof() is not None)
 
     def click(self, event):
+        if self.stale_menu:
+            # A new frame or focus event can arrive ahead of an already
+            # queued click. Do not let it pass through the old menu area.
+            old, self.stale_menu = self.stale_menu, None
+            if old.hit(*self.position(event)) is not None:
+                return
+        if self.window_menu:
+            modified = self.controls or getattr(event, "state", 0) & (ALT | CTRL_SHIFT)
+            index = None if modified else self.window_menu.hit(*self.position(event))
+            self.dismiss_window_menu(index)
+            return
         # Reserve the whole Alt gesture, including the second press of a
         # double-click after Alt is released. Never activate a row or Run.
         alt = bool(getattr(event, "state", 0) & ALT)
@@ -829,7 +964,7 @@ class Viewer:
                 self.send(f"MOVE {drop.x} {drop.y}")
 
     def wheel(self, event):
-        if self.busy or self.cycle or self.drag or self.closing or not self.view:
+        if self.busy or self.cycle or self.drag or self.closing or self.window_menu or not self.view:
             return
         # Windows may deliver the wheel to a focused widget outside the canvas.
         scale = self.picture.width() // 320
@@ -875,6 +1010,10 @@ class Viewer:
         self.send("UpArrow" if delta > 0 else "DownArrow")
 
     def send(self, key):
+        if self.window_menu:
+            # A toolbar click dismisses the popup without activating the button.
+            self.dismiss_window_menu()
+            return
         if self.cycle and key == "Escape":
             self.cancel_cycle()
             return
@@ -914,6 +1053,7 @@ class Viewer:
         print(key, flush=True)
 
     def draw(self, line):
+        self.dismiss_window_menu(stale=True)
         tag, encoded, status = line.split(" ", 2)
         local_tasks = tag == "W0"
         if local_tasks:
@@ -951,6 +1091,8 @@ class Viewer:
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"
         if self.view and self.view.can_place and not (self.view.maximized or self.view.tile):
             self.last += "   /   Alt+Drag window"
+        if self.view and self.view.can_place:
+            self.last += "   /   Right-click title or Alt+F3"
         self.status.configure(text=self.last)
         self.busy = False
         if self.check:

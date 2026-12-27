@@ -305,6 +305,9 @@ static int prepare_files(struct file_set *set, int snapshot) {
     }
   }
   if (i != a->count) return fail(PM_ERR_PKG_INVALID);
+  // The compact local database has no ISIZE field. Count the actual
+  // snapshot bytes, which must match all fingerprints before printing.
+  if (snapshot) pkg->isize = total;
   return shared_file(a, snapshot ? pkg : previous.pkg) ? fail(PM_ERR_FILE_CONFLICTS) : 0;
 }
 
@@ -381,7 +384,14 @@ static int prepare_removals(alpm_list_t *list) {
 int pm_prepare_local(pmtrans_t *trans) {
   alpm_list_t *list = trans->add ? trans->add : trans->remove;
   if (!list || (trans->remove && trans->add)) return fail(PM_ERR_TRANS_TYPE);
-  if (trans->remove && list->next) return prepare_removals(list);
+  if (trans->remove && list->next) {
+    if (prepare_removals(list)) return -1;
+    // Publish commit order through alpm_trans_get_remove() only after
+    // validating the entire set. The list borrows local cache pointers.
+    for (unsigned i = 0; i < batch_count; ++i, list = list->next)
+      list->data = batch[i]->pkg;
+    return 0;
+  }
   pmdb_t *db = alpm_option_get_localdb();
   pm_errno = 0;
   previous.pkg = trans->remove ? list->data : alpm_db_get_pkg(db, alpm_pkg_get_name(list->data));

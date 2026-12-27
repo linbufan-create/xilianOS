@@ -1118,6 +1118,144 @@ def check_alt_drag(viewer):
             expect()
 
 
+def check_window_menu(viewer):
+    out = StringIO()
+    assert viewer.panel.bind("<Button-3>")
+
+    def point(x, y, state=0):
+        unit = viewer.picture.width() // 320
+        return SimpleNamespace(x=x*unit, y=y*unit, state=state)
+
+    def expect(command=""):
+        assert not viewer.window_menu and not viewer.panel.find_withtag("window-menu")
+        assert out.getvalue() == command and viewer.busy == bool(command), out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    def press(symbol, state=0):
+        event = SimpleNamespace(keysym=symbol, state=state)
+        viewer.key(event)
+        viewer.key_release(event)
+
+    frame = panel("Folder 3/9", 0)
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
+                                            return_value=viewer.root) as focus:
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            for status, index, label, key in (
+                    ("Folder 3/9 @108,33", 0, "Maximize", "F6"),
+                    ("Preview 1/2 @max", 0, "Restore", "F6"),
+                    ("Notes @left+Files", 1, "Untile", "F7"),
+                    ("Notes @right+Files", 2, "Untile", "F8"),
+                    ("Volumes /ram @max", 1, "Tile left", "F7"),
+                    ("System", 2, "Tile right", "F8"),
+                    ("Folder 3/9 @right+Notes", 3, "Show desktop", "F4")):
+                viewer.draw(panel(status, 0))
+                start = point(viewer.view.x + (98 if viewer.view.tile else 170), viewer.view.y+9)
+                viewer.open_window_menu(start)
+                menu = viewer.window_menu
+                assert menu.actions[index] == (label, key)
+                assert "Right-click title" in viewer.last
+                left, top, right, bottom = viewer.panel.bbox("window-menu")
+                assert 0 <= left < right <= viewer.picture.width()
+                assert 14*3*scale <= top < bottom < 146*3*scale
+                action = point(menu.x+10, menu.y+7+index*14)
+                viewer.hover(action)
+                assert menu.selected == index and viewer.panel.itemcget(f"menu-row-{index}", "fill")
+                assert not viewer.busy and not out.getvalue()
+                viewer.click(action)
+                viewer.draw(frame)
+                viewer.double_click(action)
+                assert not viewer.busy and out.getvalue() == key+"\n"
+                out.seek(0)
+                out.truncate()
+
+        title = point(70, 32)
+        for status in ("Home Files", "Desktop Files", "Switcher Files", "Apps 2/3",
+                       "Confirm id", "Output id 1/3", "Unknown"):
+            viewer.draw(panel(status, 0))
+            viewer.open_window_menu(title)
+            expect()
+        viewer.draw("W0 " + frame[2:])
+        viewer.open_window_menu(title)
+        expect()
+        viewer.draw(panel("Folder 3/9 @right+Notes", 0))
+        viewer.open_window_menu(point(40, 20))  # Inactive companion.
+        expect()
+        viewer.draw(frame)
+        for invalid in (point(70, 50), point(208, 32), point(70, 32, 4), point(70, 32, 8)):
+            viewer.open_window_menu(invalid)
+            expect()
+        viewer.click(title)
+        viewer.open_window_menu(title)
+        assert viewer.drag and not viewer.window_menu
+        viewer.release(title)
+        focus.return_value = None
+        viewer.open_window_menu(title)
+        expect()
+        focus.return_value = viewer.root
+
+        row = point(90, 53)
+        assert viewer.view.key(90, 53) == "ROW 1"
+        for cancel in (lambda: viewer.focus_out(None), lambda: viewer.draw(frame)):
+            viewer.open_window_menu(title)
+            assert viewer.window_menu.hit(90, 53) == 1
+            cancel()
+            viewer.click(row)
+            viewer.double_click(row)
+            expect()
+        viewer.open_window_menu(title)
+        viewer.inbox.put(frame)
+        viewer.click(row)
+        viewer.open_window_menu(title)
+        expect()
+        viewer.draw(viewer.inbox.get_nowait())
+        viewer.open_window_menu(title)
+        wheel_at(viewer, 70, 160, 120)
+        press("Tab", 4)
+        press("Left", 5)
+        assert viewer.window_menu and not viewer.cycle
+        viewer.click(point(220, 160))  # Dismiss, never exit to Shell.
+        viewer.double_click(point(220, 160))
+        expect()
+
+        # Alt+F3 opens the menu without a pointer. Release Alt first on
+        # the second press. Auto-repeat must not send System to the guest.
+        for mask in (0x08, 0x20000):
+            viewer.draw(frame)
+            press("F3", mask)
+            assert viewer.window_menu and viewer.window_menu.selected is None
+            viewer.key(SimpleNamespace(keysym="F3", state=mask))
+            viewer.key(SimpleNamespace(keysym="F3", state=0))
+            viewer.key_release(SimpleNamespace(keysym="F3"))
+            expect()
+            press("F3", mask | 4)
+            press("F3", mask | 1)
+            expect()
+            press("F3", mask)
+            press("Down")
+            press("Return")
+            expect("F6\n")
+            viewer.draw(frame)
+            press("F3")
+            expect("F3\n")
+
+        for symbol, result in (("Escape", ""), ("Return", "F4\n"), ("F8", "F8\n")):
+            viewer.draw(frame)
+            viewer.open_window_menu(title)
+            press("Down")
+            assert viewer.window_menu.selected == 0
+            press("Up")
+            assert viewer.window_menu.selected == 3
+            held = SimpleNamespace(keysym=symbol, state=0)
+            viewer.key(held)
+            expect(result)
+            viewer.draw(frame)
+            viewer.key(held)
+            viewer.key_release(held)
+            expect()
+
+
 def check_placement_keys(viewer, desktop, legacy):
     ram = bytearray(28800)
     ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
@@ -1485,6 +1623,7 @@ def run(root, hardware):
     check_snap(viewer)
     check_edge_drag(viewer)
     check_alt_drag(viewer)
+    check_window_menu(viewer)
     check_placement_keys(viewer, desktop, frame)
     check_launcher_keys(viewer, desktop, frame)
     check_apps(viewer, desktop)
@@ -1572,6 +1711,12 @@ def dock_key(root, hardware):
             if viewer.drag or viewer.busy or viewer.panel.find_withtag("outline"):
                 raise SystemExit("Cancelled drag left a pending desktop action")
     with patch.object(root, "focus_displayof", return_value=root):
+        viewer.open_window_menu(SimpleNamespace(x=60*unit, y=31*unit, state=0))
+        viewer.key(SimpleNamespace(keysym="F3", state=0x20000))
+        viewer.key(SimpleNamespace(keysym="F3", state=0))
+        viewer.key_release(SimpleNamespace(keysym="F3"))
+        if viewer.window_menu or viewer.busy:
+            raise SystemExit("Legacy firmware accepted a window menu")
         # No modifier drag or fallback clicks on the old desktop.
         for x, y in ((100, 90), (button, 160)):
             viewer.click(SimpleNamespace(x=x*unit, y=y*unit, state=0x20000))

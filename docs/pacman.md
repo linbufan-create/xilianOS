@@ -322,7 +322,8 @@ Use a format of 1 to 127 printable ASCII bytes. For example,
 `pacman -Sp --print-format "%n %v %s" motd` puts spaces between fields.
 The board command must still fit in 63 characters. Use `-Si` for
 unpacked payload sizes. The client rejects unknown fields, a trailing
-percent sign and repeated formats. `--print-format` requires `-Sp`.
+percent sign and repeated formats. `--print-format` requires `-Sp` or
+[`-Rp`](#previewing-a-removal).
 Keep `--noconfirm` for actual installs. Mixing it with preview is an error.
 
 Preview runs dependency resolution and transaction preparation before
@@ -515,6 +516,35 @@ and rejects the operation if it would take away their required provider.
 This checks installed package records. File existence is checked separately
 with `-Qk`. Use only a trusted database and packages.
 
+### Previewing a removal
+
+Run `-Rp` or `--remove --print` against the installed database. For the
+welcome example, try these commands while both packages are installed.
+
+```text
+pacman -Rp motd-data motd
+pacman -Rp --print-format=%r/%n:%s motd
+```
+
+The first command lists `motd-1.0-1` followed by `motd-data-1.10-1`.
+Since the program depends on the data, it must be removed first.
+Asking for `pacman -Rp motd-data` alone fails with a dependency error
+while `motd` still needs it. The second command prints `local/motd:` followed by the
+size in bytes of the installed program.
+
+The [print fields](#previewing-an-installation) have three differences
+for installed packages. The default `%l` is `NAME-VERSION` including the
+release. `%r` is `local` and `%s` sums the verified payload bytes across
+all installed members. It excludes metadata and archive compression.
+The preview works without a repository or the original archive.
+
+The client checks the whole group before printing any names. It reads
+installed files and records, leaves the database lock alone and skips
+the temporary mode probe. The plan can change if a writer is active.
+Actual removal repeats validation under its own lock and can still fail.
+The port rejects `--noconfirm` with a preview and
+rejects `--print-format` without a preview.
+
 ### Removing several packages
 
 With `motd` and `motd-data` installed, you can remove the program and
@@ -635,7 +665,7 @@ dependencies first. There is no automatic multi-package upgrade.
   compatible static i386 Linux ELF. Use its explicit path with `linux`.
 - For transactions, the root must already contain `bin/` and `db/local/`.
   On the board use `/ram/` or a private subdirectory of it. The WSL tests
-  use private `/tmp/` trees. The client creates `db/db.lck` exclusively.
+  use private `/tmp/` trees. For a write, the client creates `db/db.lck` exclusively.
   It checks every destination before writing, reads each new file back,
   then verifies the database records. On failure it cleans up the files
   it created. Before an upgrade or removal it also creates and unlinks an
@@ -842,6 +872,10 @@ checks all target paths and implements installation, upgrade, removal
 and rollback. For grouped removal, the upstream `remove.c` target loop
 populates the transaction. The adapter uses `alpm_find_satisfier` against
 the installed cache to order removals and detect external consumers.
+The port publishes that order through `alpm_trans_get_remove()`. The
+upstream `pacman_remove` print branch calls `print_packages` and jumps
+directly to transaction release. Both kinds of preview validate the root
+before initialization because they skip the ordinary lock check.
 This build omits remote sync databases and libarchive.
 The [database adapter](../ports/pacman/dbops_port.py)
 selects the 3.5.4 database directory and record writers. The
@@ -938,9 +972,10 @@ permissions and uses the regular client to remove the recovered package.
 The grouped variant first unlinks two dependent packages. It requires
 their payloads and both sets of records to be restored too.
 A second test client fails the transaction allocation inside libalpm.
-On this path a preview must leave the existing lock inode and its contents
-intact, while an installer must release its own lock. Both commands must
-exit with an out-of-memory error on standard error and no standard output.
+For both install and removal, a preview must leave the existing lock
+inode and contents intact. A writer must release its own lock. All four
+commands must report the allocation error on standard error and leave
+standard output empty.
 
 `-Dependencies` uses two exclusive temporary RAMFS directories on the board.
 It verifies missing, satisfied and too-new requirements, the two refusal
@@ -1008,7 +1043,10 @@ invalid options, repeated dependencies and output errors. In the
 multi-target kernel and live tests a private lock marker must survive a
 failed lookup and a valid preview. Both then compare formatted sizes to
 the input files, check for empty directories, install the same programs
-and verify that `-Sp --needed` returns an empty plan.
+and verify that `-Sp --needed` returns an empty plan. Removal tests
+also compare eight-package plans to actual removals, reject a ninth
+target, exercise dependency cycles and check the summed size of a
+multi-file package with its source archive damaged.
 
 The [archive query tests](../tests/pacman_archive_query_wsl.py) check
 the i386 client on Linux with a locked or damaged local database,
@@ -1040,7 +1078,10 @@ restored Linux programs, then retries the same three-name removal.
 
 On the board, `-Sync -Multi -GroupRemove` checks missing confirmation,
 duplicate names and a dependency still required outside the selected
-group. It rechecks all three payloads and removes `machine` separately
+group. With a private lock marker present, it checks that `-Rp` refuses
+removal of a required provider, orders the program before its data and reports
+the installed ELF size. The marker must survive. The test rechecks all
+three payloads and removes `machine` separately
 to fit the UART command limit. One request then names `motd-data` before
 `motd` and must report removal in the opposite order. The test checks
 the database, binary directory, lock and cleanup of the private trees.

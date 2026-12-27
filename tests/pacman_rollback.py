@@ -135,12 +135,12 @@ def check_allocation(out):
         binary.write_bytes((out / "alloc.elf").read_bytes())
         binary.chmod(0o700)
         lock = root / "db/db.lck"
-        for preview in True, False:
+        for flags in (["-Sp"], ["-S", "--noconfirm"], ["-Rp"], ["-R", "--noconfirm"]):
+            preview = "--noconfirm" not in flags
             if preview:
                 lock.write_bytes(b"other writer")
                 inode = lock.stat().st_ino
             before = snapshot(root)
-            flags = ["-Sp"] if preview else ["-S", "--noconfirm"]
             p = subprocess.run([binary, *flags, "-r", root, "--config", conf, "star-tool"],
                                cwd=root, capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
             if (p.returncode != 1 or p.stdout or p.stderr.count(b"injected ENOMEM pmtrans_t\n") != 1

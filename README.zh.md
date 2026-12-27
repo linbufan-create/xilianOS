@@ -47,6 +47,8 @@ pacman -R --noconfirm machine
 
 [版本依赖示例](docs/pacman.md#checking-local-dependencies)把欢迎文字和读取它的 Linux i386 程序分成 `motd-data`、`motd` 两个包。板端执行 `pacman -T motd-data>=1.9`，版本满足时返回 0，缺少依赖时列出未满足的条件并返回 127。每个包可声明最多 8 项直接依赖。用 `-U` 安装单个归档时，需要先装好依赖。如果只卸载 `motd-data`，仍依赖它的程序会阻止卸载。
 
+用 `pacman -Rp motd-data motd` [预览卸载顺序](docs/pacman.md#previewing-a-removal)。程序依赖数据包，所以 `motd` 排在 `motd-data` 前面。预览会核对文件内容，不获取数据库锁，也不删除文件。用 `pacman -Rp --print-format=%n:%s motd` 可以查看安装后的实际字节数。
+
 [一起卸载](docs/pacman.md#removing-several-packages)时可以用 `pacman -R --noconfirm motd-data motd`。客户端会先核对两个包的文件和安装记录，再先卸载程序，后卸载数据。如果还有其他程序需要这份数据，两个包都会保留。
 
 [离线软件仓库](docs/pacman.md#offline-repository)使用 `/ram/repo` 下的受信任归档。`pacman -Sl` 列出仓库内的包和已安装状态。用 `pacman -Ss message` 搜索包名和描述，安装前可用 `pacman -Si motd` 查看依赖和解包后的文件总大小。首次安装时，只需执行 `pacman -S --noconfirm motd`，板上的 i386 客户端就会在同一事务中先安装缺少的 `motd-data`，再安装程序。后续安装失败时会尝试逆序回滚。仓库最多容纳 8 个归档，同名包只保留一个版本。
@@ -70,6 +72,8 @@ pacman -R --noconfirm machine
 在宽屏 USB 镜像中，**Ctrl+1**、**Ctrl+2**、**Ctrl+3** 分别切到文件、便笺和系统信息。使用固定任务栏时，再按当前窗口的快捷键可显示桌面，松键后再按一次即可还原。早期伸缩式任务栏只支持切换应用。
 
 把指针移到任务栏的 Files、Notes 或 System 按钮上，向下滚动即可从当前窗口切到下一个，向上滚动可反向切换。滚轮会跳过 Shell，避免误退出桌面。文件列表和预览区域仍可正常滚动。
+
+在新版宽屏 USB 镜像中，右击当前窗口的标题栏或按 **Alt+F3** 可以打开[窗口菜单](docs/desktop.md#window-menu)。菜单会根据窗口状态显示最大化、还原、左右贴靠、取消贴靠或显示桌面。用鼠标选择，或按上下方向键再回车。按 Esc 或点菜单外部可以取消。
 
 新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。拖动浮窗标题栏，或按住 **Alt** 用鼠标左键从浮窗内部拖动。靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
 

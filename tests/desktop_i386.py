@@ -88,7 +88,7 @@ def save_previews(switcher, files, split, apps, review, output, hardware):
                         ("Program output", "program-output.png", output)], hardware)
 
 
-def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags):
+def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus):
     # Replay the checked i386 responses and the packed frame read at each
     # prompt. No synthetic panel bytes or hard-coded window positions.
     from base64 import b64encode
@@ -188,6 +188,37 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
             if output.getvalue() != expected + "\n" or viewer.busy:
                 raise AssertionError((index, command, output.getvalue()))
 
+        # Verify the menu against the guest's actual window state. Neither
+        # opening nor hovering should send anything down the serial line.
+        for index, row, label in menus:
+            draw(index)
+            line = cases[index][0]
+            target = "F4" if line == "ui desktop" else keys[line]
+            unit = viewer.picture.width() // 320
+            title = SimpleNamespace(x=(viewer.view.x+40)*unit, y=(viewer.view.y+8)*unit, state=0)
+            output = StringIO()
+            with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
+                if label in ("Restore", "Untile"):
+                    hotkey = SimpleNamespace(keysym="F3", state=0x20000)
+                    viewer.key(hotkey)
+                    viewer.key_release(hotkey)
+                else:
+                    viewer.open_window_menu(title)
+                menu = viewer.window_menu
+                if not menu or menu.actions[row] != (label, target):
+                    raise AssertionError((index, line, menu and menu.actions))
+                point = SimpleNamespace(x=(menu.x+10)*unit, y=(menu.y+7+14*row)*unit, state=0)
+                viewer.hover(point)
+                if menu.selected != row or output.getvalue() or not viewer.panel.find_withtag("window-menu"):
+                    raise AssertionError((index, menu.selected, output.getvalue()))
+                viewer.click(point)
+                if not viewer.busy or viewer.window_menu or viewer.panel.find_withtag("window-menu"):
+                    raise AssertionError(f"Unfinished menu action at prompt {index}")
+                draw(index+1)
+                viewer.double_click(point)
+            if output.getvalue() != target + "\n" or viewer.busy:
+                raise AssertionError((index, line, target, output.getvalue()))
+
         for index, arrow in transitions:
             draw(index)
             if not viewer.view or not viewer.view.can_place:
@@ -242,6 +273,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
     finally:
         window.destroy()
     print(f"XILIANOS I386 LAUNCHER SHORTCUT REPLAY PASS ({launcher_actions} transitions)")
+    print(f"XILIANOS I386 WINDOW MENU REPLAY PASS ({len(menus)} transitions)")
     print(f"XILIANOS I386 ALT DRAG REPLAY PASS ({len(drags)} transitions)")
     print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
     print(f"XILIANOS I386 TASK WHEEL REPLAY PASS ({len(scrolls)} transitions)")
@@ -569,6 +601,12 @@ def test(kernel, hardware=None):
             (restored-2, 166), (show_pair-3, 50), (show_pair-1, 50),
         ], [
             drag_folder, drag_many, drag_volumes, second, notes_max-1, floating, displaced,
+        ], [
+            (second, 0, "Maximize"), (after_cancel, 0, "Restore"),
+            (restore_moved, 3, "Show desktop"), (recall_note, 3, "Show desktop"),
+            (floating, 1, "Tile left"), (inactive, 1, "Tile left"),
+            (swapped, 2, "Tile right"), (refocus, 0, "Maximize"),
+            (tile_restore-1, 0, "Restore"), (normal-1, 2, "Untile"), (again, 1, "Untile"),
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], hardware)

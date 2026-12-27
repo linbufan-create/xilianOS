@@ -373,6 +373,26 @@ released. Presses during a redraw, drag or task switch are discarded.
 The shortcuts are inactive on Home, Show Desktop, launcher and output
 screens, in TUI and on known legacy panels. Plain arrows still navigate.
 
+### Window menu
+
+In the USB viewer on a current wide desktop, right-click the active
+title bar of Files, Notes or System, or press **Alt+F3**. In a split
+workspace, focus the desired window first. Click an action, press its
+function key or use Up and Down followed by Enter. If the host reserves
+Alt+F3, use the mouse.
+
+| Key | Action in the menu |
+| --- | --- |
+| F6 | Maximize, or restore the previous layout if already maximized |
+| F7 | Tile left, or untile a window already on the left |
+| F8 | Tile right, or untile a window already on the right |
+| F4 | Show the desktop and preserve the current workspace |
+
+Press Esc or click outside the menu to dismiss it. Losing focus or
+receiving a new frame also dismisses it. The menu is drawn locally in
+the USB viewer. Only the chosen command travels to the board. It does
+not appear on HDMI or on legacy panels without placement support.
+
 ### Navigating windows
 
 Home and the butterfly open the launcher and end the saved view. From Home,
@@ -538,7 +558,12 @@ between targets, cancelling a drag and suppressing an accidental second
 click on a control behind the preview. The i386 replay starts seven
 Alt drags inside real guest frames, then checks three moves, two
 maximizations and both side targets against the guest's next command
-and frame. Keyboard tests cover each layout,
+and frame. The window menu replay uses right-click and Alt+F3 to check
+eleven actions against guest frames. They include restoring a maximized
+window, cancelling tiling on either side,
+swapping sides and showing the desktop. Host checks cover menu bounds,
+cancellation and ignoring a late click after the frame changed.
+Keyboard tests cover each layout,
 one-level restore, repeated keys across frame changes, disabled shortcuts
 on older panels and ordinary arrow navigation.
 The maximize tests cover restoring a moved window, paired preview

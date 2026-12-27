@@ -51,6 +51,9 @@ The [dependency example](docs/pacman.md#checking-local-dependencies) pairs a
 Linux i386 `motd` program with its welcome text. Use `pacman -T motd-data>=1.9`
 at the XilianOS prompt to check the installed version. Each package can
 declare up to eight direct dependencies. Install them before using `-U`.
+Use `pacman -Rp motd-data motd` to [preview removal](docs/pacman.md#previewing-a-removal).
+It verifies the installed files and lists `motd` before its data without
+locking the database or deleting files.
 To [remove both packages](docs/pacman.md#removing-several-packages) together,
 run `pacman -R --noconfirm motd-data motd`. Pacman checks both packages,
 then removes the program before its data. If another installed program
@@ -124,6 +127,9 @@ You can also scroll over the Files, Notes or System task buttons
 in the USB viewer. Scroll down to advance or up to go back. The wheel
 skips Shell so it will not end the desktop session.
 F6 or a double-click on the title bar maximizes or restores a window.
+In the current wide USB viewer, right-click the active title bar or
+press **Alt+F3** to open the [window menu](docs/desktop.md#window-menu).
+Select a layout or show the desktop. Press Esc to dismiss the menu.
 In the wide USB viewer, hold **Alt** and drag with the left mouse
 button anywhere inside a floating window, or drag its title bar.
 Move to the top to maximize or to either side to tile it. Check the

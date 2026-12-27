@@ -291,6 +291,20 @@ function Test-XosMultiSync {
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
     Test-XosShell "linux $base/bin/machine -m" @('i386', 'Exit 0')
     if ($GroupRemove) {
+      # Compare the removal plan to the later commit. The reader must not
+      # disturb the private lock or report the compressed archive size.
+      Test-XosShell "write $base/db/db.lck held" @('OK')
+      try {
+        Test-XosGuest $pm "-Rp -r $base motd-data" (
+            "error: motd requires motd-data>=1.9`r`n" +
+            "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1")
+        Test-XosGuest $pm "--remove --print -r $base motd-data motd" (
+            "motd-1.0-1`r`nmotd-data-1.10-1`r`nExit 0")
+        Test-XosGuest $pm "-Rpr$base --print-format=%r:%n:%s motd" "local:motd:$appSize`r`nExit 0"
+      } finally {
+        Test-XosShell "cat $base/db/db.lck" @('held')
+        Test-XosShell "rm $base/db/db.lck" @('OK')
+      }
       Test-XosGuest $pm "-R -r $base motd-data motd" (
           "error: invalid option: specify --noconfirm and at least one package name`r`nExit 1")
       Test-XosGuest $pm "$remove motd motd" "error: 'motd': duplicate target`r`nExit 1"

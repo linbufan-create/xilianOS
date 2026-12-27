@@ -99,6 +99,23 @@ command(f"pacman -Sr{root} --noconfirm --needed motd machine",
 command(f"pacman -Qqkk -r {root}", "Exit 0")
 command(f"linux {root}/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command(f"linux {root}/bin/machine -m", "i386\nExit 0")
+# Preview uses only the installed metadata and snapshots. The provider
+# appears first on the command line but must be removed after its consumer.
+preview = f"pacman -Rp -r {root}"
+command(f"write {root}/db/db.lck held", "OK")
+command(f"{preview} motd-data",
+        "error: motd requires motd-data>=1.9\n"
+        "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
+command(f"pacman --remove --print -r {root} motd-data motd",
+        "motd-1.0-1\nmotd-data-1.10-1\nExit 0")
+command(f"{preview} --print-format=%r:%n:%s motd", f"local:motd:{app_size}\nExit 0")
+command(f"cat {root}/db/db.lck", "held")
+command(f"rm {root}/db/db.lck", "OK")
+command(f"{preview} --noconfirm motd", "error: invalid option\nExit 1")
+command(f"{preview} machine motd-data motd",
+        "machine-1.0-1\nmotd-1.0-1\nmotd-data-1.10-1\nExit 0")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"pacman -Qqkk -r {root}", "Exit 0")
 remove = f"pacman -R --noconfirm -r {root} "
 command(remove + "motd", "removed motd 1.0-1\nExit 0")
 # An explicitly requested installed dependency may be skipped in a group.
@@ -141,6 +158,7 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
 command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN REMOVAL PRINT PASS")
 print("XILIANOS PACMAN OFFLINE PRINT PASS")
 print("XILIANOS PACMAN PACKAGE FILE QUERY PASS")
 print("XILIANOS PACMAN MULTI-REMOVE ROLLBACK PASS")

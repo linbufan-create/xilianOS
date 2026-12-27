@@ -58,17 +58,12 @@ def prepare(src: Path, out: Path) -> list[Path]:
            # offline formatter. No downloader, URL rewriting or shell.
            '#include "transaction.h"', (620, 622),
            'const char *format = config->print_format ? config->print_format : "%l";',
-           (626, 627), "pm_print_archive(pkg, format);", (671, 672),
-           # Keep sync diagnostics out of the package list and install log,
-           # including errors from the upstream option and config parsers.
-           (997, 1003),
-           "FILE *out = (config && config->op == PM_OP_SYNC && level == PM_LOG_ERROR) ? stderr : stdout;",
-           "ret = pm_vfprintf(out, level, format, args);",
-           (1005, 1021), (1075, 1078),
+           (626, 627), "pm_print_package(pkg, format, config->op == PM_OP_REMOVE);", (671, 672),
+           (997, 1021), (1075, 1078),
            # The library log callback also enters here, bypassing pm_printf.
            # Keep DB errors out of local info, ownership and full-check output.
            """if(!config) return vfprintf(stream, format, args);
-if(config->op == PM_OP_SYNC && level == PM_LOG_ERROR) stream = stderr;
+if((config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE) && level == PM_LOG_ERROR) stream = stderr;
 if(config->op == PM_OP_QUERY && level == PM_LOG_ERROR &&
         (config->op_q_isfile || config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
          config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade)) stream = stderr;""",
@@ -222,7 +217,9 @@ pm_errno = 0;""",
     # Require explicit --noconfirm before taking a database lock.
     select("upgrade", (1, 51), (68, 97), (136, 142), (165, 167), (198, 207))
     select("remove", (1, 37), (40, 47), (51, 52), 62,
-           (64, 88), "char *targ = target;", (95, 104), (126, 129), (165, 177))
+           (64, 88), "char *targ = target;", (95, 104), (126, 129),
+           # Use the prepared libalpm list and the upstream print-only exit.
+           (145, 155), (165, 177))
     # A single offline directory replaces the remote sync database loop.
     # Retain sync_list's output and installed-version check. For installs,
     # resolve all names together after sync_trans acquires the transaction lock.
@@ -251,12 +248,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "for(alpm_list_t *j = packages; j; j = alpm_list_next(j)) {",
            (559, 561), 'printf("%s %s %s", "offline", alpm_pkg_get_name(pkg),',
            (563, 569), (576, 578),
-           (736, 741),
-           # NOLOCK skips make_lock and its usual root check.
-           r"""if(config->print && !pm_root_valid()) {
-    pm_fprintf(stderr, PM_LOG_ERROR, "invalid transaction root\n");
-    return(1);
-}""", (743, 749),
+           (736, 741), (743, 749),
            # Pass only the needed bit. Testing a flags word on the i386
            # adapter stack otherwise produces BT on the compact target.
            "if(pm_repo_add(targets, config->flags & PM_TRANS_FLAG_NEEDED)) {",
@@ -288,6 +280,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Sp [--needed] [--print-format FORMAT] PACKAGE [...]  --sync --print\n", myname);
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
            "       %s -S --noconfirm [--needed] PACKAGE [...]   (offline install or single upgrade)\n", myname, myname);
+    printf("       %s -Rp [--print-format FORMAT] PACKAGE [...]  --remove --print\n", myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
            "       %s -R --noconfirm PACKAGE [...]\n", myname, myname);
     printf("  -Q --query    local database or archive    -T --deptest\n"
@@ -319,9 +312,13 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
            (543, 545), "case XOS_OPT_FILE:", (546, 547), (549, 554),
-           (620, 621), (624, 625), "case XOS_OPT_PRINT:", (570, 572),
+           # Share only print options between remove and sync. In particular
+           # a remove request must never inherit sync's --needed or -s.
+           (556, 559), "case XOS_OPT_PRINT:", (570, 572),
            "if(config->print_format || !pm_valid_print_format(optarg)) return(1);",
-           573, "if(!config->print_format) return(1);", 574,
+           573, "if(!config->print_format) return(1);", (574, 578),
+           (580, 584), (595, 598),
+           (620, 621), (582, 583), (624, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
            (644, 653), 'const char *optstring = "QRSTUVb:hiklmopqr:stu";',
@@ -329,7 +326,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            '{"file", no_argument, 0, XOS_OPT_FILE},',
            '{"print", no_argument, 0, XOS_OPT_PRINT},',
            (683, 684), (686, 688), (694, 695), 705,
-           (708, 753), (757, 759), (763, 765), (769, 781),
+           (708, 753), (757, 765), (769, 781),
            # Never mix an unsupported operation/option pair into stdout.
            r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),
            "char *target = strdup(argv[optind]);",
@@ -360,13 +357,13 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
             return(1);
         }
     }
+    if((config->print_format && !config->print) ||
+            (config->print && (!pm_targets || config->noconfirm || config->quiet ||
+             config->op_q_list || config->op_s_search || config->op_s_info))) {
+        pm_fprintf(stderr, PM_LOG_ERROR, "invalid option\n");
+        return(1);
+    }
     if(config->op == PM_OP_SYNC) {
-        if((config->print_format && !config->print) ||
-                (config->print && (!pm_targets || config->noconfirm || config->quiet ||
-                 config->op_q_list || config->op_s_search || config->op_s_info))) {
-            pm_fprintf(stderr, PM_LOG_ERROR, "invalid option\n");
-            return(1);
-        }
         if((config->flags & PM_TRANS_FLAG_NEEDED) &&
                 (config->op_q_list || config->op_s_search || config->op_s_info)) {
             pm_printf(PM_LOG_ERROR, "invalid option: --needed requires an offline install or upgrade\n");
@@ -431,7 +428,14 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
 }''',
            # Keep NOLOCK and warning suppression for print. Retain file
            # conflict checks so preview uses the normal prepare path.
-           (1403, 1407), (1419, 1420), (1423, 1426), (1456, 1457), (1461, 1468),
+           (1403, 1407), (1419, 1420),
+           # Neither preview calls make_lock, which normally checks the root.
+           r"""if(!pm_root_valid()) {
+    pm_fprintf(stderr, PM_LOG_ERROR, "invalid transaction root\n");
+    cleanup(EXIT_FAILURE);
+}""",
+           (1423, 1426), (1456, 1457), (1461, 1462),
+           "if(config->print && ferror(stdout)) ret = EXIT_FAILURE;", (1463, 1468),
            "if(ferror(stdout)) ret = EXIT_FAILURE;", (1469, 1471),
            "if((config->print || config->op_q_list || config->op_s_search || config->op_s_info)"
            " && ferror(stdout)) ret = EXIT_FAILURE;",
