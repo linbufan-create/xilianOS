@@ -15,9 +15,9 @@ from mirror import Viewer, key_name, simpledialog, wide_key
 
 
 def check_actions(viewer, desktop, legacy):
-    for key in ("F1", "F2", "F3"):
+    for key in ("F1", "F2", "F3", "F4"):
         assert key_name(key) == key
-    assert key_name("F4") is None
+    assert key_name("F5") is None
     for page, edges in (
         ("Home Files", (90, 158, 182, 206, 230)),
         ("Home Notes", (90, 114, 182, 206, 230)),
@@ -79,7 +79,8 @@ def check_panel(viewer):
             assert wide_key(status, left+56, 160, ram) is None
         assert wide_key(status, 4, 152, ram) == ("M" if status == home else "Home")
         assert wide_key(status, 266, 152, ram) == wide_key(status, 303, 174, ram) == "F3"
-        assert wide_key(status, 306, 152, ram) == wide_key(status, 317, 174, ram) == "Home"
+        edge = "Home" if status == home else "SHOW"
+        assert wide_key(status, 306, 152, ram) == wide_key(status, 317, 174, ram) == edge
         for x, y in ((3, 152), (28, 152), (105, 151), (105, 175), (265, 160), (304, 160), (318, 160)):
             assert wide_key(status, x, y, ram) is None
     assert wide_key(app, 12, 55, ram) is None
@@ -98,7 +99,34 @@ def check_panel(viewer):
                 event = SimpleNamespace(x=x*3*scale, y=y*3*scale)
                 viewer.click(event)
                 viewer.click(event)
-    assert out.getvalue() == "M\nHome\nF2\nF1\nF3\nHome\n" * 2
+    assert out.getvalue() == "M\nHome\nF2\nF1\nF3\nSHOW\n" * 2
+    for task in ("Files", "Notes", "System"):
+        status = f"UI GUI Desktop {task} [HD]"
+        assert wide_key(status, 310, 161, ram) == "SHOW"
+        assert wide_key(status, 142, 0, ram) == wide_key(status, 201, 13, ram) == "F4"
+        assert wide_key(status, 141, 0, ram) is None and wide_key(status, 202, 0, ram) is None
+        assert wide_key(status, 16, 161, ram) == "Home"
+        for i, key in enumerate(actions):
+            assert wide_key(status, 50+58*i, 161, ram) == key
+    for name in ("Shell", "Files @9,28", "Notes - No note yet", "System unknown"):
+        assert wide_key(f"UI GUI Desktop {name} [HD]", 310, 161, ram) is None
+    out = StringIO()
+    with redirect_stdout(out):
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            unit = scale*3
+            viewer.draw(line + app)
+            viewer.key(SimpleNamespace(keysym="F4"))
+            viewer.draw(line + "UI GUI Desktop Files [HD]")
+            for x, y in ((81, 31), (105, 41), (130, 55), (145, 55), (208, 32)):
+                event = SimpleNamespace(x=x*unit, y=y*unit)
+                viewer.click(event)
+                assert not viewer.busy and not viewer.drag
+            button = SimpleNamespace(x=311*unit, y=163*unit)
+            viewer.click(button)
+            viewer.click(button)
+            assert viewer.busy
+    assert out.getvalue() == "F4\nSHOW\n" * 2
     ram[147*160-1] = 0
     assert wide_key(home, 32, 160, ram) is None
     assert wide_key(home, 90, 160, ram) == "F1"

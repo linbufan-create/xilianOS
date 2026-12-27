@@ -28,6 +28,9 @@ if __name__ == "__main__":
     query("-Q", " star-core", "star-core 1.2-3\nExit 0")
     query("-Ql", " star-core", "star-core /ram/usr/bin/star\nstar-core /ram/etc/star.conf\nExit 0")
     query("-Qql", " alpha", "/ram/usr/bin/alpha\nExit 0")
+    send(pm, f"-Qqk -r {base} --config {base}/c",
+         f"alpha {base}/usr/bin/alpha\nstar-core {base}/usr/bin/star\n"
+         f"star-core {base}/etc/star.conf\nExit 1")
     query("-Q", " ghost", 'error: package "ghost" not found\nExit 1')
     query("-Q", f" -b {base}/b", "star-core 2.0-1\nExit 0")
     query("-Ql", f" -b {base}/b", "star-core /ram/usr/bin/star2\nExit 0")

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
@@ -39,10 +40,14 @@ def package(data):
         return output.getvalue(), item.offset_data
 
 
-def transport(work, carrier, blob, offset=None, size=None):
+def transport(work, carrier, blob, *, fixture=False, offset=None, size=None):
     # External packages stay opaque to the host. The i386 client checks them.
-    source = work / "deliver.c"
+    source = carrier.with_suffix(".c")
     with source.open("x", encoding="ascii", newline="\n") as stream:
+        if fixture:
+            stream.write("#define DEMO_ROOT 1\n")
+        if blob.startswith(b"\x1f\x8b"):
+            stream.write("#define GZIP_PACKAGE 1\n")
         if offset is not None:
             stream.write(f"#define PAYLOAD_OFFSET {offset}\n#define PAYLOAD_SIZE {size}\n")
         stream.write("static const unsigned char archive[] = {\n")
@@ -61,7 +66,7 @@ def publish(item):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", type=Path, help="wrap a local uncompressed package for put")
+    parser.add_argument("--archive", type=Path, help="wrap a local .pkg.tar or .pkg.tar.gz for put")
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="obj_pmdemo_", dir=BUILD))
@@ -70,8 +75,8 @@ def main():
             parser.error("expected a regular file")
         with args.archive.open("rb") as incoming:
             blob = incoming.read(131073)
-        if not blob or len(blob) > 131072 or len(blob) % 512:
-            parser.error("expected 512-byte tar records up to 128 KiB")
+        if not blob or len(blob) > 131072 or (len(blob) % 512 and not blob.startswith(b"\x1f\x8b")):
+            parser.error("expected tar or gzip data up to 128 KiB")
         carrier = work / "pm_transfer.elf"
         transport(work, carrier, blob)
         publish(carrier)
@@ -82,8 +87,18 @@ def main():
     blob, offset = package(data)
     archive = work / "machine-1.0-1-i386.pkg.tar"
     archive.write_bytes(blob)
-    transport(work, carrier, blob, offset, len(data))
-    for item in payload, archive, carrier:
+    transport(work, carrier, blob, fixture=True, offset=offset, size=len(data))
+    codec = zlib.compressobj(level=9, wbits=31)
+    packed = codec.compress(blob) + codec.flush()
+    compressed = work / (archive.name + ".gz")
+    compressed.write_bytes(packed)
+    # Only gzip bytes are carried to the target. The plain carrier is a
+    # separate verifier that is sent after installation has finished.
+    gz_guest = work / "pm_deliver_gzip.elf"
+    transport(work, gz_guest, packed, fixture=True)
+    if data in gz_guest.read_bytes() or zlib.decompress(packed, 31) != blob:
+        raise ValueError("invalid compressed package fixture")
+    for item in payload, archive, carrier, compressed, gz_guest:
         publish(item)
 
 

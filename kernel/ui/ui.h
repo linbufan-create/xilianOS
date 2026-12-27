@@ -15,7 +15,7 @@ struct desktop {
   enum ui_page resume;
   unsigned resume_scroll;
   const char *resume_message;
-  unsigned choice, graphical;
+  unsigned choice, graphical, hidden;
   unsigned home, volume, index, count, scroll, lines, cropped;
   struct ui_origin windows[3];  // Files (including preview), Notes, System.
   char path[272];

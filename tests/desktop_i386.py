@@ -76,10 +76,15 @@ def test(kernel):
     for letter in "BCD":
         step("append /ram/book " + letter*44, "OK")
     home = gui("gui", "Home Files")
+    no_window = gui("ui desktop", "Home Files")
     gui("ui files", "Volumes /ram")
     gui("ui prev", "Volumes /dev")
     gui("ui open", "Folder 1/2")
     folder = gui("ui next", "Folder 2/2")
+    hide_folder = gui("ui desktop", "Desktop Files")
+    unchanged = [gui(cmd, "Desktop Files") for cmd in
+                 ("ui next", "ui row 1", "ui move 0 14", "ui refresh", "ui status")]
+    show_folder = gui("ui desktop", "Folder 2/2")
     gui("ui system", "System")
     restored_folder = gui("ui files", "Folder 2/2")
     gui("ui back", "Volumes /dev")
@@ -88,13 +93,20 @@ def test(kernel):
     gui("ui move 9 28", "Folder 1/1 @9,28")
     first = gui("ui open", "Preview 1/2 @9,28")
     second = gui("ui next", "Preview 2/2 @9,28")
+    hide_preview = gui("ui desktop", "Desktop Files")
+    show_preview = gui("ui files", "Preview 2/2 @9,28")
     note = gui("ui note Second page", "Notes")
+    hide_note = gui("ui desktop", "Desktop Notes")
+    show_note = gui("ui back", "Notes")
+    gui("ui desktop", "Desktop Notes")
     step("ui toggle", "UI TUI Notes")
     step("ui system", "UI TUI System")
     gui("ui toggle", "System")
+    gui("ui desktop", "Desktop System")
     restored = gui("ui files", "Preview 2/2 @9,28")
     back = gui("ui prev", "Preview 1/2 @9,28")
     gui("ui notes", "Notes")
+    gui("ui desktop", "Desktop Notes")
     gui("ui home", "Home Notes")
     gui("ui files", "Volumes /ram @9,28")
     step("ui exit", "UI Shell")
@@ -109,14 +121,25 @@ def test(kernel):
             raise AssertionError(f"Unexpected visibility at prompt {i}")
     if not 0 < frames[folder][1] < 28800 or frames[restored_folder][1] != 28800:
         raise AssertionError("Expected a partial redraw followed by a full restoration")
-    for a, b in [(folder, restored_folder), (first, back), (second, restored)]:
+    if any(frames[i][1] for i in [no_window, *unchanged]):
+        raise AssertionError("An ignored command repainted the desktop")
+    for a, b in [(home, no_window), (folder, restored_folder), (first, back), (second, restored),
+                 (folder, show_folder), (second, show_preview), (note, show_note),
+                 (hide_folder, hide_preview), *[(hide_folder, i) for i in unchanged]]:
         if frames[a][0] != frames[b][0]:
             raise AssertionError(f"Pixel mismatch at prompts {a} and {b}")
-    if len({frames[i][0] for i in (home, first, second, note, folder)}) != 5:
+    if len({frames[i][0] for i in (home, first, second, note, folder, hide_folder, hide_note)}) != 7:
         raise AssertionError("Expected distinct content across windows and pages")
+    # Hidden apps must leave only the same landscape between the two panels.
+    sky = slice(14*160, 146*160)
+    if (frames[hide_note][0][sky] != frames[hide_folder][0][sky] or
+            frames[hide_note][0][sky] in (frames[home][0][sky], frames[note][0][sky]) or
+            frames[hide_note][0][153*160+155] != 0xbb):
+        raise AssertionError("Show Desktop retained window pixels or lost the tray highlight")
     if frames[note][0][173*160+30] & 15 != 12:
         raise AssertionError("Missing Files resume marker")
     print("Home SHA256", sha256(frames[home][0]).hexdigest())
+    print("Show Desktop SHA256", sha256(frames[hide_preview][0]).hexdigest())
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 

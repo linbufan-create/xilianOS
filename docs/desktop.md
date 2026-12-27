@@ -44,11 +44,12 @@ and accepts the shell commands below.
 | Tab | `ui toggle` | Switch renderers in place |
 | F1 | `ui files` | Resume Files from Notes or System, or show Storage |
 | F2 / F3 | `ui notes` / `ui system` | Switch directly to Notes or System |
+| F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
 | Escape or Backspace | `ui back` | Parent folder or previous view |
-| Home | `ui home` | Workspace |
+| Home | `ui home` | Open the launcher and leave any saved file view |
 | R | `ui refresh` | Re-read the current directory |
 | E | `ui note TEXT` | Replace the volatile note with up to 55 printable ASCII characters |
 | Q | `ui exit` | Return to the shell and restore text colors and cursor |
@@ -97,9 +98,22 @@ See [staging the pacman client](pacman.md) for the corresponding shell commands.
 
 ![System view after staging pacman, replayed from the board drawing buffer](display/pacman-system.png)
 
-The far-right screen button returns to Home. The butterfly opens the
-launcher from an app or the interface selector from Home. Click a launcher
-entry to open it directly. These controls use the existing keyboard commands.
+With an app open, press **F4** or click the screen button at the far right
+of the panel for **Show Desktop**. The window disappears, revealing the
+landscape. The screen button turns mint and a short mint line marks the
+hidden app. Repeat the action, select that app, click **F4 Restore** in
+the top bar, or press Escape or Enter to restore the same window. Files
+keeps its selected row and preview page, even in a moved window.
+
+While the window is hidden, the shell reports `UI GUI Desktop Files [HD]`
+for Files, with the corresponding name for Notes or System. Row clicks,
+drag commands, refresh and navigation keys cannot change the hidden view.
+Tab restores the window in text mode. Selecting a different app switches
+tasks directly. F4 leaves the launcher, TUI and smaller GUI unchanged.
+
+Home and the butterfly open the launcher and end the saved view. From Home,
+the butterfly opens the interface selector. Click a launcher entry to open
+it directly. Older fixed-panel kernels still use the screen button for Home.
 
 Tab preserves the current selection across graphical and text modes.
 The USB mirror accepts clicks on the panel, Tab and Esc.
@@ -204,9 +218,11 @@ python -B tests/desktop_i386.py build/XilianOS.bin
 
 This test replays the kernel's wide output port writes into a packed
 320x180 frame and takes a snapshot at each shell prompt. It compares an
-incremental row selection with a full redraw, switches between Notes,
-System and a moved two-page preview, and checks the resumed pixels and
-panel marker. The model covers software-visible port behavior only.
+incremental row selection with a full redraw and switches between Notes,
+System and a moved two-page preview. It checks that Show Desktop leaves
+the same landscape behind different apps, ignores stale clicks and restores
+the original window pixel for pixel. The model covers software-visible port
+behavior only.
 
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual
 video RAM. RTL replay checks pixel generation up to the scanout. Verifying

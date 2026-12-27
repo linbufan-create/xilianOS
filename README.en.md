@@ -27,7 +27,8 @@ Then enter `pacman -Q`, `pacman -Qq` or `pacman -Ql pacman` at the XilianOS
 prompt. System shows whether the executable is present. The
 [local package walkthrough](docs/pacman.md#local-transactions) installs
 a Linux i386 program with `-U`, invokes its uname syscall and removes it
-with `-R`. Use uncompressed ustar packages with no dependencies. The
+with `-R`. Use dependency-free ustar packages, either raw or gzip-compressed.
+Run `pacman -Qk machine` before removal to check for missing files. The
 database is separate from XPM. There is no repository sync, signature
 verification or support for current Arch Linux binary packages.
 
@@ -40,7 +41,9 @@ the same HD kernel from SPI Flash or an additional SD file. Use the PC keyboard
 over USB serial. Tab switches views without losing the selected file or note.
 While reading a file, switch to Notes with F2 or System with F3. Press
 F1 to return to the same folder, row and preview page. A blue line under
-Files marks a view you can resume from the panel.
+Files marks a view you can resume from the panel. On the wide desktop,
+press F4 or click the far-right panel button to show the desktop. Repeat
+to restore the window at its previous position and reading page.
 In the wide USB viewer, drag a title bar, click a file or scroll the preview.
 For a board already running the desktop, run the following in an interactive
 PowerShell terminal to see C2 video RAM or the wide desktop's drawing buffer on the computer.

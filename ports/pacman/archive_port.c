@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Trusted, uncompressed POSIX ustar only. Validate the complete stream before
+// Trusted POSIX ustar, optionally in one gzip member. Validate the complete stream before
 // returning a single in-memory payload. A tar checksum covers headers, not data.
 #include "archive_port.h"
 #include <fcntl.h>
+#include <stdlib.h>
+#include <tinf.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -132,22 +134,18 @@ static int exact(int fd, void *data, unsigned size) {
   return 0;
 }
 
-static int unpack(int fd, struct pm_archive *out) {
-  struct stat st;
-  if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
-      st.st_size > MAX_ARCHIVE || (st.st_size & (BLOCK - 1))) return -1;
-  unsigned left = (unsigned)st.st_size;
+static int unpack(const unsigned char *tar, unsigned left, struct pm_archive *out) {
+  if (!left || left > MAX_ARCHIVE || (left & (BLOCK-1))) return -1;
   int directory = 0;
-  struct header h;
   while (left >= BLOCK) {
-    if (exact(fd, &h, BLOCK)) return -1;
+    struct header h;
+    memcpy(&h, tar, BLOCK);
+    tar += BLOCK;
     left -= BLOCK;
     if (zeros(&h, BLOCK)) {
-      // Two end records are mandatory. Reject concatenation and trailing data.
-      if (!left || !*out->name || !*out->file) return -1;
-      for (; left; left -= BLOCK)
-        if (exact(fd, &h, BLOCK) || !zeros(&h, BLOCK)) return -1;
-      return read(fd, &h, 1) == 0 ? 0 : -1;
+      // Require at least one more zero block and no trailing data.
+      if (!left || !*out->name || !*out->file || !zeros(tar, left)) return -1;
+      return 0;
     }
     unsigned size, mode;
     if (check(&h, &size, &mode) || size > left) return -1;
@@ -159,8 +157,9 @@ static int unpack(int fd, struct pm_archive *out) {
     if (h.type && h.type != '0') return -1;
     if (!strcmp(h.name, ".PKGINFO")) {
       char text[MAX_METADATA + 1];
-      if (*out->name || size > MAX_METADATA || exact(fd, text, size) ||
-          metadata(text, size, out)) return -1;
+      if (*out->name || size > MAX_METADATA) return -1;
+      memcpy(text, tar, size);
+      if (metadata(text, size, out)) return -1;
     } else {
       if (*out->file || size > sizeof out->data || (mode != 0755 && mode != 0644) ||
           strlen(h.name) >= sizeof out->file || strncmp(h.name, "bin/", 4) ||
@@ -168,13 +167,31 @@ static int unpack(int fd, struct pm_archive *out) {
       strcpy(out->file, h.name);
       out->size = size;
       out->mode = mode;
-      if (exact(fd, out->data, size)) return -1;
+      memcpy(out->data, tar, size);
     }
+    // left is a multiple of BLOCK, so size rounded up still fits.
     unsigned pad = (BLOCK - (size % BLOCK)) % BLOCK;
-    if (exact(fd, &h, pad) || !zeros(&h, pad)) return -1;
+    if (!zeros(tar + size, pad)) return -1;
+    tar += size + pad;
     left -= size + pad;
   }
   return -1;
+}
+
+static int decode(const unsigned char *raw, unsigned n, struct pm_archive *out) {
+  if (n < 2 || raw[0] != 0x1f || raw[1] != 0x8b) return unpack(raw, n, out);
+  if (n < 18) return -1;
+  // ISIZE is untrusted. Use it only within the tar limit, and require tinf
+  // to consume the member exactly and verify the produced length and CRC.
+  const unsigned char *p = raw + n - 4;
+  unsigned size = p[0] | ((unsigned)p[1]<<8) | ((unsigned)p[2]<<16) | ((unsigned)p[3]<<24);
+  if (!size || size > MAX_ARCHIVE || size % BLOCK) return -1;
+  unsigned char *tar = malloc(size);
+  if (!tar) return -1;
+  int rc = tinf_gzip_uncompress(tar, &size, raw, n);
+  if (rc == TINF_OK) rc = unpack(tar, size, out);
+  free(tar);
+  return rc ? -1 : 0;
 }
 
 int pm_read_archive(const char *path, struct pm_archive *out) {
@@ -184,6 +201,13 @@ int pm_read_archive(const char *path, struct pm_archive *out) {
   if (lstat(path, &st) || !S_ISREG(st.st_mode)) return -1;
   int fd = open(path, O_RDONLY);
   if (fd < 0) return -1;
-  int rc = unpack(fd, out);
+  int rc = -1;
+  if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= MAX_ARCHIVE) {
+    unsigned n = (unsigned)st.st_size;
+    unsigned char *raw = malloc(n);
+    unsigned char extra;
+    if (raw && !exact(fd, raw, n) && !read(fd, &extra, 1)) rc = decode(raw, n, out);
+    free(raw);
+  }
   return close(fd) ? -1 : rc;
 }

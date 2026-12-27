@@ -89,7 +89,7 @@ KEYS = {
     "Return": "Enter", "KP_Enter": "Enter", "space": "Spacebar", "Escape": "Escape",
     "BackSpace": "Backspace", "Tab": "Tab", "Home": "Home",
     "KP_1": "1", "KP_2": "2", "KP_3": "3",
-    "F1": "F1", "F2": "F2", "F3": "F3",
+    "F1": "F1", "F2": "F2", "F3": "F3", "F4": "F4",
 }
 
 
@@ -110,6 +110,9 @@ class WideView(NamedTuple):
 
     @classmethod
     def parse(cls, status, ram=None):
+        hidden = re.fullmatch(r"UI GUI Desktop (Files|Notes|System) \[HD\]", status)
+        if hidden:
+            return cls("Desktop", hidden[1], 0, 0, 0, True)
         match = re.fullmatch(
             r"UI GUI (Home (Files|Notes|System|Shell)|Volumes /(?:ram|sd|dev)|"
             r"(?:Folder|Preview) ([0-9]{1,3})/([0-9]{1,3})|Notes|System)"
@@ -135,12 +138,16 @@ class WideView(NamedTuple):
         return cls(page, selected, x, y, rows, fixed)
 
     def title_bar(self, x, y):
-        return self.page != "Home" and 2 <= x-self.x < 180 and 4 <= y-self.y < 17
+        return (self.page not in ("Home", "Desktop") and
+                2 <= x-self.x < 180 and 4 <= y-self.y < 17)
 
     def key(self, x, y):
         if 213 <= x <= 261 and 0 <= y <= 13:
             return "Tab"
-        if self.page != "Home" and 180 <= x-self.x <= 200 and 4 <= y-self.y <= 16:
+        if self.page == "Desktop" and 142 <= x < 202 and 0 <= y <= 13:
+            return "F4"
+        if (self.page not in ("Home", "Desktop") and
+                180 <= x-self.x <= 200 and 4 <= y-self.y <= 16):
             return "Escape"
         if self.panel:
             if self.page == "Home" and 12 <= x < 146:
@@ -156,7 +163,7 @@ class WideView(NamedTuple):
                 if 266 <= x < 304:
                     return "F3"
                 if 306 <= x < 318:
-                    return "Home"
+                    return "Home" if self.page == "Home" else "SHOW"
         elif 150 <= y <= 170:
             left = 90
             for app, key in (("Files", "F1"), ("Notes", "F2"), ("System", "F3"), ("Shell", "Q")):

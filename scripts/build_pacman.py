@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from prepare_pacman import BUILD, prepare
+import prepare_tinf
 
 ROOT = BUILD.parent
 PORT = ROOT / "ports/pacman"
@@ -27,6 +28,13 @@ def link_command():
             "-flavor", "gnu"]
 
 
+def archive_units():
+    source = prepare_tinf.prepare()
+    return [(PORT / "archive_port.c", [source])] + [
+        (source / filename, []) for filename in ("crc32.c", "tinfgzip.c", "tinflate.c")
+    ]
+
+
 def build(archive=None):
     src = prepare(archive)
     objects = Path(tempfile.mkdtemp(prefix="obj_pacman_", dir=BUILD))
@@ -39,8 +47,8 @@ def build(archive=None):
     alpm, cli = src / "lib/libalpm", src / "src/pacman"
     units = [(p, [alpm]) for p in alpm_port.prepare(src, backend)]
     units += [(p, [cli, alpm]) for p in frontend_port.prepare(src, frontend)]
-    units += [(PORT / name, []) for name in ("entry.s", "getopt.c", "strings.c", "posix.c",
-                                             "archive_port.c")]
+    units += [(PORT / name, []) for name in ("entry.s", "getopt.c", "strings.c", "posix.c")]
+    units += archive_units()
     units.append((PORT / "transaction.c", [alpm]))
     units += [(ROOT / "libc" / (name + ".c"), []) for name in
               ("start", "string", "heap", "files", "stdio", "format")]

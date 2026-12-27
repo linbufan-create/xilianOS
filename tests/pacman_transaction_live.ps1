@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Use a fresh isolated -r root on an idle, already staged XilianOS session.
 # No reboot, persistent storage operation, cwd change or resident replacement.
-param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port)
+param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $boot = "$root/scripts/boot.ps1"
 $pm = "$root/build/pacman.elf"
-$carrier = "$root/build/pm_deliver.elf"
+$verifier = "$root/build/pm_deliver.elf"
+$carrier = if ($Gzip) { "$root/build/pm_deliver_gzip.elf" } else { $verifier }
 $token = [guid]::NewGuid().ToString('N').Substring(0,8)
 $base = "/ram/t$token"
 $homeView = 'UI GUI Home Files [HD]'
@@ -45,7 +46,7 @@ if ($LASTEXITCODE) { throw 'Demo build failed' }
 & python -B "$root/scripts/build_pacman.py"
 if ($LASTEXITCODE) { throw 'Pacman build failed' }
 $hashes = @{}
-foreach ($file in $pm, $carrier) {
+foreach ($file in @($pm, $carrier, $verifier) | Select-Object -Unique) {
   $hashes[$file] = (Get-FileHash -LiteralPath $file).Hash
   Write-Output "$file SHA256 $($hashes[$file])"
 }
@@ -65,7 +66,9 @@ try {
   Test-XosGuest $pm $add "error: '$base/a': duplicate target`r`nExit 1"
   Test-XosGuest $pm "-Q -r $base" "machine 1.0-1`r`nExit 0"
   Test-XosGuest $pm "-Ql -r $base machine" "machine $base/bin/machine`r`nExit 0"
-  Test-XosGuest $carrier "check $token" "Payload verified`r`nExit 0"
+  Test-XosGuest $verifier "check $token" "Payload verified`r`nExit 0"
+  Test-XosGuest $pm "-Qk -r $base machine" "machine: 1 total file, 0 missing files`r`nExit 0"
+  Test-XosGuest $pm "-Qqk -r $base machine" "Exit 0"
   Test-XosShell "linux $base/bin/machine -m" @('i386','Exit 0')
   Test-XosGuest $pm $remove "removed machine 1.0-1`r`nExit 0"
   $installed = $false
@@ -79,7 +82,7 @@ try {
   try {
     # Only act on state this run created and positively acknowledged.
     if ($installed) {
-      Test-XosGuest $carrier "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $verifier "check $token" "Payload verified`r`nExit 0"
       Test-XosGuest $pm $remove "removed machine 1.0-1`r`nExit 0"
     }
     if ($created) { Test-XosGuest $carrier "clean $token" "Fixture removed`r`nExit 0" }
@@ -88,4 +91,5 @@ try {
     Test-XosShell 'ui status' @($status[1])
   }
 }
+if ($Gzip) { Write-Output 'XILIANOS LIVE PACMAN GZIP PASS' }
 Write-Output 'XILIANOS LIVE PACMAN TRANSACTION PASS'

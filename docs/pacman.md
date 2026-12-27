@@ -4,8 +4,8 @@ XilianOS runs a **local port of pacman 3.5.4** as a static i386 Linux
 executable. It uses the upstream query, upgrade and removal frontends and
 libalpm's local database and transaction state machine. The source comes from the
 [Arch release archive](https://sources.archlinux.org/other/pacman/pacman-3.5.4.tar.gz).
-Use trusted, dependency-free, uncompressed packages and a small private
-database. There is no network sync, signature check, decompression or
+Use trusted, dependency-free ustar packages (raw or gzip) and a small private
+database. There is no network sync, signature check, xz or zstd support, or
 compatibility with current Arch repository binaries. The guest and kernel
 share privileges. A package can contain executable code.
 
@@ -73,6 +73,11 @@ pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_deliver.elf 
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 ```
 
+For gzip, substitute `build/pm_deliver_gzip.elf` above and
+`/ram/local.pkg.tar.gz` in the install command below. This transport
+carries only compressed package bytes. The i386 pacman executable on the
+board decompresses them and validates the archive before installation.
+
 At the board prompt use a fresh package name and path. The second install
 of the same name would fail without overwriting the existing file.
 
@@ -80,6 +85,7 @@ of the same name would fail without overwriting the existing file.
 pacman -U --noconfirm /ram/local.pkg.tar
 pacman -Q machine
 pacman -Ql machine
+pacman -Qk machine
 linux /ram/bin/machine -m
 pacman -R --noconfirm machine
 pacman -Q machine
@@ -90,6 +96,8 @@ The final lookup should return 1. The original tar stays in RAMFS. To send
 a different package, first move to a fresh session or explicitly remove only
 your own previous archive. To transfer an existing, trusted archive instead
 of the demo, these commands wrap its bytes without extracting it on the PC.
+The `--archive` option accepts either format. The guest selects the filename
+from the gzip magic bytes and refuses to overwrite an existing archive.
 
 ```powershell
 python -B scripts/pacman_demo.py --archive path/to/program.pkg.tar
@@ -104,8 +112,12 @@ The isolated live test below exercises this route.
 
 ### Supported format and safeguards
 
-- The [archive reader](../ports/pacman/archive_port.c) accepts at most 128 KiB
-  of uncompressed POSIX ustar. Include one `.PKGINFO` up to 2048 bytes, an
+- The [archive reader](../ports/pacman/archive_port.c) accepts POSIX ustar
+  or one gzip member containing it. Both the input and the expanded tar
+  must fit in 128 KiB. The client checks the header, optional header CRC,
+  end of the DEFLATE stream, expanded size and CRC32. It rejects trailing
+  data and concatenated gzip members. CRC32 does not prove authenticity.
+- Include one `.PKGINFO` up to 2048 bytes, an
   optional `bin/` directory and one nonempty `bin/NAME` regular file up to
   64 KiB, with mode 0755 or 0644. Use `pkgname = machine`, `pkgver = 1.0-1`
   and `arch = i386` or `arch = any`. Names start with an ASCII letter or
@@ -130,13 +142,18 @@ The isolated live test below exercises this route.
 ## Query semantics
 
 - Use options before targets. Short options can be combined. The long forms
-  `--query`, `--quiet`, `--list`, `--config`, `--dbpath` and `--root` are
+  `--query`, `--quiet`, `--list`, `--check`, `--config`, `--dbpath` and `--root` are
   available. The i386 port accepts exact names and does not permute argv.
 - The default root is `/ram/`, the default database is `/ram/db/` and the
   configuration is `/ram/pm.conf`. The one supported section is `[options]`
   with an optional `DBPath` directive. An explicit `-b` overrides it. With
   `-r` and no database override, the database defaults to `ROOT/db/`.
   Mutations require this layout even with an explicit override. Use absolute paths.
+- `pacman -Qk machine` checks for the existence of each recorded path under
+  the chosen root and prints a summary. `pacman -Qqk` lists only missing
+  paths with the package name. A missing file makes the query return 1.
+  These checks do not compare bytes, permissions or timestamps. A modified
+  file can pass `-Qk` and still block removal.
 - The 3.5 local backend obtains names and versions from package directories
   and reads the `%FILES%` section on demand. Listing installed paths reports
   database metadata. It does not check each file's existence or integrity.
@@ -148,8 +165,18 @@ The isolated live test below exercises this route.
 
 Use Python 3.9+, PowerShell 7.2+, Clang, LLD (or the Windows Rust toolchain's
 rust-lld) and an ELF-capable GNU objdump. Only the initial source fetch needs
-network access. For offline use pass `--archive PATH` to the Python builder
-or keep the verified tarball under `build/`.
+network access. For offline use cache both `build/pacman-3.5.4.tar.gz` and
+`build/tinf-1.2.1.tar.gz`. The builder's `--archive PATH` option changes
+the location of the pacman source archive only.
+
+The [tinf preparation step](../scripts/prepare_tinf.py) fetches Joergen
+Ibsen's [tinf 1.2.1](https://github.com/jibsen/tinf/tree/9929246b87f0946b124cfa2a89894b8943b0b072)
+from its pinned GitHub commit. The tarball must be 30,374 bytes with SHA-256
+`7bd54db053e9cd9290cd28a6a4250ea8d4cc3f2e2598da29387e4ea2b956f2e3`.
+Each build copies the required files and zlib license to a private
+`build/obj_tinf_*/` directory. The generated C replaces hosted assertions
+with runtime checks, makes length comparisons explicit and requires the
+decoder to consume all compressed bytes. Copyright notices remain intact.
 
 ```powershell
 python -B scripts/build_pacman.py
@@ -192,6 +219,7 @@ The offline kernel tests require Unicorn and a full `build/XilianOS.bin`.
 ```powershell
 python -B scripts/pacman_demo.py
 python -B scripts/pacman_demo.py --archive build/machine-1.0-1-i386.pkg.tar
+python -B tests/prepare_tinf.py -v
 python -B tests/pacman_archive.py
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_dbops_wsl.py -v
@@ -203,12 +231,14 @@ pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Gzip
 ```
 
 The `-Resident` check uses the shell command and absolute ELF path with
 no transfer. The default live test sends the same verified ELF for each query. A separate guest
 creates two local databases below a fresh random RAMFS path. The test checks
-sorting, quiet and named queries, file lists, an absent package, the dbpath
+sorting, quiet and named queries, file lists, missing paths under a private
+root, an absent package, the dbpath
 override and collision refusal. It checks the fixture contents before cleanup
 and restores the initial idle shell or HD home view. It never installs the
 bootstrap or deletes an existing user database. The offline staging test
@@ -218,11 +248,12 @@ The [live transaction test](../tests/pacman_transaction_live.ps1) needs an
 idle shell or HD Files home and the default `[options]` config. Each
 operation transfers the newly built client. A random exclusive RAMFS root
 keeps the test package, executable and database separate from the existing
-session. It checks duplicate refusal, fresh queries, exact installed bytes,
-the installed uname program, removal and empty directories. It restores
+session. Use `-Gzip` to exercise decompression. Both variants check duplicate
+refusal, fresh queries, exact installed bytes, `-Qk`, `-Qqk`, execution of the
+installed uname program, removal and empty directories. It restores
 the starting view. The [kernel test](../tests/pacman_transaction.py) also
 exercises the resident command, metadata allocation failure, a busy database
-directory and a modified payload. Neither test updates boot media.
+directory, corrupt gzip data and a modified payload. Neither test updates boot media.
 
 ## Version comparison utility
 
@@ -260,7 +291,7 @@ The [i386 entry](../ports/pacman/entry.s) passes argc and argv from the
 Linux initial stack to main. The build uses the project libc with INT 80h
 for output, heap growth and exit. The port adds C-locale character tests,
 `strdup` and `strrchr`. Archive types are opaque declarations required by
-upstream headers. No archive library or decompressor is linked.
+upstream headers. The standalone `vercmp` executable omits archive and gzip code.
 
 ### Run vercmp on the board
 

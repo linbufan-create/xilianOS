@@ -188,7 +188,8 @@ static void task_button(const struct desktop *d, unsigned i) {
   panel(x,TASK_Y,TASK_W,TASK_H,selected ? HILL : PANEL);
   app_icon(x+2,TASK_Y+5,i);
   text(x+19,TASK_Y+8,selected ? SNOW : PAPER,ui_apps[i],6);
-  if (selected) box(x+6,TASK_Y+21,TASK_W-12,2,running ? JADE : PINK);
+  if (selected && d->hidden) box(x+21,TASK_Y+21,14,2,JADE);
+  else if (selected) box(x+6,TASK_Y+21,TASK_W-12,2,running ? JADE : PINK);
   else if (!i && d->resume != HOME) box(x+21,TASK_Y+21,14,2,SKY);
 }
 
@@ -216,7 +217,7 @@ static void taskbar(const struct desktop *d) {
     text(283+3*digits,165,JADE,"%",1);
   }
   // Show desktop button at the outside edge of the panel.
-  panel(306,TASK_Y,12,TASK_H,RIM);
+  panel(306,TASK_Y,12,TASK_H,d->hidden ? JADE : RIM);
   box(308,160,8,6,PAPER);
   box(309,161,6,4,VIOLET);
   box(310,167,4,1,PAPER);
@@ -365,13 +366,14 @@ int ui_wide(const struct desktop *d) {
   box(0,0,WIDTH,14,DARK);
   star(9,7,PINK);
   text(18,4,SNOW,"XilianOS",8);
-  text(78,4,ICE,d->page == HOME ? "Desktop" : ui_apps[d->home],7);
-  text(142,4,PINK,"Cyrene",6);
+  text(78,4,ICE,d->page == HOME || d->hidden ? "Desktop" : ui_apps[d->home],7);
+  if (d->hidden) text(142,4,JADE,"F4 Restore",10);
+  else text(142,4,PINK,"Cyrene",6);
   text(213,4,PAPER,"Tab  TUI",8);
   text(274,4,JADE,"1080p",5);
   star(310,7,JADE);
   if (d->page == HOME) launcher(d);
-  else window(d);
+  else if (!d->hidden) window(d);
   taskbar(d);
   tn20_out(CONTROL,2);
   for (unsigned i = 0; i < sizeof canvas; ++i) tn20_out(DATA,canvas[i]);

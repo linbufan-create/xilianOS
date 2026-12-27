@@ -89,6 +89,7 @@ static void graphics(void) {
   assert(video_showing() && video_bytes >= FB_SIZE);
   for (unsigned i = 0; i < 4; ++i) compare_move("ui next",1);
   key("ui open");
+  ignored("ui desktop");
   ignored("ui move 0 14");
   ignored("ui row 3");
   for (unsigned i = 0; i < 3; ++i) compare_move("ui prev",1);
@@ -209,6 +210,7 @@ static void drag(const char *action, unsigned x, unsigned y) {
 static void wide_windows(void) {
   static uint8_t files[sizeof wide_frame], notes[sizeof wide_frame], system[sizeof wide_frame];
   key("ui home");
+  ignored("ui desktop");
   ignored("ui move 0 14");
   ignored("ui row 3");
   key("ui files");
@@ -239,6 +241,7 @@ static void wide_windows(void) {
   key("ui files");
   assert(!memcmp(files,wide_frame,sizeof files));
   key("ui toggle");
+  ignored("ui desktop");
   ignored("ui row 3");
   ignored("ui move 5 17");
   check(30,6,"Storage");
@@ -278,6 +281,7 @@ static void wide_windows(void) {
   key("ui move 21 24");
   assert(serial_bytes - before == strlen("UI GUI Volumes /ram [HD]\r\n"));
   key("ui exit");
+  ignored("ui desktop");
   ignored("ui row 1");
   ignored("ui move 1 16");
   key("gui");
@@ -285,10 +289,33 @@ static void wide_windows(void) {
   assert(memcmp(system,wide_frame,sizeof system));
 }
 
+// Show Desktop leaves the landscape, the selected app and the tray on screen.
+// The underlying window must not accept an old click or a navigation key.
+static void show_desktop(unsigned app, const char *restore) {
+  static uint8_t saved[sizeof wide_frame];
+  memcpy(saved,wide_frame,sizeof saved);
+  key("ui desktop");
+  assert(video_wide_showing() && !cursor_on);
+  assert(memcmp(saved+14*160,wide_frame+14*160,(146-14)*160));
+  assert(color_at(wide_frame,311,153) == 11);
+  assert(color_at(wide_frame,38+58*app,173) == 3);
+  assert(color_at(wide_frame,60+58*app,173) == 11);
+  ignored("ui move 7 21");
+  ignored("ui row 1");
+  ignored("ui prev");
+  ignored("ui next");
+  ignored("ui refresh");
+  ignored("ui status");
+  ignored("ui dump");
+  key(restore);
+  assert(video_wide_showing() && !memcmp(saved,wide_frame,sizeof saved));
+}
+
 static void switch_tasks(void) {
   static uint8_t saved[sizeof wide_frame];
   file("/ram/pages.txt","Page one\n2\n3\n4\n5\n6\n7\nPage two\n9");
   key("ui files");
+  show_desktop(0,"ui back");
   key("ui move 9 28");
   key("ui row 1");
   key("ui row 1");
@@ -297,12 +324,18 @@ static void switch_tasks(void) {
   check(30,6,"pages.txt");
   check(30,9,"Page two");
   key("gui");
+  show_desktop(0,"ui desktop");
+  show_desktop(0,"ui files");
   memcpy(saved,wide_frame,sizeof saved);
+  key("ui desktop");
   key("ui note Page two needs review");
   check_panel(1,0);
+  show_desktop(1,"ui open");
   assert(color_at(wide_frame,60,173) == 12);
+  key("ui desktop");
   key("ui system");
   check_panel(2,0);
+  show_desktop(2,"ui system");
   assert(color_at(wide_frame,60,173) == 12);
   key("ui notes");
   key("ui files");
@@ -317,6 +350,7 @@ static void switch_tasks(void) {
   key("ui back");
   key("gui");
   for (unsigned i = 0; i < UI_ROWS; ++i) key("ui next");
+  show_desktop(0,"ui desktop");
   memcpy(saved,wide_frame,sizeof saved);
   key("ui system");
   key("ui files");
@@ -328,6 +362,7 @@ static void switch_tasks(void) {
   for (unsigned i = 0; i < sizeof reset / sizeof *reset; ++i) {
     key("ui notes");
     assert(color_at(wide_frame,60,173) == 12);
+    key("ui desktop");
     key(reset[i]);
     key("tui");
     key("ui files");

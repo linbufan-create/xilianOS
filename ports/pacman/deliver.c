@@ -3,7 +3,13 @@
 // ELF invocation. Test roots and end-user package files are exclusive creates.
 #include "tools/tool.h"
 
-#ifdef PAYLOAD_OFFSET
+#ifdef GZIP_PACKAGE
+#define INBOX "/ram/local.pkg.tar.gz"
+#else
+#define INBOX "/ram/local.pkg.tar"
+#endif
+
+#ifdef DEMO_ROOT
 static char path[64] = "/ram/t00000000";
 static const char *const dirs[] = {"", "/bin", "/db", "/db/local"};
 #endif
@@ -36,7 +42,7 @@ static int deliver(const char *file) {
   return 0;
 }
 
-#ifdef PAYLOAD_OFFSET
+#ifdef DEMO_ROOT
 static int check(const char *file, const unsigned char *data, unsigned size) {
   int fd = call(OPEN, PTR(file), 0, 0);
   if (fd < 0) return 0;
@@ -62,11 +68,11 @@ static int undo(unsigned n) {
 
 int tool_main(int argc, char **argv) {
   if (argc == 2 && equal(argv[1], "put")) {
-    if (!deliver("/ram/local.pkg.tar")) return error("Package transfer refused\n", 1);
-    out("Saved /ram/local.pkg.tar\n");
+    if (!deliver(INBOX)) return error("Package transfer refused\n", 1);
+    out("Saved " INBOX "\n");
     return 0;
   }
-#ifndef PAYLOAD_OFFSET
+#ifndef DEMO_ROOT
   return 2;
 #else
   if (argc != 3) return 2;
@@ -90,10 +96,12 @@ int tool_main(int argc, char **argv) {
       return error("Fixture refused\n", 1);
     }
     out("Archive ready\n");
+#ifdef PAYLOAD_OFFSET
   } else if (equal(argv[1], "check")) {
     suffix("/bin/machine");
     if (!check(path, archive + PAYLOAD_OFFSET, PAYLOAD_SIZE)) return 1;
     out("Payload verified\n");
+#endif
   } else if (equal(argv[1], "clean")) {
     suffix("/a");
     if (!check(path, archive, sizeof archive) || call(UNLINK, PTR(path), 0, 0) ||

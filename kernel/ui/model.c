@@ -116,6 +116,7 @@ static void folder(void) {
 
 static void workspace(void) {
   d.page = d.resume = HOME;
+  d.hidden = 0;
   d.message = 0;
 }
 
@@ -173,6 +174,7 @@ static void notes(void) {
 // wrapped text and scroll position, so restore those from the cached bytes.
 // Direct task switches never reopen the file or keep a descriptor alive.
 static void activate(unsigned app) {
+  d.hidden = 0;
   if (app && (d.page == BROWSE || d.page == PREVIEW)) {
     d.resume = d.page;
     d.resume_scroll = d.scroll;
@@ -217,6 +219,12 @@ int ui_active(void) { return active; }
 static void status(void) {
   static const char *const pages[] = {"Home", "Volumes", "Folder", "Preview", "Notes", "System"};
   if (!active) { con_puts("UI Shell\r\n"); return; }
+  if (d.hidden) {
+    con_puts("UI GUI Desktop ");
+    con_puts(ui_apps[d.home]);
+    con_puts(" [HD]\r\n");
+    return;
+  }
   if (d.page == CHOOSE) {
     static const char *const choices[] = {"TUI", "GUI", "Shell"};
     con_puts("UI Menu ");
@@ -315,11 +323,14 @@ static int coordinate(const char **p, unsigned limit, unsigned *value) {
   return 1;
 }
 
+static int wide_app(void) {
+  return active && d.graphical && d.page != HOME && d.page != CHOOSE && video_wide_showing();
+}
+
 // No state changes for malformed input, hidden rows or actions arriving
 // outside a visible HD window. Row numbers are relative to the drawn page.
 static int window_action(const char *a) {
-  if (!active || !d.graphical || d.page == HOME || d.page == CHOOSE ||
-      !video_wide_showing()) return 0;
+  if (d.hidden || !wide_app()) return 0;
   if (*a == 'm') {
     unsigned x, y;
     if (a[4] != ' ') return 0;
@@ -361,6 +372,16 @@ int ui_command(const char *line, char *note) {
   const char *a = line + 2;
   while (*a == ' ') ++a;
   if (same(a, "status")) { status(); return 1; }
+  // Show Desktop hides the window without entering the launcher or changing
+  // its selection. The hidden view has no live rows or scroll targets.
+  if (same(a, "desktop")) {
+    if (wide_app()) {
+      d.hidden = !d.hidden;
+      draw();
+    }
+    status();
+    return 1;
+  }
   if (verb(a,"move") || verb(a,"row")) {
     if (a == line+3 && window_action(a)) draw();
     status();
@@ -380,14 +401,21 @@ int ui_command(const char *line, char *note) {
     begin(note);
     if (d.page == CHOOSE) { d.page = HOME; d.graphical = 0; }
     d.graphical = same(a, "toggle") ? !d.graphical : *a == 'g';
+    if (!d.graphical) d.hidden = 0;
   } else if (same(a, "files") || same(a, "notes") || same(a, "system")) {
     begin(note);
-    activate(*a == 'f' ? 0 : *a == 'n' ? 1 : 2);
+    unsigned app = *a == 'f' ? 0 : *a == 'n' ? 1 : 2;
+    if (d.hidden && d.home == app) d.hidden = 0;
+    else activate(app);
   } else if (same(a, "home")) {
     begin(note);
     workspace();
   } else if (!active) { con_puts("Start with ui\r\n"); return 1; }
-  else if (same(a, "next") || same(a, "prev")) {
+  else if (d.hidden && (same(a,"open") || same(a,"back"))) d.hidden = 0;
+  else if (d.hidden && (same(a,"prev") || same(a,"next") || same(a,"refresh"))) {
+    status();
+    return 1;
+  } else if (same(a, "next") || same(a, "prev")) {
     unsigned old = d.page == HOME ? d.home : d.page == VOLUMES ? d.volume : d.index;
     move(*a == 'n');
     if (d.graphical && d.page != CHOOSE && ui_gui_move(&d, old)) {
@@ -407,7 +435,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

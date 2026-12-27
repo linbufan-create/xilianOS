@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Exercise the standalone Linux i386 archive reader via WSL with Python tarfile."""
+"""Exercise the standalone Linux i386 archive reader via WSL with tarfile and zlib."""
 from io import BytesIO
 import os
 from pathlib import Path
@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from build_pacman import compile_guest
+from build_pacman import archive_units, compile_guest
 
 # One process for all archives, to check field reset on repeated calls.
 PROBE = r"""
@@ -41,9 +42,9 @@ int main(int argc, char **argv) {
 def compile_probe(out):
     port = ROOT / "ports/pacman"
     (out / "probe.c").write_text(PROBE, encoding="ascii")
-    units = [out / "probe.c", port / "entry.s", port / "archive_port.c", port / "posix.c"]
-    units += [ROOT / f"libc/{f}.c" for f in ("start", "string", "files", "stdio", "format")]
-    return compile_guest(out, [(unit, []) for unit in units])
+    units = [out / "probe.c", port / "entry.s", port / "posix.c"]
+    units += [ROOT / f"libc/{f}.c" for f in ("start", "string", "heap", "files", "stdio", "format")]
+    return compile_guest(out, [(unit, []) for unit in units] + archive_units())
 
 
 INFO = b"# test\npkgname = star-tool\npkgver = 1.2-3\narch = i386\n"
@@ -71,6 +72,83 @@ def change_header(raw, offset, field):
     header[148:156] = b" " * 8
     header[148:156] = b"%06o\0 " % sum(header)
     return bytes(header) + raw[512:]
+
+
+def member(data, level=9, strategy=zlib.Z_DEFAULT_STRATEGY):
+    codec = zlib.compressobj(level=level, wbits=31, strategy=strategy)
+    return codec.compress(data) + codec.flush()
+
+
+def metadata(stream, flags, fields=b""):
+    # RFC 1952 section 2.3.1. FHCRC uses the low 16 bits of the header CRC32.
+    header = stream[:3] + bytes([flags]) + stream[4:10] + fields
+    if flags & 2:
+        header += (zlib.crc32(header) & 0xffff).to_bytes(2, "little")
+    tagged = header + stream[10:]
+    if zlib.decompress(tagged, 31) != zlib.decompress(stream, 31):
+        raise AssertionError("gzip fixture changed its payload")
+    return tagged
+
+
+def gzip_cases(base, valid, invalid):
+    stored = member(base, level=0)
+    fixed = member(base, strategy=zlib.Z_FIXED)
+    dynamic = member(base)
+    for kind, blob in enumerate((stored, fixed, dynamic)):
+        # Assert actual BTYPE bits so a compressor heuristic cannot silently
+        # turn the dynamic Huffman test into a second fixed Huffman test.
+        if blob[3] or ((blob[10] >> 1) & 3) != kind:
+            raise AssertionError(f"unexpected gzip fixture for BTYPE {kind}")
+        yield f"gzip BTYPE {kind}", blob, valid
+
+    extra = b"\x08\x00XL\x04\x00test"
+    name, comment = b"demo.pkg.tar\0", b"XilianOS\0"
+    for flag, field in ((1, b""), (2, b""), (4, extra), (8, name), (16, comment)):
+        yield f"gzip flag {flag}", metadata(dynamic, flag, field), valid
+    tagged = metadata(dynamic, 31, extra + name + comment)
+    yield "gzip all flags", tagged, valid
+    # An exact size limit and one byte over, with independently valid streams.
+    padded = member(base.ljust(131072 - 512, b"\0"), level=0)
+    fill = b"x" * (131072 - len(padded) - 1)
+    yield "gzip max input", metadata(padded, 16, fill + b"\0"), valid
+    yield "gzip oversized input", metadata(padded, 16, fill + b"x\0"), invalid
+    yield "gzip max output", member(base.ljust(131072, b"\0")), valid
+    yield "gzip oversized output", member(base.ljust(131584, b"\0")), invalid
+    data = bytes(range(256)) * 256
+    large = package(META, ("bin/x", data, 0o644))
+    for level in (0, 9):
+        yield f"gzip 64 KiB level {level}", member(large, level), (
+            b"star-tool 1.2-3 bin/x 420 65536\n" + data)
+
+    yield "empty input", b"", invalid
+    yield "gzip empty output", member(b""), invalid
+    yield "gzip concatenated", dynamic + fixed, invalid
+    yield "gzip trailing byte", dynamic + b"\0", invalid
+    yield "gzip trailing deflate byte", dynamic[:-8] + b"\0" + dynamic[-8:], invalid
+    for n in (2, 9, 10, 17, len(dynamic) - 1):
+        yield f"gzip truncated {n}", dynamic[:n], invalid
+    for case, blob, offset in (("magic", dynamic, 1), ("method", dynamic, 2),
+                               ("header CRC", tagged, 4), ("CRC32", dynamic, -8),
+                               ("ISIZE", dynamic, -4), ("stored NLEN", stored, 13)):
+        bad = bytearray(blob)
+        bad[offset] ^= 1
+        yield "gzip " + case, bytes(bad), invalid
+    # Force the inflater to see a smaller or larger output bound while ISIZE
+    # still passes the initial alignment and range checks.
+    for claimed in (len(base) - 512, len(base) + 512, 0xfffffe00):
+        yield f"gzip ISIZE {claimed}", dynamic[:-4] + claimed.to_bytes(4, "little"), invalid
+    for flag in (32, 64, 128):
+        yield f"gzip reserved {flag}", dynamic[:3] + bytes([flag]) + dynamic[4:], invalid
+    for flag, tail in ((4, b"\xff\xff"), (8, b"missing"), (16, b"missing")):
+        yield f"gzip unterminated {flag}", dynamic[:3] + bytes([flag]) + dynamic[4:10] + (
+            tail + b"!" * 16 + dynamic[-8:]), invalid
+    for case, body in (("reserved block", b"\x07"), ("bad dynamic tree", b"\x05\xff\xff"),
+                       ("missing block", b""), ("truncated stream", dynamic[10:-10])):
+        yield "gzip " + case, dynamic[:10] + body + dynamic[-8:], invalid
+    yield "gzip bad tar checksum", member(b"P" + base[1:]), invalid
+    yield "gzip tar traversal", member(package(META, ("bin/../x", b"x"))), invalid
+    yield "gzip incomplete tar", member(base[:2560]), invalid
+    yield "gzip reused decoder", dynamic, valid
 
 
 def cases():
@@ -122,6 +200,7 @@ def cases():
     yield "partial block", base[:-1], invalid
     yield "truncated", base[:1536], invalid
     yield "reuse", base, valid
+    yield from gzip_cases(base, valid, invalid)
 
 
 def main():
@@ -131,7 +210,7 @@ def main():
         image = compile_probe(out)
         files, checks = [], []
         for i, (case, blob, expected) in enumerate(cases()):
-            name = f"{i}.pkg.tar"
+            name = f"{i}.pkg.tar" + (".gz" if blob.startswith(b"\x1f\x8b") else "")
             (out / name).write_bytes(blob)
             files.append(name)
             checks.append((case, expected))

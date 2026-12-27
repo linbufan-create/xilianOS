@@ -10,6 +10,10 @@ kernel = Path(sys.argv[1] if len(sys.argv) > 1 else IMAGE).read_bytes()
 pm = IMAGE.with_name("pacman.elf").read_bytes()
 bootstrap = IMAGE.with_name("pacman_bootstrap.elf").read_bytes()
 carrier = IMAGE.with_name("pm_deliver.elf").read_bytes()
+compressed = IMAGE.with_name("pm_deliver_gzip.elf").read_bytes()
+gzip = IMAGE.with_name("machine-1.0-1-i386.pkg.tar.gz").read_bytes()
+if compressed.count(gzip) != 1 or IMAGE.with_name("machine.elf").read_bytes() in compressed:
+    raise AssertionError("Expected only the compressed package in the gzip transport")
 external = IMAGE.with_name("pm_transfer.elf").read_bytes()
 if external.count(IMAGE.with_name("machine-1.0-1-i386.pkg.tar").read_bytes()) != 1:
     raise AssertionError("Wrap the same demo archive with --archive before testing")
@@ -31,21 +35,50 @@ def run():
 
 token = "157a92a0"
 base = "/ram/t" + token
+for transfer_guest in (carrier, compressed):
+    send(bootstrap, "", "pacman 3.5.4-1 staged in RAMFS\nExit 0")
+    send(transfer_guest, "init " + token, "Archive ready\nExit 0")
+    send(transfer_guest, "init " + token, "Fixture refused\nExit 1")
+    install = f"-U --noconfirm -r {base} {base}/a"
+    send(pm, install, "installed machine 1.0-1\nExit 0")
+    send(pm, install, f"error: '{base}/a': duplicate target\nExit 1")
+    send(pm, f"-Q -r {base}", "machine 1.0-1\nExit 0")
+    send(pm, f"-Ql -r {base} machine", f"machine {base}/bin/machine\nExit 0")
+    send(pm, f"-Qk -r {base} machine", "machine: 1 total file, 0 missing files\nExit 0")
+    send(pm, f"-Qqk -r {base} machine", "Exit 0")
+    send(carrier, "check " + token, "Payload verified\nExit 0")
+    cases.append((f"linux {base}/bin/machine -m", "i386\r\nExit 0"))
+    send(pm, f"-R --noconfirm -r {base} machine", "removed machine 1.0-1\nExit 0")
+    send(pm, f"-Q -r {base} machine", 'error: package "machine" not found\nExit 1')
+    cases.extend([(f"ls {base}/bin", "(empty)"), (f"ls {base}/db/local", "(empty)")])
+    send(transfer_guest, "clean " + token, "Fixture removed\nExit 0")
+    cases.extend([(f"ls {base}", "Not found"), ("pacman -Q", "pacman 3.5.4-1\r\nExit 0")])
+    run()
+
+# Flip only the first byte of the gzip CRC. The UART checksum still matches
+# the transferred ELF. The guest must reject the package before writing a file.
+invalid = compressed.replace(gzip, gzip[:-8] + bytes([gzip[-8] ^ 1]) + gzip[-7:])
 send(bootstrap, "", "pacman 3.5.4-1 staged in RAMFS\nExit 0")
-send(carrier, "init " + token, "Archive ready\nExit 0")
-send(carrier, "init " + token, "Fixture refused\nExit 1")
-install = f"-U --noconfirm -r {base} {base}/a"
-send(pm, install, "installed machine 1.0-1\nExit 0")
-send(pm, install, f"error: '{base}/a': duplicate target\nExit 1")
-send(pm, f"-Q -r {base}", "machine 1.0-1\nExit 0")
-send(pm, f"-Ql -r {base} machine", f"machine {base}/bin/machine\nExit 0")
-send(carrier, "check " + token, "Payload verified\nExit 0")
-cases.append((f"linux {base}/bin/machine -m", "i386\r\nExit 0"))
-send(pm, f"-R --noconfirm -r {base} machine", "removed machine 1.0-1\nExit 0")
-send(pm, f"-Q -r {base} machine", 'error: package "machine" not found\nExit 1')
-cases.extend([(f"ls {base}/bin", "(empty)"), (f"ls {base}/db/local", "(empty)")])
-send(carrier, "clean " + token, "Fixture removed\nExit 0")
-cases.extend([(f"ls {base}", "Not found"), ("pacman -Q", "pacman 3.5.4-1\r\nExit 0")])
+send(invalid, "put", "Saved /ram/local.pkg.tar.gz\nExit 0")
+cases.extend([
+    ("pacman -U --noconfirm /ram/local.pkg.tar.gz",
+     "error: '/ram/local.pkg.tar.gz': invalid or corrupted package\r\nExit 1"),
+    ("ls /ram/db/db.lck", "Not found"),
+    ("ls /ram/bin/machine", "Not found"),
+    ("pacman -Q", "pacman 3.5.4-1\r\nExit 0"),
+    ("rm /ram/local.pkg.tar.gz", "OK"),
+])
+send(compressed, "put", "Saved /ram/local.pkg.tar.gz\nExit 0")
+cases.extend([
+    ("pacman -U --noconfirm /ram/local.pkg.tar.gz", "installed machine 1.0-1\r\nExit 0"),
+    ("pacman -Qk", "machine: 1 total file, 0 missing files\r\n"
+                   "pacman: 2 total files, 0 missing files\r\nExit 0"),
+    ("linux /ram/bin/machine -m", "i386\r\nExit 0"),
+    ("rm /ram/bin/machine", "OK"),
+    ("pacman -Qk machine", "warning: machine: /ram/bin/machine (No such file or directory)\r\n"
+                          "machine: 1 total file, 1 missing file\r\nExit 1"),
+    ("pacman -Qqk machine", "machine /ram/bin/machine\r\nExit 1"),
+])
 run()
 
 # A resident client can use the same tar, without a host ELF transfer per command.
@@ -77,6 +110,8 @@ cases.extend([
     (remove, "removed machine 1.0-1\r\nExit 0"),
     (add, "installed machine 1.0-1\r\nExit 0"),
     ("write /ram/bin/machine preserved", "OK"),
+    # -Qk checks existence only. Removal also checks the payload fingerprint.
+    ("pacman -Qk machine", "machine: 1 total file, 0 missing files\r\nExit 0"),
     (remove, "error: failed to commit transaction (could not remove database entry)\r\nExit 1"),
     ("cat /ram/bin/machine", "preserved"),
     ("pacman -Q machine", "machine 1.0-1\r\nExit 0"),

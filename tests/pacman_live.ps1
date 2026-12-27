@@ -82,6 +82,8 @@ try {
   Test-XosGuest $pm "-Q --config $db/c star-core" "star-core 1.2-3`r`nExit 0"
   Test-XosGuest $pm "-Ql --config $db/c star-core" "star-core /ram/usr/bin/star`r`nstar-core /ram/etc/star.conf`r`nExit 0"
   Test-XosGuest $pm "-Qql --config $db/c alpha" "/ram/usr/bin/alpha`r`nExit 0"
+  $missing = "alpha $db/usr/bin/alpha`r`nstar-core $db/usr/bin/star`r`nstar-core $db/etc/star.conf`r`nExit 1"
+  Test-XosGuest $pm "-Qqk -r $db --config $db/c" $missing
   Test-XosGuest $pm "-Q --config $db/c ghost" "error: package `"ghost`" not found`r`nExit 1"
   Test-XosGuest $pm "-Q --config $db/c -b $db/b" "star-core 2.0-1`r`nExit 0"
   Test-XosGuest $pm "-Ql --config $db/c -b $db/b" "star-core /ram/usr/bin/star2`r`nExit 0"

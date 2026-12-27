@@ -31,7 +31,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
   }
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
+  Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System, F4 Show Desktop (HD). Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
     if ($response -ceq 'UI Shell') { break }
@@ -52,6 +52,13 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
         continue
       }
       $response = Invoke-XosCommand "ui note $value"
+    } elseif ($key -eq 'F4' -or ($Viewer -and $key -eq 'SHOW')) {
+      $response = Invoke-XosCommand 'ui desktop'
+      # Older fixed panels used the screen button for Home and ignored F4.
+      if ($response.StartsWith('Use ui menu|')) {
+        $fallback = if ($key -eq 'SHOW') { 'ui home' } else { 'ui status' }
+        $response = Invoke-XosCommand $fallback
+      }
     } elseif ($keys.ContainsKey($key)) {
       $response = Invoke-XosCommand ("ui " + $keys[$key])
     } elseif ($Viewer) {

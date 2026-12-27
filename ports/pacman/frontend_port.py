@@ -51,11 +51,40 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (997, 1021), (1075, 1121))
     select("callback", (1, 25), (32, 37), (690, 695), 703, 705)
     select("package", (1, 25), (31, 36), (232, 251))  # dump_pkg_files
-    select("query", (1, 24), 26, (31, 38),
-           # display: file list or name/version, including quiet forms.
-           # A failed read of local/*/files is not an empty package.
-           (460, 463), 472, "pm_errno = 0;", 473,
-           "if(pm_errno == PM_ERR_DB_OPEN) return(1);", 474,
+    select("query", (1, 38),
+           # File names in local metadata must stay relative to the chosen root.
+           # lstat checks a leaf symlink itself, but would follow any parent link.
+           r"""static int safe_relative_path(char *file, size_t rootlen)
+{
+    char *part = file + rootlen;
+    if(!*part || strchr(part, '\\')) return 0;
+    while(*part) {
+        char *end = strchr(part, '/');
+        if(end) *end = 0;
+        if(!*part || !strcmp(part, ".") || !strcmp(part, "..")) return 0;
+        if(!end) break;
+        struct stat st;
+        if(lstat(file, &st) == 0 && S_ISLNK(st.st_mode)) return 0;
+        *end = '/';
+        part = end + 1;
+    }
+    return 1;
+}""",
+           # Keep upstream check(), including lstat, quiet output and plurals.
+           # An overlong path or failed file-list read cannot count as success.
+           (408, 427), "pm_errno = 0;", (428, 433), "return(1);", (435, 436),
+           r"""if(!safe_relative_path(f, rootlen)) {
+    pm_fprintf(stderr, PM_LOG_ERROR, "%s: unsafe package path\n", pkgname);
+    return(1);
+}""",
+           (437, 449),
+           r"""if(pm_errno) {
+    pm_fprintf(stderr, PM_LOG_ERROR, "%s: could not read file list\n", pkgname);
+    return(1);
+}""",
+           # display: file list, existence check or name/version.
+           (450, 463), 472, "pm_errno = 0;", 473,
+           "if(pm_errno == PM_ERR_DB_OPEN) return(1);", 474, (478, 480),
            # pacman_query: unfiltered local cache and named-target loops.
            (481, 499), (523, 524), 528, (534, 535), "{", (537, 551),
            (560, 562), 566, (568, 574), "{", (576, 582), (587, 594))
@@ -70,11 +99,11 @@ def prepare(src: Path, out: Path) -> list[Path]:
            r'''static void usage(int op, const char * const myname)
 {
     (void)op;
-    printf("usage: %s -Q [-ql] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
+    printf("usage: %s -Q [-klq] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
            "       %s -R --noconfirm PACKAGE\n", myname, myname);
     printf("  -Q --query    local database only\n"
-           "  -q --quiet    -l --list     -b --dbpath PATH\n"
+           "  -q --quiet    -l --list    -k --check    -b --dbpath PATH\n"
            "  -r --root ROOT    -h --help    -V --version\n");
 }''',
            (221, 233), (281, 295),  # version, cleanup
@@ -95,9 +124,9 @@ def prepare(src: Path, out: Path) -> list[Path]:
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);",
            "free(config->rootdir); config->rootdir = strdup(optarg);",
            "if(!config->rootdir) return(1);", "break;",
-           (519, 522), (534, 536), 543, 547, (551, 554),
-           (644, 653), 'const char *optstring = "QRUVb:hlqr:";',
-           (655, 656), (658, 659), (662, 664), 673, 677, (683, 684), (694, 695),
+           (519, 522), (534, 536), (542, 543), 547, (551, 554),
+           (644, 653), 'const char *optstring = "QRUVb:hklqr:";',
+           (655, 656), (658, 659), (662, 664), 673, (676, 677), (683, 684), (694, 695),
            (709, 753), (757, 759), (770, 788),
            "char *target = strdup(argv[optind]);",
            "size_t count = alpm_list_count(pm_targets);",

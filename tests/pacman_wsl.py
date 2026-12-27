@@ -81,6 +81,69 @@ class Pacman(unittest.TestCase):
         files.unlink()
         self.failure("could not open file", "-Ql", *self.paths, "lib-core")
 
+    def test_check_counts_and_quiet(self):
+        (self.root / "usr/lib").mkdir(parents=True)
+        (self.root / "usr/lib/test.so").write_bytes(b"present")
+        (self.root / "bin").mkdir()
+        exe = self.root / "bin/zeta"
+        exe.write_bytes(b"anything")
+        package(self.local, "empty", "1-1", [])
+        self.success("empty: 0 total files, 0 missing files\n"
+                     "lib-core: 2 total files, 0 missing files\n"
+                     "zeta: 1 total file, 0 missing files\n", "-Qk", *self.paths)
+        self.success("", "--query", "--quiet", "--check", *self.paths)
+        self.success(f"zeta {exe}\nzeta: 1 total file, 0 missing files\n",
+                     "-Qlk", *self.paths, "zeta")
+        # 3.5.4 checks existence, not permissions, timestamps or content.
+        exe.write_bytes(b"changed")
+        self.success("", "-Qqk", *self.paths, "zeta")
+        exe.unlink()
+        p = self.invoke("-Qk", *self.paths, "zeta", "lib-core")
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (1, f"warning: zeta: {exe} (No such file or directory)\n"
+                          "zeta: 1 total file, 1 missing file\n"
+                          "lib-core: 2 total files, 0 missing files\n", ""), p)
+        p = self.invoke("-Qqk", *self.paths)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (1, f"zeta {exe}\n", ""), p)
+
+    def test_check_missing_parents_and_targets(self):
+        p = self.invoke("--query", "--check", *self.paths, "lib-core")
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (1, f"warning: lib-core: {self.root}/usr/ (No such file or directory)\n"
+                          f"warning: lib-core: {self.root}/usr/lib/test.so (No such file or directory)\n"
+                          "lib-core: 2 total files, 2 missing files\n", ""), p)
+        p = self.invoke("-Qkq", *self.paths, "missing", "lib-core")
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (1, f"lib-core {self.root}/usr/\nlib-core {self.root}/usr/lib/test.so\n",
+                          'error: package "missing" not found\n'), p)
+
+    def test_check_rejects_unreadable_metadata_and_unsafe_paths(self):
+        files = self.lib / "files"
+        (self.root / "alias").symlink_to(self.root / "db")
+        # A leaf symlink itself exists. Do not traverse a symlink to a directory.
+        files.write_text("%FILES%\nalias\n\n")
+        self.success("", "-Qqk", *self.paths, "lib-core")
+        for path in ("/pm.conf", "../pm.conf", "db/../pm.conf", "db//local",
+                     "db/./local", "db\\local", "alias/local", "alias/"):
+            with self.subTest(path=path):
+                files.write_text(f"%FILES%\n{path}\n\n")
+                p = self.invoke("-Qk", *self.paths, "lib-core")
+                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                 (1, "", "error: lib-core: unsafe package path\n"), p)
+        files.write_text("%FILES%\n" + "f" * 512 + "\n\n")
+        self.failure("path too long", "-Qk", *self.paths, "lib-core")
+        for data in ("%UNKNOWN%\n", "%FILES%\nf\0oo\n", None):
+            with self.subTest(data=data):
+                if data is None:
+                    files.unlink()
+                else:
+                    files.write_text(data)
+                p = self.invoke("-Qk", *self.paths, "lib-core")
+                diagnostic = (f"error: could not open file {files}: No such file or directory\n"
+                              if data is None else "")
+                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                 (1, diagnostic, "error: lib-core: could not read file list\n"), p)
+
     def test_directory_changes_and_multiple_getdents(self):
         # More than one 512-byte readdir buffer, in reverse creation order.
         names = [f"bundle-{i:02}" for i in range(24)]
