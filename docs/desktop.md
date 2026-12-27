@@ -79,6 +79,18 @@ The dock selects Files, Notes, System or Shell. Tab preserves the current
 selection across graphical and text modes. F1, F2 and F3 open Files, Notes
 and System directly. The equivalent commands are `ui files`, `ui notes`
 and `ui system`. The USB mirror accepts clicks on the dock, Tab and Esc.
+Click a visible volume or file to open it. Scroll over a list or preview to
+change the selection or page. Drag a title bar to move the foreground
+window. The outline is local to the PC until release. Escape cancels the
+drag. Files, Notes and System keep their own positions until you exit to
+the shell. The board redraws the window and reports its position.
+
+The equivalent HD commands are `ui move X Y` for the top-left corner
+(X from 0 to 108, Y from 14 to 33) and `ui row N` to open a visible row
+(1 to 6 on the current page). The title bar starts at 21,24. Non-default
+positions appear as `@X,Y` before `[HD]`. Both commands require the updated
+kernel. An older HD kernel keeps its original keyboard and dock behavior.
+
 The FPGA does not need a mouse controller. There is no window compositor,
 concurrent application execution or Linux kernel.
 

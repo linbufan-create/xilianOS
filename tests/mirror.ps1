@@ -3,6 +3,23 @@ param([string]$Port, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [switc
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . "$root/scripts/mirror.ps1"
+. "$root/scripts/desktop.ps1"
+
+foreach ($row in 1..6) {
+  if ((ConvertTo-XosPointerCommand "ROW $row") -cne "ui row $row") { throw "Bad row $row" }
+}
+foreach ($x in 0,1,9,10,21,99,100,108) {
+  foreach ($y in 14,19,20,24,29,30,33) {
+    if ((ConvertTo-XosPointerCommand "MOVE $x $y") -cne "ui move $x $y") {
+      throw "Bad position $x $y"
+    }
+  }
+}
+foreach ($key in @('row 2','ROW 0','ROW 7','ROW 01','ROW 1 ','ROW  3',"ROW 3`n",
+                   'MOVE 109 33','MOVE 0 13','MOVE 0 34','MOVE 03 24','MOVE +3 14',
+                   'MOVE 0 14 ui exit',"MOVE 0 14`r`nhalt",'MOVE 1 014','move 1 20')) {
+  if (ConvertTo-XosPointerCommand $key) { throw "Invalid pointer input accepted: $key" }
+}
 
 function Assert-RejectedSnapshot([string[]]$Lines, [string]$Tag = 'T') {
   try {
@@ -47,6 +64,7 @@ function Invoke-XosCommand([string]$Line) {
   throw "Unexpected command $Line"
 }
 foreach ($case in @(@('UI GUI Home Files','P',19200),@('UI GUI Home Files [HD]','W',28800),
+                    @('UI GUI Folder 7/8 @108,33 [HD]','W',28800),
                     @('UI GUI Home Files [HD] other','P',19200),@('UI Menu GUI','T',4800),
                     @('UI TUI Home Files','T',4800),@('Usage','W',28800))) {
   $tag, $encoded, $status = (Get-XosMirrorFrame $case[0]) -split ' ',3

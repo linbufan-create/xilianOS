@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
+from typing import NamedTuple
 import re
 import sys
 import tkinter as tk
@@ -95,27 +96,63 @@ def key_name(symbol):
     return KEYS.get(symbol)
 
 
+class WideView(NamedTuple):
+    """Logical coordinates and visible rows of the last complete board frame."""
+    page: str
+    selected: str
+    x: int
+    y: int
+    rows: int
+
+    @classmethod
+    def parse(cls, status):
+        match = re.fullmatch(
+            r"UI GUI (Home (Files|Notes|System|Shell)|Volumes /(?:ram|sd|dev)|"
+            r"(?:Folder|Preview) ([0-9]{1,3})/([0-9]{1,3})|Notes|System)"
+            r"(?: - [A-Za-z0-9 ]+)?(?: @(0|[1-9][0-9]{0,2}),([0-9]{2}))? \[HD\]", status)
+        if not match:
+            return None
+        title, home, index, count, left, top = match.groups()
+        page = title.split()[0]
+        # Default position is implicit, including on the original HD firmware.
+        x, y = (int(left), int(top)) if left else (21, 24)
+        if x > 108 or not 14 <= y <= 33 or (home and left):
+            return None
+        rows = 3 if page == "Volumes" else 0
+        if index:
+            current, total = int(index), int(count)
+            if current > total or (current == 0 and total) or (page == "Folder" and total > 64):
+                return None
+            if page == "Folder" and total:
+                rows = min(6, total - (current-1)//6*6)
+        selected = home or (page if page in ("Notes", "System") else "Files")
+        return cls(page, selected, x, y, rows)
+
+    def title_bar(self, x, y):
+        return self.page != "Home" and 2 <= x-self.x < 180 and 4 <= y-self.y < 17
+
+    def key(self, x, y):
+        if 213 <= x <= 261 and 0 <= y <= 13:
+            return "Tab"
+        if self.page != "Home" and 180 <= x-self.x <= 200 and 4 <= y-self.y <= 16:
+            return "Escape"
+        if 150 <= y <= 170:
+            left = 90
+            for app, key in (("Files", "F1"), ("Notes", "F2"), ("System", "F3"), ("Shell", "Q")):
+                right = left + (68 if self.selected == app else 24)
+                if left <= x < right:
+                    return key
+                left = right
+        row, dy = divmod(y-self.y-21, 12)
+        if 7 <= x-self.x < 203 and 0 <= row < self.rows and dy < 11:
+            return f"ROW {row+1}"
+        return None
+
+
 def wide_key(status, x, y):
     """Map the logical pixels drawn by kernel/ui/wide.c to shell shortcuts."""
-    view = re.fullmatch(
-        r"UI GUI (Home (Files|Notes|System|Shell)|Volumes /(?:ram|sd|dev)|"
-        r"(?:Folder|Preview) [0-9]+/[0-9]+|Notes|System)(?: - [ -~]+)? \[HD\]", status)
-    if not view:
-        return None
-    if 213 <= x <= 261 and 0 <= y <= 13:
-        return "Tab"
-    if not view[2] and 201 <= x <= 221 and 28 <= y <= 40:
-        return "Escape"
-    if 150 <= y <= 170:
-        # Volumes, Folder and Preview all keep the Files button expanded.
-        selected = view[2] or (view[1] if view[1] in ("Notes", "System") else "Files")
-        left = 90
-        for app, key in (("Files", "F1"), ("Notes", "F2"), ("System", "F3"), ("Shell", "Q")):
-            right = left + (68 if selected == app else 24)
-            if left <= x < right:
-                return key
-            left = right
-    return None
+    view = WideView.parse(status)
+    return view.key(x, y) if view else None
 
 
 def read_frames(inbox):
@@ -134,7 +171,8 @@ class Viewer:
         self.closing = False
         self.failed = False
         self.last = ""
-        self.wide_status = ""
+        self.view = None
+        self.drag = None
         width, height = root.winfo_screenwidth(), root.winfo_screenheight()
         self.scale = 2 if width >= 1600 and height >= 1180 else 1
         self.wide_scale = 2 if width >= 2000 and height >= 1280 else 1
@@ -145,10 +183,16 @@ class Viewer:
         self.status = tk.Label(root, text="Reading C2 video RAM...", anchor="w", bg=bg,
                                fg="#82e6ff", padx=12, pady=6, font=("Consolas", 11))
         self.status.pack(fill="x")
-        self.panel = tk.Label(root, bd=0, highlightthickness=0, bg="black")
+        self.panel = tk.Canvas(root, bd=0, highlightthickness=0, bg="black")
         self.panel.pack()
+        self.image = self.panel.create_image(0, 0, anchor="nw")
         self.panel.bind("<Button-1>", self.click)
         self.panel.bind("<Motion>", self.hover)
+        self.panel.bind("<ButtonRelease-1>", self.release)
+        root.bind("<MouseWheel>", self.wheel)
+        if root.tk.call("tk", "windowingsystem") == "x11":
+            self.panel.bind("<Button-4>", self.wheel)
+            self.panel.bind("<Button-5>", self.wheel)
         bar = tk.Frame(root, bg=bg, padx=8, pady=8)
         bar.pack(fill="x")
         for name, key in (("1  TUI", "1"), ("2  GUI", "2"), ("M  Menu", "M"),
@@ -169,31 +213,82 @@ class Viewer:
 
     def close(self):
         self.closing = True
+        self.cancel_drag()
         self.send("Q")
 
     def key(self, event):
+        if self.drag and event.keysym == "Escape":
+            self.cancel_drag()
+            return "break"
         key = key_name(event.keysym)
         if key:
             self.send(key)
             return "break"
 
-    def pointer_key(self, event):
-        if self.busy or not self.wide_status:
-            return None
+    def position(self, event):
         scale = self.picture.width() // 320
-        return wide_key(self.wide_status, event.x // scale, event.y // scale)
+        return event.x // scale, event.y // scale
+
+    def destination(self, event):
+        x, y = self.position(event)
+        return max(0, min(108, x-self.drag[0])), max(14, min(33, y-self.drag[1]))
+
+    def cancel_drag(self):
+        if self.drag:
+            self.drag = None
+            self.panel.delete("outline")
+            self.panel.configure(cursor="")
 
     def hover(self, event):
-        self.panel.configure(cursor="hand2" if self.pointer_key(event) else "")
+        if self.busy or not self.view:
+            return
+        if self.drag:
+            # Only the outline is local. The kernel redraws on release.
+            x, y = self.destination(event)
+            s = self.picture.width() // 320
+            self.panel.coords("outline", x*s, y*s, (x+209)*s-1, (y+110)*s-1)
+            return
+        x, y = self.position(event)
+        cursor = "fleur" if self.view.title_bar(x, y) else "hand2" if self.view.key(x, y) else ""
+        self.panel.configure(cursor=cursor)
 
     def click(self, event):
-        key = self.pointer_key(event)
+        if self.busy or self.drag or not self.view:
+            return
+        x, y = self.position(event)
+        if self.view.title_bar(x, y):
+            self.drag = (x-self.view.x, y-self.view.y)
+            self.panel.configure(cursor="fleur")
+            self.panel.create_rectangle(0, 0, 0, 0, outline="#ffd3fb", width=3, tags="outline")
+            self.hover(event)
+            return
+        key = self.view.key(x, y)
         if key:
             self.send(key)
 
+    def release(self, event):
+        if self.drag:
+            x, y = self.destination(event)
+            self.cancel_drag()
+            if (x, y) != (self.view.x, self.view.y):
+                self.send(f"MOVE {x} {y}")
+
+    def wheel(self, event):
+        if self.busy or self.drag or not self.view:
+            return
+        # Windows may deliver the wheel to a focused widget outside the canvas.
+        scale = self.picture.width() // 320
+        x = (event.x_root - self.panel.winfo_rootx()) // scale - self.view.x
+        y = (event.y_root - self.panel.winfo_rooty()) // scale - self.view.y
+        if not (7 <= x < 203 and 21 <= y < 92 and (self.view.rows or self.view.page == "Preview")):
+            return
+        delta = {4: 1, 5: -1}.get(event.num, event.delta)
+        if delta:
+            self.send("UpArrow" if delta > 0 else "DownArrow")
+
     def send(self, key):
         # Do not queue stale actions while a frame is still arriving.
-        if self.busy:
+        if self.busy or self.drag:
             return
         self.busy = True
         self.panel.configure(cursor="")
@@ -215,8 +310,10 @@ class Viewer:
         photo = tk.PhotoImage(master=self.root, data=frame, format="PPM")
         scale = self.wide_scale if tag == "W" else self.scale
         self.picture = photo if scale == 1 or self.check else photo.zoom(scale)
-        self.panel.configure(image=self.picture, cursor="")
-        self.wide_status = status if tag == "W" else ""
+        self.cancel_drag()
+        self.panel.configure(width=self.picture.width(), height=self.picture.height(), cursor="")
+        self.panel.itemconfigure(self.image, image=self.picture)
+        self.view = WideView.parse(status) if tag == "W" else None
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"
         self.status.configure(text=self.last)

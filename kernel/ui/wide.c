@@ -205,81 +205,88 @@ static void welcome(void) {
   text(68,106,PAPER,"Open",4);
 }
 
+static int row_y(const struct desktop *d, unsigned i) {
+  return d->windows[d->home].y + 21 + 12*(i%UI_ROWS);
+}
+
 // Keep label widths bounded even when the current directory path is long.
 static void file_row(const struct desktop *d, unsigned i) {
   static const char *const labels[] = {"RAM workspace", "SD card", "Device nodes"};
   int volumes = d->page == VOLUMES;
   int selected = i == (volumes ? d->volume : d->index);
-  int y = 45 + 12*(i%UI_ROWS);
+  int x = d->windows[d->home].x + 7, y = row_y(d,i);
   unsigned ink = selected ? DARK : PAPER;
   const char *name = volumes ? labels[i] : d->files[i].name;
   const char *type = volumes ? ui_volumes[i] : d->files[i].type == XOS_DT_DIR ? "DIR" :
                      d->files[i].type == XOS_DT_CHR ? "DEV" : "FILE";
-  box(28,y,196,11,PANEL);
-  if (selected) panel(28,y,196,11,PINK);
-  text(33,y+2,selected ? HILL : JADE,type,4);
-  text(67,y+2,ink,name,25);
+  box(x,y,196,11,PANEL);
+  if (selected) panel(x,y,196,11,PINK);
+  text(x+5,y+2,selected ? HILL : JADE,type,4);
+  text(x+39,y+2,ink,name,25);
 }
 
 static void footer(const struct desktop *d) {
   char n[11];
-  box(28,119,196,12,PANEL);
-  if (d->message) text(32,122,PEACH,d->message,31);
+  int x = d->windows[d->home].x, y = d->windows[d->home].y+98;
+  box(x+7,y-3,196,12,PANEL);
+  if (d->message) text(x+11,y,PEACH,d->message,31);
   else if (d->page == BROWSE && d->count) {
     ui_number(n,d->sizes[d->index]);
-    text(32,122,ICE,n,10);
-    text(95,122,LILAC,"bytes",5);
+    text(x+11,y,ICE,n,10);
+    text(x+74,y,LILAC,"bytes",5);
     ui_number(n,d->index+1);
-    text(181,122,PINK,n,2);
-    text(195,122,LILAC,"/",1);
+    text(x+160,y,PINK,n,2);
+    text(x+174,y,LILAC,"/",1);
     ui_number(n,d->count);
-    text(205,122,PINK,n,2);
-  } else text(32,122,ICE,"Enter  Browse read-only",23);
+    text(x+184,y,PINK,n,2);
+  } else text(x+11,y,ICE,"Enter  Browse read-only",23);
 }
 
 static void window(const struct desktop *d) {
+  int x = d->windows[d->home].x, y = d->windows[d->home].y;
   int note = d->page == NOTES;
   int volumes = d->page == VOLUMES;
   const char *title = volumes ? "Files" : d->page == SYSTEM ? "System" :
                       d->page == BROWSE ? d->path : note ? "Notes" : d->files[d->index].name;
-  panel(24,27,209,110,DARK);
-  panel(21,24,209,110,RIM);
-  panel(22,25,207,108,PANEL);
-  box(23,28,205,13,RIM);
-  text(31,31,SNOW,title,25);
-  text(201,31,PINK,"Esc",3);
+  panel(x+3,y+3,209,110,DARK);
+  panel(x,y,209,110,RIM);
+  panel(x+1,y+1,207,108,PANEL);
+  box(x+2,y+4,205,13,RIM);
+  text(x+10,y+7,SNOW,title,25);
+  text(x+180,y+7,PINK,"Esc",3);
   if (volumes || d->page == BROWSE) {
     unsigned first = volumes ? 0 : d->index/UI_ROWS*UI_ROWS;
     unsigned count = volumes ? 3 : d->count;
     for (unsigned i = first; i < count && i < first+UI_ROWS; ++i) file_row(d,i);
     footer(d);
   } else if (d->page == SYSTEM) {
-    text(34,50,PINK,"XilianOS 0.3-dev",16);
-    text(34,63,PAPER,"Xilian-32  /  Tang Nano 20K",27);
-    text(34,76,PAPER,"1920x1080  30 Hz  /  320x180",28);
-    text(34,89,PAPER,"SDRAM  8 MiB",12);
-    text(34,105,ICE,"RAMFS",5);
-    text(84,105,JADE,d->used,3);
-    text(108,105,ICE,"/ 640 KiB",9);
-    box(34,119,181,4,RIM);
-    box(34,119,(ram_used_kib()*181+639)/640,4,JADE);
+    text(x+13,y+26,PINK,"XilianOS 0.3-dev",16);
+    text(x+13,y+39,PAPER,"Xilian-32  /  Tang Nano 20K",27);
+    text(x+13,y+52,PAPER,"1920x1080  30 Hz  /  320x180",28);
+    text(x+13,y+65,PAPER,"SDRAM  8 MiB",12);
+    text(x+13,y+81,ICE,"RAMFS",5);
+    text(x+63,y+81,JADE,d->used,3);
+    text(x+87,y+81,ICE,"/ 640 KiB",9);
+    box(x+13,y+95,181,4,RIM);
+    box(x+13,y+95,(ram_used_kib()*181+639)/640,4,JADE);
   } else {
     for (unsigned i = 0; i < UI_LINES; ++i)
-      text(34,48+i*10,PAPER,d->content[i],UI_WIDTH);
-    if (note) text(34,122,JADE,"E  Edit   /   In memory",23);
-    else if (d->message) text(34,122,PEACH,d->message,30);
-    else text(34,122,ICE,"Up / Down  Page",15);
+      text(x+13,y+24+i*10,PAPER,d->content[i],UI_WIDTH);
+    if (note) text(x+13,y+98,JADE,"E  Edit   /   In memory",23);
+    else if (d->message) text(x+13,y+98,PEACH,d->message,30);
+    else text(x+13,y+98,ICE,"Up / Down  Page",15);
   }
 }
 
-// The launcher and list changes can be sent as small rectangles. All rows
-// here start and end on byte boundaries. Fall back to a full draw on errors.
+// Include both edge bytes of odd-aligned rows. The neighboring nibbles
+// still contain the pixels from the last full draw.
 static void flush(int x, int y, int w, int h) {
   unsigned at = y*STRIDE+x/2;
+  int bytes = (w + (x&1) + 1)/2;
   for (; h; --h, at += STRIDE) {
     tn20_out(SEEK_LOW,at);
     tn20_out(CONTROL,0x80 | (at>>8));
-    for (int i = 0; i < w/2; ++i) tn20_out(DATA,frame[at+i]);
+    for (int i = 0; i < bytes; ++i) tn20_out(DATA,frame[at+i]);
   }
 }
 
@@ -293,9 +300,10 @@ int ui_wide_move(const struct desktop *d, unsigned old) {
     file_row(d,old);
     file_row(d,current);
     footer(d);
-    flush(28,45+12*(old%UI_ROWS),196,11);
-    flush(28,45+12*(current%UI_ROWS),196,11);
-    flush(28,119,196,12);
+    int x = d->windows[d->home].x + 7;
+    flush(x,row_y(d,old),196,11);
+    flush(x,row_y(d,current),196,11);
+    flush(x,d->windows[d->home].y+95,196,12);
   } else return 0;
   return video_wide_showing();
 }

@@ -62,6 +62,92 @@ def check_actions(viewer, desktop, legacy):
         assert out.getvalue() == "F1\nEscape\n" * 2
 
 
+def check_windows(viewer, desktop, legacy):
+    # Rows have a one-pixel gap. A partial last page has no targets below its last row.
+    for page, rows in (("Volumes /ram", 3), ("Folder 0/0 - Empty folder", 0),
+                       ("Folder 2/8", 6), ("Folder 8/8", 2),
+                       ("Folder 64/64 - First 64 entries", 4), ("Preview 1/1", 0)):
+        for x, y in ((21, 24), (0, 14), (108, 33)):
+            suffix = "" if (x, y) == (21, 24) else f" @{x},{y}"
+            status = f"UI GUI {page}{suffix} [HD]"
+            assert wide_key(status, x+180, y+4) == wide_key(status, x+200, y+16) == "Escape"
+            assert wide_key(status, 220, 13) == "Tab"
+            for i in range(6):
+                top = y + 21 + i*12
+                key = f"ROW {i+1}" if i < rows else None
+                assert wide_key(status, x+7, top) == wide_key(status, x+202, top+10) == key
+                for dx, dy in ((6, 0), (203, 10), (7, 11)):
+                    assert wide_key(status, x+dx, top+dy) is None
+    for page in ("Folder 1/0", "Folder 0/1", "Folder 64/65", "Home Shell @0,14",
+                 "System @01,33", "Notes @109,33", "System @0,13", "Notes @0,34",
+                 "Notes - No note yet @21,24 @50,14"):
+        assert wide_key(f"UI GUI {page} [HD]", 220, 5) is None
+
+    for factor in (1, 2):
+        viewer.wide_scale = factor
+        s = 3*factor
+
+        def point(x, y, delta=0, num=0):
+            return SimpleNamespace(x=x*s, y=y*s, x_root=viewer.panel.winfo_rootx()+x*s,
+                                   y_root=viewer.panel.winfo_rooty()+y*s, delta=delta, num=num)
+
+        out = StringIO()
+        with redirect_stdout(out):
+            folder = desktop.replace("Home Files", "Folder 2/8")
+            viewer.draw(folder)
+            title = point(66, 38)
+            viewer.hover(title)
+            assert viewer.panel.cget("cursor") == "fleur"
+            viewer.click(title)
+            viewer.hover(point(128, 30))
+            assert viewer.panel.coords("outline") == [83*s, 16*s, 292*s-1, 126*s-1]
+            viewer.wheel(point(55, 55, 120))
+            viewer.key(SimpleNamespace(keysym="Return"))
+            viewer.click(point(55, 55))
+            assert not out.getvalue()
+            viewer.release(point(128, 30))
+            assert not viewer.panel.find_withtag("outline") and viewer.busy
+            viewer.release(title)
+            viewer.click(title)
+            viewer.wheel(point(55, 55, 120))
+            assert out.getvalue() == "MOVE 83 16\n"
+            viewer.draw(folder.replace(" [HD]", " @83,16 [HD]"))
+            viewer.click(point(100, 26))
+            viewer.release(point(999, 999))
+            viewer.draw(folder.replace(" [HD]", " @108,33 [HD]"))
+            viewer.click(point(120, 38))
+            viewer.release(point(-10, -10))
+            assert out.getvalue().endswith("MOVE 108 33\nMOVE 0 14\n")
+
+            out.seek(0)
+            out.truncate()
+            viewer.draw(folder)
+            viewer.click(title)
+            viewer.release(title)
+            viewer.click(title)
+            viewer.key(SimpleNamespace(keysym="Escape"))
+            viewer.release(point(72, 43))
+            viewer.click(title)
+            viewer.draw(legacy)
+            viewer.release(point(77, 30))
+            viewer.click(point(55, 55))
+            viewer.wheel(point(55, 55, 120))
+            assert not out.getvalue() and not viewer.panel.find_withtag("outline")
+            viewer.draw(folder.replace(" [HD]", " @108,33 [HD]"))
+            viewer.click(point(31, 50))
+            viewer.wheel(point(31, 50, 120))
+            viewer.click(point(170, 114))
+            viewer.draw(folder)
+            viewer.wheel(point(55, 55, 120))
+            viewer.draw(desktop.replace("Home Files", "Preview 1/3"))
+            viewer.wheel(point(55, 55, -120))
+            viewer.draw(desktop.replace("Home Files", "Volumes /dev"))
+            viewer.wheel(point(55, 55, num=4))
+            viewer.draw(desktop.replace("Home Files", "Notes"))
+            viewer.wheel(point(55, 55, num=5))
+            assert out.getvalue() == "ROW 6\nUpArrow\nDownArrow\nUpArrow\n"
+
+
 def run(root, hardware):
     viewer = Viewer(root, hardware)
     scan = viewer.scan
@@ -101,6 +187,7 @@ def run(root, hardware):
     frame = "P " + b64encode(black).decode("ascii") + " UI GUI Home Files"
     desktop = "W " + b64encode(wide).decode("ascii") + " UI GUI Home Files [HD]"
     check_actions(viewer, desktop, frame)
+    check_windows(viewer, desktop, frame)
     out = StringIO()
     with redirect_stdout(out):
         viewer.scale = 1

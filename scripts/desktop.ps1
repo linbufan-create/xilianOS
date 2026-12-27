@@ -9,6 +9,16 @@ function Invoke-XosDesktop([string]$Mode) {
   }
 }
 
+# Only accept the canonical decimal coordinates and row numbers of the HD GUI.
+function ConvertTo-XosPointerCommand([string]$Key) {
+  if ($Key -cmatch '^ROW ([1-6])\z') {
+    return "ui row $($Matches[1])"
+  }
+  if ($Key -cmatch '^MOVE (0|[1-9][0-9]?|10[0-8]) (1[4-9]|2[0-9]|3[0-3])\z') {
+    return "ui move $($Matches[1]) $($Matches[2])"
+  }
+}
+
 function Invoke-XosKeys([string]$Mode, $Viewer) {
   $keys = @{
     UpArrow='prev'; LeftArrow='prev'; W='prev'; A='prev'
@@ -44,6 +54,9 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
       $response = Invoke-XosCommand "ui note $value"
     } elseif ($keys.ContainsKey($key)) {
       $response = Invoke-XosCommand ("ui " + $keys[$key])
+    } elseif ($Viewer) {
+      $command = ConvertTo-XosPointerCommand $key
+      if ($command) { $response = Invoke-XosCommand $command }
     }
   }
 }

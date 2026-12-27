@@ -41,6 +41,12 @@ static void startup(unsigned version) {
   assert(ui_active() == (version == 2));
 }
 
+static void ignored(const char *action) {
+  unsigned before = video_bytes;
+  key(action);
+  assert(video_bytes == before);
+}
+
 static void file(const char *path, const char *contents) {
   int fd = fs_open(path, XOS_O_WRONLY | XOS_O_CREAT | XOS_O_EXCL);
   assert(fd == 3);
@@ -81,6 +87,8 @@ static void graphics(void) {
   assert(video_showing() && video_bytes >= FB_SIZE);
   for (unsigned i = 0; i < 4; ++i) compare_move("ui next",1);
   key("ui open");
+  ignored("ui move 0 14");
+  ignored("ui row 3");
   for (unsigned i = 0; i < 3; ++i) compare_move("ui prev",1);
   for (int i = 0; i < 9; ++i) {
     char path[] = "/ram/item0";
@@ -154,6 +162,105 @@ static void wide_move(const char *action, int partial) {
   assert(!memcmp(saved,wide_frame,sizeof saved));
 }
 
+static unsigned color_at(const uint8_t *frame, unsigned x, unsigned y) {
+  unsigned pair = frame[160*y+x/2];
+  return x&1 ? pair&15 : pair>>4;
+}
+
+// Compare every pixel inside the window (apart from its rounded corners)
+// to the unshifted view. Both the display bars and the dock must stay put.
+static void drag(const char *action, unsigned x, unsigned y) {
+  static uint8_t start[sizeof wide_frame];
+  memcpy(start,wide_frame,sizeof start);
+  wide_move(action,0);
+  assert(!memcmp(start,wide_frame,14*160));
+  assert(!memcmp(start+146*160,wide_frame+146*160,34*160));
+  for (unsigned j = 0; j < 110; ++j) {
+    for (unsigned i = 3; i < 206; ++i) {
+      assert(color_at(start,21+i,24+j) == color_at(wide_frame,x+i,y+j));
+    }
+  }
+}
+
+static void wide_windows(void) {
+  static uint8_t files[sizeof wide_frame], notes[sizeof wide_frame], system[sizeof wide_frame];
+  key("ui home");
+  ignored("ui move 0 14");
+  ignored("ui row 3");
+  key("ui files");
+  const char *invalid[] = {
+    "ui move", "ui move 4", "ui move 4 ", "ui move -1 14", "ui move 109 14",
+    "ui move 1 13", "ui move 2 34", "ui move 1  20", "ui move 2 25 ",
+    "ui move +9 20", "ui move 01 24", "ui move 4294967296 19", "ui move 20 20x",
+    "ui  move 3 19", "ui move 21 24", "ui row", "ui row 0", "ui row 4",
+    "ui row 7", "ui row 01", "ui row 2x", "ui row 1 ", "ui row  1"
+  };
+  for (unsigned i = 0; i < sizeof invalid / sizeof *invalid; ++i) ignored(invalid[i]);
+  drag("ui move 0 14",0,14);
+  // Row rectangles now start on the right nibble of the first byte.
+  wide_move("ui next",1);
+  wide_move("ui prev",1);
+  memcpy(files,wide_frame,sizeof files);
+  key("ui notes");
+  drag("ui move 108 33",108,33);
+  ignored("ui row 1");
+  memcpy(notes,wide_frame,sizeof notes);
+  key("ui system");
+  drag("ui move 57 19",57,19);
+  memcpy(system,wide_frame,sizeof system);
+  key("ui notes");
+  assert(!memcmp(notes,wide_frame,sizeof notes));
+  key("ui system");
+  assert(!memcmp(system,wide_frame,sizeof system));
+  key("ui files");
+  assert(!memcmp(files,wide_frame,sizeof files));
+  key("ui toggle");
+  ignored("ui row 3");
+  ignored("ui move 5 17");
+  check(30,6,"Storage");
+  key("ui toggle");
+  assert(!memcmp(files,wide_frame,sizeof files));
+  key("ui row 3");
+  key("ui row 2");
+  key("ui toggle");
+  check(30,6,"/dev");
+  check(30,22,"Device info only");
+  key("ui toggle");
+  key("ui back");
+  key("ui row 1");
+  key("ui row 1");
+  wide_move("ui next",1);
+  key("ui row 6");
+  ignored("ui row 1");
+  key("ui toggle");
+  check(30,6,"Calendar.txt");
+  check(30,9,"Events");
+  key("ui toggle");
+  key("ui back");
+  wide_move("ui next",0);
+  ignored("ui row 2");
+  ignored("ui row 6");
+  key("ui row 1");
+  key("ui toggle");
+  check(30,6,"log.txt");
+  check(30,9,"Log");
+  key("ui toggle");
+  key("ui files");
+  assert(!memcmp(files,wide_frame,sizeof files));
+  unsigned before = serial_bytes;
+  key("ui status");
+  assert(serial_bytes - before == strlen("UI GUI Volumes /ram @0,14 [HD]\r\n"));
+  before = serial_bytes;
+  key("ui move 21 24");
+  assert(serial_bytes - before == strlen("UI GUI Volumes /ram [HD]\r\n"));
+  key("ui exit");
+  ignored("ui row 1");
+  ignored("ui move 1 16");
+  key("gui");
+  key("ui system");
+  assert(memcmp(system,wide_frame,sizeof system));
+}
+
 static void wide_graphics(const char *dir) {
   set_board(3);
   console_init();
@@ -219,6 +326,7 @@ static void wide_graphics(const char *dir) {
   key("ui toggle");
   check(30,6,"System");
   key("ui toggle");
+  wide_windows();
   key("ui exit");
   assert(!ui_active() && !video_showing() && cursor_on);
 }

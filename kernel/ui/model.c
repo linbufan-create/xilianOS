@@ -215,7 +215,21 @@ static void status(void) {
     con_puts(number);
   }
   if (d.message) { con_puts(" - "); con_puts(d.message); }
-  if (d.graphical && video_wide_showing()) con_puts(" [HD]");
+  if (d.graphical && video_wide_showing()) {
+    if (d.page != HOME) {
+      const struct ui_origin *w = &d.windows[d.home];
+      if (w->x != UI_WIN_X || w->y != UI_WIN_Y) {
+        char number[11];
+        con_puts(" @");
+        ui_number(number,w->x);
+        con_puts(number);
+        con_putc(',');
+        ui_number(number,w->y);
+        con_puts(number);
+      }
+    }
+    con_puts(" [HD]");
+  }
   con_puts("\r\n");
 }
 
@@ -223,6 +237,10 @@ static void begin(char *note) {
   if (active) return;
   d.note = note;
   d.home = d.volume = d.graphical = 0;
+  for (unsigned i = 0; i < 3; ++i) {
+    d.windows[i].x = UI_WIN_X;
+    d.windows[i].y = UI_WIN_Y;
+  }
   d.page = HOME;
   d.message = 0;
   console_suspend();
@@ -252,6 +270,56 @@ void ui_boot(char *note) {
   draw();
 }
 
+static int verb(const char *s, const char *word) {
+  while (*word) if (*s++ != *word++) return 0;
+  return !*s || *s == ' ';
+}
+
+// Accept canonical decimal only. Check each digit against the small
+// coordinate limit before another multiply, even for oversized input.
+static int coordinate(const char **p, unsigned limit, unsigned *value) {
+  const char *s = *p;
+  if (*s < '0' || *s > '9') return 0;
+  if (*s == '0' && s[1] >= '0' && s[1] <= '9') return 0;
+  unsigned n = 0;
+  do {
+    n = n*10 + (*s++ - '0');
+    if (n > limit) return 0;
+  } while (*s >= '0' && *s <= '9');
+  *value = n;
+  *p = s;
+  return 1;
+}
+
+// No state changes for malformed input, hidden rows or actions arriving
+// outside a visible HD window. Row numbers are relative to the drawn page.
+static int window_action(const char *a) {
+  if (!active || !d.graphical || d.page == HOME || d.page == CHOOSE ||
+      !video_wide_showing()) return 0;
+  if (*a == 'm') {
+    unsigned x, y;
+    if (a[4] != ' ') return 0;
+    a += 5;
+    if (!coordinate(&a,UI_MAX_X,&x) || *a++ != ' ' ||
+        !coordinate(&a,UI_MAX_Y,&y) || *a || y < UI_MIN_Y) return 0;
+    struct ui_origin *w = &d.windows[d.home];
+    if (w->x == x && w->y == y) return 0;
+    w->x = x;
+    w->y = y;
+  } else {
+    if (a[3] != ' ' || a[4] < '1' || a[4] > '0'+UI_ROWS || a[5]) return 0;
+    unsigned row = a[4] - '1';
+    if (d.page == VOLUMES && row < 3) d.volume = row;
+    else if (d.page == BROWSE) {
+      unsigned at = d.index/UI_ROWS*UI_ROWS + row;
+      if (at >= d.count) return 0;
+      d.index = at;
+    } else return 0;
+    open_selection();
+  }
+  return 1;
+}
+
 // The shell owns the protocol. Probes and dumps leave the selected view intact.
 int ui_command(const char *line, char *note) {
   if (same(line, "tui")) line = "ui tui";
@@ -269,6 +337,11 @@ int ui_command(const char *line, char *note) {
   const char *a = line + 2;
   while (*a == ' ') ++a;
   if (same(a, "status")) { status(); return 1; }
+  if (verb(a,"move") || verb(a,"row")) {
+    if (a == line+3 && window_action(a)) draw();
+    status();
+    return 1;
+  }
   if (same(a, "dump")) {
     if (active && d.graphical && video_wide_showing()) ui_wide_dump();
     else con_puts("HD desktop inactive\r\n");
@@ -314,7 +387,7 @@ int ui_command(const char *line, char *note) {
     d.home = 1;
     notes();
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|files|notes|system|prev|next|open|back|refresh|note TEXT|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();
