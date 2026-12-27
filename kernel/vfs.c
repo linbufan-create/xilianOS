@@ -7,6 +7,10 @@ static struct file files[4];
 
 static const struct fs_ops *route(const char **path) {
   const char *p = *path;
+  if (xos_dev_path(p)) {
+    *path = p + 4;
+    return &dev_ops;
+  }
   if (xos_ram_path(p)) {
     *path = p[4] ? p + 4 : "/";
     return &ram_ops;
@@ -63,7 +67,10 @@ int fs_next(unsigned fd, struct xos_dirent *ent, struct listing *extra) {
   if (!f) return -9;
   if (f->flags != XOS_O_DIRECTORY) return -20;
   memset(ent, 0, sizeof *ent);
-  if (extra) extra->alias[0] = 0;
+  if (extra) {
+    extra->alias[0] = 0;
+    extra->inode = 0;
+  }
   return f->ops->next(f, ent, extra);
 }
 
@@ -80,6 +87,10 @@ int fs_lseek(unsigned fd, int offset, unsigned whence) {
   if (offset < 0 && 0u - (unsigned)offset > start) return -22;
   unsigned next = start + (unsigned)offset;
   if ((offset > 0 && next < start) || next > INT32_MAX) return -75;
+  if (f->ops == &dev_ops) {
+    int rc = dev_seek(f, next);
+    if (rc) return rc;
+  }
   f->pos = next;
   return (int)next;
 }
@@ -91,7 +102,8 @@ int fs_read(unsigned fd, void *buf, unsigned n) {
   unsigned size = f->ops->size(f);
   if (!n || f->pos >= size) return 0;
   if (n > size - f->pos) n = size - f->pos;
-  int rc = f->ops->read(f, buf, n > 4096 ? 4096 : n);
+  if (f->ops != &dev_ops && n > 4096) n = 4096;
+  int rc = f->ops->read(f, buf, n);
   if (rc > 0) f->pos += rc;
   return rc;
 }
@@ -103,7 +115,8 @@ int fs_write(unsigned fd, const void *buf, unsigned n) {
   unsigned old = f->pos;
   if (high_flag(f, XOS_O_APPEND)) f->pos = f->ops->size(f);
   int rc = f->ops->write(f, buf, n);
-  if (rc > 0) f->pos += rc;
+  if (rc > 0 && (f->ops != &dev_ops || dev_identity(NULL, f) != DEV_CONSOLE))
+    f->pos += rc;
   else f->pos = old;
   return rc;
 }

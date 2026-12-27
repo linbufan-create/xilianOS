@@ -2,7 +2,7 @@
 
 ## XilianOS 0.3-dev (English)
 
-A single-task, 32-bit serial operating environment for Xilian-32 on the Tang Nano 20K.
+A single-task, 32-bit operating environment with serial and optional screen output for Xilian-32 on the Tang Nano 20K.
 Inspired by Cyrene.
 
 The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kernel/fs.c)
@@ -25,6 +25,8 @@ Commands take at most 63 printable ASCII characters including the command itself
 | --- | --- |
 | help | List commands |
 | info | Show version and compiled hardware target |
+| screen info | Identify the [screen console and framebuffer](#screen-console-and-framebuffer) |
+| sdboot | Boot the trusted SD kernel and discard the current RAM session |
 | sd | Verify sector zero and show FAT32 partition, starting LBA and sector count |
 | save /ram/note NOTE.TXT | Create a new file on a compatible SD card using a write-enabled FPGA build |
 | mounts | Show fixed mount paths and access modes |
@@ -42,6 +44,9 @@ Commands take at most 63 printable ASCII characters including the command itself
 | run :libc / | Enumerate up to 128 directory entries with readdir |
 | run :libc /TEST.TXT | Show size and read position, seek back to verify the first byte and report the end offset |
 | linux PATH [ARGS] | Start a trusted static ELF32 with the Linux i386 entry stack |
+| linux :memory /ram | Check anonymous pages, vector I/O and process information |
+| linux :files /ram | Exercise Linux descriptors and directory records on RAMFS |
+| linux :files /sd/XOSTEST.TXT readonly | Check an existing SD file without printing its contents |
 | linux :abi alpha "two words" | Check the stack, registers, errno and exit status |
 | run :idt | Check programmable gates, nesting and system calls on an IDT-capable FPGA |
 | run :int80 | Check INT 80h register preservation, errors, heap and exit (expected status 42) |
@@ -62,22 +67,104 @@ question marks. Output normalizes newlines and replaces control bytes except tab
 The console shows at most 128 entries or 8192 bytes of file data per command.
 For listing and text display a 256-sector read budget bounds work on damaged media. A budget overrun reports a read error.
 
+## Screen console and framebuffer
+
+Use an Xilian-32 [video build with the C2 ports](https://github.com/linbufan-create/xilian32/blob/feat/video-console/docs/video.md).
+Keep USB connected for input. The optional HDMI output carries DVI-compatible
+720x480 video with a centered 640x480 canvas. A serial-only build still runs
+the shell. Older video builds mirror COM1 and refresh the whole framebuffer
+on each write. Run `screen info` to see which driver is active.
+
+| Command | Effect |
+| --- | --- |
+| `screen demo` | Show all 16 colors and their numbers |
+| `clear` | Select text, erase in the current colors and home the cursor |
+| `cursor 4 12` | Move the next prompt to column 4, row 12. Coordinates start at zero and end at 79, 29 |
+| `color 14 0` | Set foreground and background for subsequent characters. Default is `color 7 0` |
+| `fb demo` | Draw RGB332 bars and a checkerboard. Use `fb text` to see the terminal again |
+| `run :fb` then `fb show` | Draw the [native C example](apps/fbdemo.c) and show its retained image |
+| `linux :fb` | Exercise [i386 fbdev calls](tests/linux_fb.c) on an INT 80h and C2 build |
+| `screen test`, `fb test` | Replace screen contents and check text or pixel RAM through FPGA readback |
+
+The [terminal](kernel/console.c) drives 80x30 printable ASCII cells independently
+of the UART. Shell input echoes on the screen only. Standard output and error
+also go to USB. Open `/dev/console` with O_WRONLY for screen-only writes.
+It accepts CR, LF, BS, TAB, FF, CSI H/f (one-based row and column), A/B/C/D,
+2J, K, ?25h/l and basic 16-color SGR. For example, a C string
+`"\033[2J\033[3;5H\033[96mHello\033[0m"` clears and writes bright cyan text.
+There is no local keyboard. On exit the shell restores its previous colors,
+shows the cursor and switches back to text.
+
+[Device files](kernel/devfs.c) cannot be created, truncated or appended.
+`/dev/fb0` is a seekable character device. The image has 120 lines of 160
+bytes each, for 19,200 bytes total. Pixel (x,y) is at `160*y+x` from the top left. Bits 7:5 are red, 4:2 green, 1:0 blue.
+A write selects graphics. A read uses the kernel shadow shared across opens.
+The first update initializes the full frame. C2 writes then update only the
+affected range. Reads and writes stop at the end. At offset 19200 a read
+returns zero and a nonempty write fails with ENOSPC. Seeking beyond is invalid.
+Updates may tear. Applications must use the driver to keep the shadow in sync.
+
+The [i386 layouts](apps/fb.h) support the two read-only
+[Linux fbdev](https://docs.kernel.org/fb/api.html) queries through ioctl 54.
+There is no file-backed mmap, mode setting, panning or user-accessible
+physical framebuffer address. Unsupported requests return ENOTTY.
+On hardware with no video, device opens return ENODEV.
+
+```powershell
+pwsh -NoProfile -File tests/display.ps1
+# With the new kernel already running on a C2 board
+pwsh -NoProfile -File tests/display_board.ps1 -Port COM4
+```
+
+The host test uses simulated I/O. The board test leaves the kernel running
+and changes the displayed contents. Use `-Legacy` for the older video build.
+The C2 framebuffer test compares all 19,200 bytes against an address-dependent
+pattern in FPGA RAM, then checks the last-byte boundary. Use a monitor to
+check the connector, sync and colors.
+
+### Viewing the board without a monitor
+
+These commands replace the displayed content with known examples and capture
+the actual character and pixel memories. Close other COM4 terminals first.
+
+```powershell
+pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Text -Demo -Render
+pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Pixels -Demo -Render
+```
+
+The [capture tool](scripts/capture.ps1) runs `screen dump` or `fb dump`
+on the serial shell. It verifies the dimensions and checksum, then saves
+a new raw file under `build/`. Text is 2,400 (character, attribute) pairs.
+Pixels are packed RGB332. Without `-Demo` the existing plane is read, including
+any prompt and command echo on the text screen. Initialize pixels before
+reading them. Without `-Render` no simulator or image converter is needed.
+
+With `-Render`, [Xilian-32](https://github.com/linbufan-create/xilian32/tree/feat/video-console)
+replays the bytes through the RTL video ports in Verilator. FFmpeg converts
+the resulting 720x480 PPM to a PNG. Set `-Hardware` to the hardware checkout
+if it is outside the default location. The cursor is hidden for the replay.
+The images below show reconstructed FPGA memory, not HDMI captures.
+
+![Text RAM replay](docs/display/text.png)
+![RGB332 RAM replay](docs/display/pixels.png)
+
 ## VFS and RAMFS
 
 The [VFS](kernel/vfs.c) owns four shared descriptors (3 through 6), access modes,
-file positions and dispatch to [two backends](kernel/vfs.h). Shell commands,
+file positions and dispatch to [three backends](kernel/vfs.h). Shell commands,
 the ELF loader and program syscalls use the same interface. Use `mounts` to
 show the fixed routes. The `sd` command probes whether the card is present.
 
 | Path | Storage | Lifetime |
 | --- | --- | --- |
+| /dev | [Device files](kernel/devfs.c), based on hardware capabilities | Current kernel session |
 | /ram | [RAMFS](kernel/ramfs.c), read/write without a card | Until the kernel restarts |
 | /sd | [FAT32](kernel/fs.c), read-only | Physical microSD |
 | / and unprefixed paths | Legacy aliases for the FAT32 root | Physical microSD |
 
-The two absolute mount names match whole components, case sensitively.
+Absolute mount names match whole components, case sensitively.
 Root enumeration retains SD contents. Use `ls /ram` to see volatile files.
-Use `/sd/ram` to reach a real SD directory named ram. There is no working directory.
+Use `/sd/ram` or `/sd/dev` for SD directories with those names. There is no working directory.
 RAMFS accepts nested directories and case-sensitive printable ASCII names up to
 63 bytes per component, excluding slash, backslash, dot and dot-dot components.
 The command line still has a 63-byte total limit. For write, append and cp, the
@@ -240,9 +327,86 @@ Use a little-endian i386 static ET_EXEC. Its PT_LOAD segments must fit
 `[0x100000, 0x780000)` and one must include the entire file-backed program
 header table. No virtual address remapping, dynamic linker, TLS or process
 isolation is provided. Linux mode uses six INT 80h argument registers and
-raw negative errno returns, with raw brk semantics. Unsupported calls such
-as Linux stat, fstat and getdents return -ENOSYS. Native file records and
+raw negative errno returns, with raw brk semantics. Unsupported calls
+return -ENOSYS. Native file records and
 signed exit values remain available through `run`.
+
+### Linux i386 memory, vector I/O and process information
+
+Run `linux :memory /ram` to start the [standalone ELF](tests/linux_memory.c).
+It opens `/ram/stage3` exclusively and unlinks it while open. An existing
+file with that name is left untouched and the test stops. Expect
+`i386 memory OK` followed by `Exit 0`. For the serial input check, use
+`linux :memory /ram input` and enter `abc` at the stdin prompt.
+
+| i386 number | Call | XilianOS behavior |
+|---|---|---|
+| 192 | mmap2 | Private anonymous read/write memory only. Use prot 3, flags 0x22, fd -1 and page offset 0 |
+| 91 | munmap | Page-aligned start and a nonzero length rounded up to 4 KiB. A partial unmap preserves both neighbors |
+| 145, 146 | readv, writev | Up to 1024 i386 pointer/length pairs. Skip empty buffers, stop on short transfers and return bytes already transferred on a later error |
+| 20, 64, 224 | getpid, getppid, gettid | One task with PID and TID 1, parent 0 |
+| 65, 132, 147 | getpgrp, getpgid, getsid | Group and session 1. PID arguments accept 0 or 1 |
+| 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid and 32-bit variants | All return 1000, matching auxv and file records |
+| 122 | uname | Six 65-byte fields identifying XilianOS and i386 |
+| 76, 191, 340 | getrlimit, ugetrlimit, prlimit64 | Read-only stack (448 KiB), descriptor (32) and address space (0x6f0000 bytes) limits for this task |
+
+The [allocator](kernel/linux_memory.c) uses free physical SDRAM between
+the heap and 0x780000. It tries a page-aligned hint, then searches downward.
+Every allocation is zeroed before use. A conflicting `brk` returns the old
+break. Running out of contiguous pages returns -ENOMEM. File mappings, shared
+mappings, MAP_FIXED and protection changes are unsupported. Each Linux launch
+starts with an empty map. The kernel checks syscall buffers against live
+pages, but direct CPU accesses after munmap cannot be trapped on this core.
+
+The [dispatcher](kernel/syscall.c) snapshots the iovec table before reading,
+so a destination can overlap a later descriptor. Total lengths above INT32_MAX
+return -EINVAL. A console read stops after one line. File I/O shares offsets
+with scalar reads and writes, including through dup. SD files remain read-only.
+
+Run `pwsh -NoProfile -File tests/maps.ps1` with GCC for exhaustion, holes,
+heap collisions and reuse. The `-LinuxProbe` board test below runs the same
+MEMORY.ELF on WSL Ubuntu and the FPGA. The board also checks its fixed limits,
+page reuse across launches and serial input. This freestanding test does
+not require a Linux libc.
+
+### Linux i386 filesystem interface
+
+`linux` selects the [file ABI adapter](kernel/linux_fs.c). Native `run` keeps
+its own records and descriptors. Numbers follow the [Linux i386 syscall table](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl).
+
+| Numbers | Interface | Behavior |
+| --- | --- | --- |
+| 3, 4, 5, 6 | read, write, open, close | Restore standard streams on launch and allocate the lowest free descriptor |
+| 19, 140 | lseek, _llseek | SET, CUR and END for regular files. _llseek writes an eight-byte result. Positions remain limited to 0 through INT32_MAX |
+| 106, 107, 108 | stat, lstat, fstat | 64-byte i386 records. With no symbolic links, lstat matches stat |
+| 195, 196, 197 | stat64, lstat64, fstat64 | 96-byte i386 records with wide size and inode fields |
+| 141, 220 | getdents, getdents64 | Variable records aligned to four or eight bytes, with dot entries, type and next cookie |
+| 41, 63, 330 | dup, dup2, dup3 | Duplicates share offset and append state. Separate opens have independent offsets |
+| 54 | ioctl | FBIOGET_VSCREENINFO and FBIOGET_FSCREENINFO on /dev/fb0 |
+| 55, 221 | fcntl, fcntl64 | F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and append control via F_SETFL |
+
+Each launch has 32 descriptor numbers backed by at most four independent VFS
+opens. CLOEXEC is per descriptor. There is no execve yet. Unlinking a RAMFS
+file keeps it accessible through existing handles until the last close.
+The Linux SD mount stays read-only.
+
+A short directory buffer retains the next record and returns -EINVAL if
+nothing fits. Seek directories to zero or an earlier returned cookie.
+Cookies may change when the directory changes. Device and user IDs are
+synthetic, timestamps are zero and FAT inode numbers are path hashes.
+Aliases may differ and collisions are possible. Modes are descriptive,
+without multi-user permission enforcement.
+
+The [standalone file probe](tests/linux_files.c) creates stage2 exclusively
+and removes it on success. Run `linux :files /ram` for `i386 files OK` and
+`Exit 0`. Use `linux :files /sd/XOSTEST.TXT readonly` for metadata, seek
+and read checks on an existing file. The board suite starts at XL32 READY,
+runs the same FILES.ELF as WSL Ubuntu and uses a synthetic FAT32 volume.
+
+```powershell
+pwsh -NoProfile -File tests/linux_fs.ps1
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
+```
 
 ### Programmable IDT
 
@@ -337,7 +501,7 @@ EIO. A directory step has a 64-sector budget. All handles close at app exit.
 
 The [break](https://man7.org/linux/man-pages/man2/brk.2.html) starts at the
 16-byte aligned end of the highest loaded segment, including BSS. The maximum
-is 0x780000. Growing the heap zeroes new bytes. Pointers must fit within the
+is 0x780000. Growing the heap zeroes new bytes. Native pointers must fit within the
 application image/heap or the application stack and argument region. Checks
 on syscall buffers cannot protect memory against direct machine instructions.
 Both normal return and explicit exit close descriptors. RAM files remain available.
@@ -392,9 +556,50 @@ upload a temporary kernel, then open the console.
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 ```
 
+## Separate SPI NOR kernel slot
+
+The [SPI boot build](docs/spi_boot.md) keeps only the first stage and ROM
+in the FPGA configuration. It reads a raw XOS1 image from 0x400000 in
+external Flash, validates the header and CRC32, then starts the kernel in
+SDRAM. An invalid or missing image falls back to SD and then USB serial.
+Use `sdboot` for a manual SD boot or `halt` for serial recovery. The
+temporary installer accepts a blank slot only.
+
+## Embedded Flash boot
+
+This build starts the C2 console and the complete kernel directly from the
+FPGA configuration, including when no SD boot file is present. The build
+commands only produce files. Programming external Flash replaces the startup
+configuration. Test the same bitstream in SRAM first and retain a verified
+copy of the previous configuration.
+
+```powershell
+pwsh -NoProfile -File scripts/build_flash.ps1
+pwsh -NoProfile -File tests/embedded.ps1
+pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -Video -SdWrite -BootImage ./build/embedded.bin
+```
+
+Use the [video-console hardware branch](https://github.com/linbufan-create/xilian32/tree/feat/video-console)
+with its wider pROM counter. The [build script](scripts/build_flash.ps1)
+uses Python 3 and liblz4 in WSL Ubuntu to compress XOS1 into a single
+[LZ4 block](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md).
+The ROM verifies the XL33 payload, then the [bootstrap](boot/embedded.c)
+unpacks into SDRAM at 0x40000. It verifies the length, address and CRC32
+before copying the kernel to 0x2000 via the handoff at 0x80000. Failure
+returns to the serial ROM. The C2 configuration permits up to 50 KiB for
+the combined stub and compressed image. Check the final memory and timing
+reports after each build.
+
+- `halt` returns to XL32 READY. Reload the FPGA or power cycle to boot Flash again.
+- `sdboot` starts the trusted /XOSBOOT.BIN on the card, replacing the running
+  session and RAMFS. Invalid images leave the shell running. This command
+  reads the file without updating the card or the Flash image.
+- Omit `-SdWrite` for read-only card hardware. Enabling it preserves the
+  existing create-only `save` facility. Booting never invokes it.
+
 ## SD kernel boot
 
-The FPGA ROM still accepts a pROM guest of at most 32 KiB. It starts a small
+The separate SD-first configuration starts a small
 [read-only first stage](boot/stage1.c) at 0x2000. This stage reads XOSBOOT.BIN
 from the FAT32 root into 0x40000, validates it and copies a short
 [handoff routine](boot/handoff.asm) to 0x80000. The routine copies the payload

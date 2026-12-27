@@ -2,14 +2,20 @@ param([switch]$Pack, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 & "$PSScriptRoot/fatfs.ps1"
+& "$root/scripts/handoff.ps1"
 & "$root/scripts/demo.ps1"
 & "$root/scripts/demo.ps1" -SysTest
 & "$root/scripts/demo.ps1" -Int80
 & "$root/scripts/demo.ps1" -Idt
 & "$root/scripts/demo.ps1" -LinuxAbi
+& "$root/scripts/demo.ps1" -LinuxFiles
+& "$root/scripts/demo.ps1" -LinuxMemory
+& "$root/scripts/demo.ps1" -LinuxFb
+& "$root/scripts/demo.ps1" -FbDemo
 & "$root/scripts/demo.ps1" -LibDemo
 $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
-             "$root/kernel/linux_stack.c",
+             "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
+             "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
              "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources

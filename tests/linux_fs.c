@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the kernel Linux file adapter against RAMFS without a board.
+#include "../kernel/linux_fs.h"
+#include "../kernel/vfs.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+const struct fs_ops fat_ops = {0};
+static unsigned word(const unsigned char *p) {
+  unsigned value;
+  memcpy(&value, p, 4);
+  return value;
+}
+
+int main(void) {
+  unsigned char data[513], *p = data + 1;
+  linux_fd_begin();
+  assert(linux_seek(0, 0, 0) == -29);
+  assert(!linux_stat(NULL, 1, p, 0) && (word(p+8) & 0170000) == 0020000);
+  assert(linux_close(0) == 0);
+  int a = linux_open("/ram/a", 0x80042, 0666);
+  assert(a == 0 && linux_fcntl(a, 1, 0) == 1);
+  assert(linux_dup(a, 0, 0, 41) == 3 && linux_fcntl(3, 1, 0) == 0);
+  assert(linux_fcntl(a, 1030, 12) == 12 && linux_fcntl(12, 1, 0) == 1);
+  assert(linux_fcntl(a, 0, 12) == 13 && linux_fcntl(13, 1, 0) == 0);
+  assert(!linux_fcntl(12, 2, 0) && linux_fcntl(a, 1, 0) == 1);
+  assert(!linux_fcntl(3, 4, 1024) && linux_fcntl(a, 3, 0) == 1026);
+  assert(linux_fcntl(a, 0, 32) == -22);
+  assert(linux_dup(32, a, 0, 63) == -9 && linux_resolve(a) == 3);
+  assert(linux_dup(a, 32, 0, 63) == -9);
+  assert(linux_dup(a, 9, 2, 330) == -22);
+  for (int i = 4; i < 32; ++i)
+    if (i != 12 && i != 13) assert(linux_dup(a, 0, 0, 41) == i);
+  assert(linux_dup(a, 0, 0, 41) == -24);
+  assert(linux_open("/ram/b", 66, 0600) == -24);
+  struct xos_stat st;
+  assert(fs_stat("/ram/b", &st) == -2);
+  for (unsigned i = 3; i < 32; ++i) assert(!linux_close(i));
+  assert(fs_write(linux_resolve(a), "abc", 3) == 3);
+  assert(linux_seek(a, -4, 2) == -22 && linux_seek(a, 0, 1) == 3);
+  assert(linux_seek(a, INT32_MAX, 0) == INT32_MAX);
+  assert(linux_seek(a, 1, 1) == -75 && linux_seek(a, 0, 1) == INT32_MAX);
+  assert(linux_seek(a, 0, 9) == -22);
+  assert(!linux_stat(NULL, a, p, 0));
+  unsigned ino = word(p+4);
+  assert((word(p+8) & 0777) == 0644 && word(p+20) == 3);
+  assert(fs_remove("/ram/a", 0) == -16);
+  assert(!ram_unlink("/a") && fs_stat("/ram/a", &st) == -2);
+  assert(linux_open("/ram/a", 66, 0600) == 3);
+  assert(!linux_stat("/ram/a", 0, p, 0) && word(p+4) != ino && !word(p+20));
+  assert(!linux_stat(NULL, a, p, 1) && word(p+88) == ino && !word(p+20));
+  assert(!linux_close(a) && linux_close(a) == -9);
+  assert(linux_open("/ram/b", 66, 0600) == 0);
+  assert(linux_open("/ram/c", 66, 0600) == 4);
+  int dir = linux_open("/ram", 0, 0);
+  assert(dir == 5 && linux_open("/ram/a", 0, 0) == -24);
+  int alias = linux_dup(dir, 0, 0, 41);
+  assert(alias == 6);
+  assert(linux_dents(dir, p, 15, 0) == -22 && !linux_seek(dir, 0, 1));
+  memset(data, 0xaa, sizeof data);
+  assert(linux_dents(alias, p, 32, 0) == 32);
+  assert(data[0] == 0xaa && p[32] == 0xaa);
+  assert(!strcmp((char *)p+10, ".") && !strcmp((char *)p+26, ".."));
+  assert(p[15] == 4 && p[31] == 4 && word(p+20) == 2);
+  assert(linux_seek(dir, 0, 1) == 2 && linux_dents(dir, p, 14, 0) == -22);
+  assert(linux_dents(alias, p, 16, 0) == 16 && p[15] == 8);
+  unsigned first = word(p);
+  assert(word(p+4) == 3 && linux_seek(alias, 2, 0) == 2);
+  assert(linux_dents(dir, p, 23, 1) == -22);
+  assert(linux_dents(dir, p, 512, 1) == 72);
+  assert(word(p) == first && word(p+8) == 3 && p[16] == 24 && p[18] == 8);
+  assert(!linux_dents(alias, p, 512, 1));
+  assert(!linux_seek(dir, 0, 0) && linux_dents(alias, p, 512, 0) == 80);
+  assert(linux_seek(dir, 6, 0) == -22 && linux_seek(dir, 0, 1) == 5);
+  fs_cleanup();
+  linux_fd_begin();
+  assert(linux_resolve(0) == 0 && linux_resolve(6) == -9);
+  assert(!fs_remove("/ram/a", 0) && !fs_remove("/ram/b", 0) && !fs_remove("/ram/c", 0));
+  puts("XILIANOS LINUX FD AND DIRECTORY HOST PASS");
+}

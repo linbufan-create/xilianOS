@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "../apps/fileabi.h"
 enum action { PROBE, LIST, SHOW };
+void fs_sdboot(void);
 void fs_command(enum action op, const char *path);
 int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size);
 int fs_open(const char *path, unsigned flags);

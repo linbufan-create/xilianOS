@@ -6,7 +6,7 @@
 
 enum { XOS_EXIT = 1, XOS_READ = 3, XOS_WRITE = 4, XOS_OPEN = 5,
        XOS_CLOSE = 6, XOS_UNLINK = 10, XOS_LSEEK = 19, XOS_MKDIR = 39,
-       XOS_RMDIR = 40, XOS_BRK = 45, XOS_STAT = 106, XOS_GETDENTS = 141 };
+       XOS_RMDIR = 40, XOS_BRK = 45, XOS_IOCTL = 54, XOS_STAT = 106, XOS_GETDENTS = 141 };
 
 // XOS_INT80 emits CD 80 directly. The default near call works on older cores.
 static inline int xos_call(const struct xos_api *os, int nr,
@@ -43,6 +43,9 @@ static inline int xos_close(const struct xos_api *os, int fd) {
 }
 static inline int xos_lseek(const struct xos_api *os, int fd, int offset, int whence) {
   return xos_call(os, XOS_LSEEK, fd, offset, whence);
+}
+static inline int xos_ioctl(const struct xos_api *os, int fd, unsigned req, void *p) {
+  return xos_call(os, XOS_IOCTL, fd, req, (uintptr_t)p);
 }
 static inline int xos_stat(const struct xos_api *os, const char *path, struct xos_stat *st) {
   return xos_call(os, XOS_STAT, (uintptr_t)path, (uintptr_t)st, 0);

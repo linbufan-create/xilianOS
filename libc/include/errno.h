@@ -7,6 +7,9 @@ extern int errno;
 #define EBADF 9
 #define ENOMEM 12
 #define EFAULT 14
+#define EACCES 13
+#define ENODEV 19
+#define ENOTTY 25
 #define EBUSY 16
 #define EEXIST 17
 #define ENOSPC 28

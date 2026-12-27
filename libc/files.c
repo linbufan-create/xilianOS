@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/ioctl.h>
 
 static int result(int rc) {
   if (rc >= 0) return rc;
@@ -14,6 +15,9 @@ static int result(int rc) {
 }
 int open(const char *path, int flags, ...) {
   return result(xos_open(xlc_api, path, flags));
+}
+int ioctl(int fd, unsigned request, void *arg) {
+  return result(xos_ioctl(xlc_api, fd, request, arg));
 }
 int close(int fd) {
   return result(xos_close(xlc_api, fd));
@@ -44,6 +48,7 @@ int stat(const char *path, struct stat *st) {
   if (result(xos_stat(xlc_api, path, &info)) < 0) return -1;
   st->st_size = info.size;
   st->st_mode = info.type == XOS_DT_DIR ? (S_IFDIR | 0555) : (S_IFREG | 0444);
+  if (info.type == XOS_DT_CHR) st->st_mode = S_IFCHR | (info.size ? 0666 : 0222);
   if (xos_ram_path(path)) st->st_mode |= 0222;
   return 0;
 }

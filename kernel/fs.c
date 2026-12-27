@@ -11,6 +11,12 @@
 #include "../build/fatfs/ff.h"
 #include "../build/fatfs/diskio.h"
 #endif
+#if defined(XOS_STAGE1) || defined(XOS_HOST_SD) || defined(XOS_UART_ONLY)
+#define con_puts tn20_puts
+#define con_putc tn20_putc
+#else
+#include "console.h"
+#endif
 #include "vfs.h"
 
 #if FF_MAX_SS != 512 || FF_MIN_SS != 512
@@ -69,23 +75,23 @@ static void number(uint32_t n) {
     buf[i++] = '0' + n % 10;
     n /= 10;
   } while (n);
-  while (i) tn20_putc(buf[--i]);
+  while (i) con_putc(buf[--i]);
 }
 
 static int mount_card(int report) {
   int rc = sd_init();
   if (rc) {
     if (rc != 1) sd_release();
-    if (report >= 0) tn20_puts("SD unavailable\r\n");
+    if (report >= 0) con_puts("SD unavailable\r\n");
     return 0;
   }
   if (sd_read_block(0, mbr)) {
-    if (report >= 0) tn20_puts("SD read failed\r\n");
+    if (report >= 0) con_puts("SD read failed\r\n");
     return 0;
   }
-  if (report > 0) tn20_puts("SD LBA0: 512 bytes, CRC OK (read only)\r\n");
+  if (report > 0) con_puts("SD LBA0: 512 bytes, CRC OK (read only)\r\n");
   if (mbr[510] != 0x55 || mbr[511] != 0xaa) {
-    if (report >= 0) tn20_puts("Invalid boot signature\r\n");
+    if (report >= 0) con_puts("Invalid boot signature\r\n");
     return 0;
   }
   budget = 256;
@@ -100,30 +106,41 @@ static int mount_card(int report) {
     if ((!raw && !base) || !span || span - 1 > UINT32_MAX - base) continue;
     FRESULT r = f_mount(&volume, "", 1);
     if (r == FR_DISK_ERR) {
-      if (report >= 0) tn20_puts("Volume read failed\r\n");
+      if (report >= 0) con_puts("Volume read failed\r\n");
       return 0;
     }
     if (r != FR_OK || volume.fs_type != FS_FAT32 || volume.volbase != 0) continue;
     if (report > 0) {
-      if (raw) tn20_puts("Superfloppy");
+      if (raw) con_puts("Superfloppy");
       else {
-        tn20_puts("MBR p");
+        con_puts("MBR p");
         number(i + 1);
       }
-      tn20_puts(" FAT32 LBA=");
+      con_puts(" FAT32 LBA=");
       number(base);
-      tn20_puts(" sectors=");
+      con_puts(" sectors=");
       number(span);
-      tn20_puts("\r\n");
+      con_puts("\r\n");
     }
     return 1;
   }
-  if (report >= 0) tn20_puts("No supported FAT32 volume\r\n");
+  if (report >= 0) con_puts("No supported FAT32 volume\r\n");
   return 0;
 }
 
 #ifndef XOS_STAGE1
 void fat_probe(void) { mount_card(1); }
+
+#if !defined(XOS_HOST_SD) && !defined(XOS_UART_ONLY)
+#include "video.h"
+#include "../boot/load_sd.h"
+void fs_sdboot(void) {
+  // Only called at an idle prompt. Preserve the shell on read or CRC failure.
+  if (!load_sd()) return;
+  video_shutdown();
+  start_sd();
+}
+#endif
 
 static union { FIL file; DIR dir; } objects[4];
 static unsigned open_count;
@@ -205,7 +222,13 @@ static int fat_read(struct file *f, void *buf, unsigned count) {
   return r == FR_OK || got ? (int)got : -5;
 }
 
+static int fat_rewind(struct file *f) {
+  budget = 64;
+  FRESULT r = f_readdir(f->object, NULL);
+  return r == FR_OK ? 0 : fs_error(r);
+}
+
 const struct fs_ops fat_ops = {
-  fat_stat, fat_open, fat_close, fat_size, fat_next, fat_read, NULL, NULL, NULL
+  fat_stat, fat_open, fat_close, fat_size, fat_next, fat_read, NULL, NULL, NULL, fat_rewind
 };
 #endif

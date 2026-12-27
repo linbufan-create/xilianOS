@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Temporary serial guest. Never erase or replace an installed kernel.
+#define XOS_UART_ONLY
 #include "../kernel/fs.c"
 #include "image.h"
 static const uint8_t image[] = {

@@ -2,7 +2,7 @@
 
 ## XilianOS 0.3-dev (中文)
 
-星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的单任务 32 位串行操作环境。灵感来自昔涟。
+星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的单任务 32 位操作环境，支持串口和可选的屏幕输出。灵感来自昔涟。
 
 [内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
 
@@ -20,6 +20,8 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | --- | --- |
 | help | 列出命令 |
 | info | 显示版本和编译的硬件目标 |
+| screen info | 查看[屏幕控制台与帧缓冲](#屏幕控制台与帧缓冲) |
+| sdboot | 从受信任的 SD 内核启动，替换当前 RAM 会话 |
 | sd | 验证扇区零并显示 FAT32 分区、起始 LBA 和扇区数 |
 | save /ram/note NOTE.TXT | 使用支持写入的 FPGA 构建在兼容 SD 卡上创建新文件 |
 | mounts | 显示固定挂载路径和访问模式 |
@@ -37,6 +39,9 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | run :libc / | 使用 readdir 枚举最多 128 个目录项 |
 | run :libc /TEST.TXT | 显示大小和读取位置，回退以验证首字节并报告结束偏移 |
 | linux PATH [ARGS] | 以 Linux i386 初始栈启动受信任的静态 ELF32 |
+| linux :memory /ram | 检查匿名页、向量 I/O 和进程信息 |
+| linux :files /ram | 在 RAMFS 上检查 Linux 文件描述符和目录记录 |
+| linux :files /sd/XOSTEST.TXT readonly | 只读检查卡上已有文件，不显示内容 |
 | linux :abi alpha "two words" | 在板上检查启动栈、寄存器、错误码和退出状态 |
 | run :idt | 在可编程 IDT 位流上检查中断门、陷阱门、嵌套和系统调用 |
 | run :int80 | 用 INT 80h 检查寄存器、错误码、堆和退出路径，预期退出码为 42 |
@@ -50,17 +55,62 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 每个 SD 命令重新挂载第一个可用的 FAT32 主分区（MBR 类型 0x0B 或 0x0C），或直接位于 LBA 0 的 FAT32 卷。使用具有 512 字节扇区的 SDHC/SDXC 卡。不支持 GPT、扩展分区、exFAT 和 NTFS。路径从根目录开始。路径中的空格是字面量，没有周围引号。如果长名称不适合，请使用短别名。非 ASCII 字符显示为问号。输出规范化换行符并替换控制字节（制表符除外）。控制台每条命令最多显示 128 个条目或 8192 字节的文件数据。对于列表和文本显示，256 扇区读取预算限制了对损坏介质的操作。预算超支会报告读取错误。
 
+## 屏幕控制台与帧缓冲
+
+使用支持 [C2 视频端口的 Xilian-32 位流](https://github.com/linbufan-create/xilian32/blob/feat/video-console/docs/video.md)。USB 串口负责输入，HDMI 接口输出兼容 DVI 的 720×480 视频，画布为居中的 640×480。执行 `screen info` 查看驱动状态。无视频位流仍可使用串口，旧视频位流保留 COM1 镜像，每次写入时刷新整帧。
+
+| 命令 | 用途 |
+| --- | --- |
+| `screen demo` | 显示 16 色色卡和编号 |
+| `clear` | 返回文本模式，按当前颜色清屏并将光标归位 |
+| `cursor 4 12` | 将下一条提示符定位到第 4 列、第 12 行，列范围 0–79，行范围 0–29 |
+| `color 14 0` | 设置后续字符的前景和背景色，默认值为 `color 7 0` |
+| `fb demo` | 显示 RGB332 彩条与棋盘格，输入 `fb text` 返回文本 |
+| `run :fb` 后输入 `fb show` | 运行[原生 C 绘图示例](apps/fbdemo.c)，再次显示保留的图案 |
+| `linux :fb` | 在支持 INT 80h 和 C2 的位流上运行 [i386 设备测试](tests/linux_fb.c) |
+| `screen test`、`fb test` | 改写对应画面，从 FPGA 回读字符、属性或像素进行自检 |
+
+[控制台](kernel/console.c)独立驱动 80×30 个 ASCII 字符单元。命令输入只在屏幕本地回显，标准输出和错误输出同时送往串口。以 O_WRONLY 打开 `/dev/console` 可只写屏幕。支持 CR、LF、退格、制表、换页，以及 CSI H/f（行列从 1 开始）、A/B/C/D、2J、K、?25h/l 和基本 16 色 SGR。C 字符串 `"\033[2J\033[3;5H\033[96mHello\033[0m"` 会清屏、定位并显示亮青色文字。前台程序退出时恢复文本模式、光标显示和进入应用前的 Shell 配色。当前没有本地键盘输入。
+
+[设备节点](kernel/devfs.c)禁止创建、截断和追加。`/dev/fb0` 是可定位的字符设备，160×120，每行 160 字节，共 19,200 字节。左上角为原点，偏移为 `160*y+x`，位 7:5、4:2、1:0 分别表示红、绿、蓝。写入后切换到图形模式。读取使用所有打开实例共享的内核缓存。首次更新初始化整帧，C2 后续只传输修改区间。读写跨过末尾时只传输剩余字节，在末尾读取返回 0，非空写入返回 ENOSPC。越界定位失败。单缓冲更新可能出现撕裂，绕过驱动写端口会导致缓存失配。
+
+通过 ioctl 54 支持 [Linux fbdev](https://docs.kernel.org/fb/api.html) 的两项只读查询，[结构体](apps/fb.h)采用 i386 布局。暂不支持文件 mmap、设置分辨率、平移或直接访问物理显存。不支持的请求返回 ENOTTY。无视频硬件时打开设备返回 ENODEV。
+
+```powershell
+pwsh -NoProfile -File tests/display.ps1
+pwsh -NoProfile -File tests/display_board.ps1 -Port COM4
+```
+
+第一项使用主机模拟端口。第二项连接已运行新内核的板子，替换测试画面并保留运行状态。旧版视频位流加 `-Legacy`。C2 帧缓冲自检会写入随地址变化的图案，逐字节核对 FPGA 中的 19,200 字节，再检查末尾短写和越界保护。接口信号、同步及实际颜色需要接显示器确认。
+
+### 不接显示器查看显存
+
+关闭其他占用 COM4 的终端。下面的命令会在板上运行示例，再回读对应的显存。
+
+```powershell
+pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Text -Demo -Render
+pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Pixels -Demo -Render
+```
+
+[采集脚本](scripts/capture.ps1)通过串口执行 `screen dump` 或 `fb dump`，校验长度、行数及校验和，将原始字节保存到 `build/` 下的新目录。文本为 2,400 组字符与属性，图像为 RGB332。省略 `-Demo` 时直接读取已有内容，文本中会包含串口提示符和命令回显。图形显存需要先初始化。省略 `-Render` 时无需仿真器或图像转换工具。
+
+指定 `-Render` 后，[Xilian-32](https://github.com/linbufan-create/xilian32/tree/feat/video-console) 的 Verilator 测试台通过视频端口回放这些数据，由 FFmpeg 将 720×480 的 PPM 转为 PNG。硬件仓库不在默认目录时用 `-Hardware` 指定。下面是实板显存经 RTL 回放的结果，回放隐藏闪烁光标，未经过 HDMI 采集。
+
+![文本显存回放](docs/display/text.png)
+![RGB332 显存回放](docs/display/pixels.png)
+
 ## 虚拟文件系统和 RAMFS
 
-[VFS](kernel/vfs.c) 拥有四个共享描述符（3 到 6）、访问模式、文件位置和到[两个后端](kernel/vfs.h)的分派。Shell 命令、ELF 加载器和程序系统调用使用相同的接口。使用 `mounts` 显示固定路由。`sd` 命令探测卡是否存在。
+[VFS](kernel/vfs.c) 拥有四个共享描述符（3 到 6）、访问模式、文件位置和到[三个后端](kernel/vfs.h)的分派。Shell 命令、ELF 加载器和程序系统调用使用相同的接口。使用 `mounts` 显示固定路由。`sd` 命令探测卡是否存在。
 
 | 路径 | 存储 | 生命周期 |
 | --- | --- | --- |
+| /dev | [设备文件](kernel/devfs.c)，按硬件能力提供 | 当前内核运行期间 |
 | /ram | [RAMFS](kernel/ramfs.c)，无卡时读写 | 直到内核重启 |
 | /sd | [FAT32](kernel/fs.c)，只读 | 物理 microSD |
 | / 和未加前缀的路径 | FAT32 根的传统别名 | 物理 microSD |
 
-两个绝对挂载名称匹配完整组件，区分大小写。根枚举保留 SD 内容。使用 `ls /ram` 查看易失性文件。使用 `/sd/ram` 访问名为 ram 的真实 SD 目录。没有工作目录。RAMFS 接受嵌套目录和区分大小写的可打印 ASCII 名称，每个组件最多 63 字节，排除斜杠、反斜杠、点和点点组件。命令行仍有 63 字节总限制。对于 write、append 和 cp，第一个路径在第一个空格处结束。文本存储时不添加换行符。
+绝对挂载名称匹配完整组件，区分大小写。根枚举保留 SD 内容。使用 `ls /ram` 查看易失性文件。使用 `/sd/ram` 或 `/sd/dev` 访问 SD 卡上的同名目录。没有工作目录。RAMFS 接受嵌套目录和区分大小写的可打印 ASCII 名称，每个组件最多 63 字节，排除斜杠、反斜杠、点和点点组件。命令行仍有 63 字节总限制。对于 write、append 和 cp，第一个路径在第一个空格处结束。文本存储时不添加换行符。
 
 ```text
 mkdir /ram/work
@@ -151,7 +201,54 @@ linux /sd/ABI.ELF alpha "two words"
 
 [初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。包含程序名在内最多 8 个参数。环境固定为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
 
-程序须为小端 i386 静态 ET_EXEC，所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接、TLS 或进程隔离。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。Linux 文件记录格式尚未接入，`stat`、`fstat`、`getdents` 等未支持的调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+程序须为小端 i386 静态 ET_EXEC，所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接、TLS 或进程隔离。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+
+### Linux i386 内存、向量 I/O 与进程信息
+
+运行 `linux :memory /ram` 启动[独立 ELF 测试](tests/linux_memory.c)。程序以排他方式创建 `/ram/stage3`，打开后立即删除目录项。如有同名文件，测试会停止并保留原文件。成功时输出 `i386 memory OK` 和 `Exit 0`。要测试串口输入，运行 `linux :memory /ram input`，在 stdin 提示后输入 `abc` 并回车。
+
+| i386 编号 | 调用 | XilianOS 行为 |
+|---|---|---|
+| 192 | mmap2 | 仅支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
+| 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
+| 145, 146 | readv, writev | 最多 1024 组 i386 地址与长度。跳过空缓冲区，遇到短传输停止，后续出错时返回已传输的字节数 |
+| 20, 64, 224 | getpid, getppid, gettid | 单任务，PID 和 TID 为 1，父进程号为 0 |
+| 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0 或 1 |
+| 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid 及其 32 位版本 | 均返回 1000，与 auxv 和文件记录一致 |
+| 122 | uname | 返回 6 个各占 65 字节的字段，系统名为 XilianOS，机器类型为 i386 |
+| 76, 191, 340 | getrlimit, ugetrlimit, prlimit64 | 只读查询本任务的栈上限 448 KiB、描述符上限 32 和地址空间上限 0x6f0000 字节 |
+
+[页分配器](kernel/linux_memory.c)使用堆顶与 0x780000 之间的物理 SDRAM。优先尝试按页对齐的建议地址，找不到时从高地址向下搜索。每次分配都会清零。若 `brk` 与映射冲突，返回原堆顶。连续页不足返回 -ENOMEM。暂不支持文件映射、共享映射、MAP_FIXED 和修改保护属性。每次启动 Linux 程序都会重置映射表。内核会检查系统调用缓冲区是否跨入已释放的页，当前精简核无法拦截程序直接访问已释放地址的机器指令。
+
+[系统调用分发器](kernel/syscall.c)先复制 iovec 表，再向目标缓冲区写入数据，允许目标覆盖后续描述符。总长度超过 INT32_MAX 返回 -EINVAL。串口读取最多取一行。向量调用与普通读写共用文件偏移，dup 得到的描述符也共享偏移。SD 文件保持只读。
+
+使用 GCC 运行 `pwsh -NoProfile -File tests/maps.ps1` 检查内存耗尽、空洞、堆冲突及重用。下方 `-LinuxProbe` 测试在 WSL Ubuntu 和 FPGA 上执行同一份 MEMORY.ELF，板上另测固定资源上限、跨程序页面重用和串口输入。该程序无需 Linux libc。
+
+### Linux i386 文件系统接口
+
+`linux` 使用[文件 ABI 适配层](kernel/linux_fs.c)，`run` 保留原生结构和文件描述符规则。下表中的编号来自 [Linux i386 系统调用表](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_32.tbl)。
+
+| 系统调用号 | 接口 | 行为 |
+| --- | --- | --- |
+| 3、4、5、6 | read、write、open、close | 每次启动恢复标准输入输出，打开文件时优先使用最低空闲编号 |
+| 19、140 | lseek、_llseek | 常规文件支持 SET、CUR、END，_llseek 写回 8 字节结果。位置仍限 0 至 INT32_MAX |
+| 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
+| 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
+| 141、220 | getdents、getdents64 | 按 4 或 8 字节对齐的变长记录，包含点目录、类型和下一项位置 |
+| 41、63、330 | dup、dup2、dup3 | 复制的描述符共享偏移和追加状态。独立 open 各有偏移 |
+| 54 | ioctl | /dev/fb0 支持 FBIOGET_VSCREENINFO 和 FBIOGET_FSCREENINFO |
+| 55、221 | fcntl、fcntl64 | 支持 F_DUPFD、F_DUPFD_CLOEXEC、F_GETFD、F_SETFD、F_GETFL 和 F_SETFL 的追加标志 |
+
+每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。CLOEXEC 按描述符保存，目前没有 execve。RAMFS 文件在 unlink 后仍可通过已有描述符读写，最后一个打开实例关闭时回收数据。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
+
+目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
+
+[独立文件测试](tests/linux_files.c)在私有目录中以排他方式创建 stage2，测试成功后删除。常规内核可运行 `linux :files /ram`，成功时输出 `i386 files OK` 和 `Exit 0`。使用 `linux :files /sd/XOSTEST.TXT readonly` 仅检查已有文件的元数据、定位和读取。以下板级测试从 XL32 READY 开始，使用合成 FAT32 卷，不改写实卡。WSL Ubuntu 和开发板执行相同的 FILES.ELF。
+
+```powershell
+pwsh -NoProfile -File tests/linux_fs.ps1
+pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Idt -LinuxProbe
+```
 
 ### 可编程 IDT
 
@@ -207,7 +304,7 @@ pwsh -NoProfile -File tests/board.ps1 -Port COM4 -Int80
 
 [记录布局](apps/fileabi.h)是星璃 OS 特有的。路径在终止符之前最多 255 字节。允许 seek 超过 EOF。下一次读取返回零，直到光标移回文件中。实际的 FAT 链遍历推迟到读取，并共享其 256 扇区 I/O 预算。因此，在大型碎片文件上的远距 seek 可以成功，而随后的读取失败并返回 EIO。目录步骤有 64 扇区预算。所有句柄在应用退出时关闭。
 
-[断点](https://man7.org/linux/man-pages/man2/brk.2.html)从最高加载段的 16 字节对齐结束处开始，包括 BSS。最大值是 0x780000。增长堆会将新字节清零。指针必须在应用程序映像/堆或应用程序堆栈和参数区域内。系统调用缓冲区上的检查无法保护内存免受直接机器指令的影响。正常返回和显式退出都关闭描述符。RAM 文件仍然可用。
+[断点](https://man7.org/linux/man-pages/man2/brk.2.html)从最高加载段的 16 字节对齐结束处开始，包括 BSS。最大值是 0x780000。增长堆会将新字节清零。原生程序的指针必须在应用程序映像/堆或应用程序堆栈和参数区域内。系统调用缓冲区上的检查无法保护内存免受直接机器指令的影响。正常返回和显式退出都关闭描述符。RAM 文件仍然可用。
 
 Stdin 接受最多 63 个可打印 ASCII 字符加换行。短读取保留未使用的后缀。终端处理 0x1e 前缀的读取提示，并在重定向输入耗尽时发送 EOT。控制台输出丢弃 CR，将 LF 转换为 CRLF，并将 0x1e 替换为问号以保护终端帧。使用循环进行文件读取并处理短传输。普通描述符无法写入 SD。
 
@@ -244,9 +341,29 @@ pwsh -NoProfile -File scripts/build.ps1
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 ```
 
+## SPI Flash 独立内核区
+
+[独立内核启动方案](docs/spi_boot.md)将引导程序和串口 ROM 保留在 FPGA 配置中，从外部 Flash 的 `0x400000` 读取 XOS1 镜像。内核上限为 192 KiB，加载前检查地址、长度和 CRC32。读取或校验失败会尝试 SD 卡根目录的 `XOSBOOT.BIN`，两者均失败则返回串口。进入系统后可用 `sdboot` 手动切换到 SD 卡，或用 `halt` 回到串口加载器。临时安装器仅允许写入全空的内核区，不支持擦除或原地更新。
+
+## 内置内核的 Flash 启动
+
+此配置把 C2 显示控制器、启动程序和压缩内核一起放入 FPGA 配置。上电直接启动内置系统，无需从串口上传，也不依赖 SD 上的启动文件。以下命令只构建文件。写外部 Flash 会替换启动配置，应先保留已核验的旧配置，再用 SRAM 测试同一份新位流。
+
+```powershell
+pwsh -NoProfile -File scripts/build_flash.ps1
+pwsh -NoProfile -File tests/embedded.ps1
+pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -Video -SdWrite -BootImage ./build/embedded.bin
+```
+
+需要带扩展 pROM 计数器的[硬件分支](https://github.com/linbufan-create/xilian32/tree/feat/video-console)。[构建脚本](scripts/build_flash.ps1)使用 WSL Ubuntu 中的 Python 3 和 liblz4 将 XOS1 压成单个 [LZ4 块](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md)。ROM 校验 XL33 后，[引导程序](boot/embedded.c)将内核解压到 SDRAM 的 0x40000，验证长度、地址及 CRC32，再由 0x80000 的交接代码复制到 0x2000 执行。校验失败则返回串口加载器。C2 配置下压缩内核与引导程序合计最多 50 KiB，每次构建均应核查资源和时序。
+
+- `halt` 返回 XL32 READY。重新加载 FPGA 配置或断电重启即可再次启动 Flash 内的系统。
+- `sdboot` 从卡上读取受信任的 /XOSBOOT.BIN。加载成功会替换当前会话和 RAMFS，文件无效则留在原 Shell。此命令不改写 SD 文件或 Flash。
+- 省略 `-SdWrite` 可构建只读 SD 硬件。启用它可保留原有的 `save` 新建文件功能，启动时不会执行保存。
+
 ## SD 内核启动
 
-FPGA ROM 仍然接受最多 32 KiB 的 pROM 客户机。它在 0x2000 启动一个小的[只读第一级](boot/stage1.c)。该级从 FAT32 根目录读取 XOSBOOT.BIN 到 0x40000，验证它并将一个短的[交接例程](boot/handoff.asm)复制到 0x80000。该例程将有效负载复制到第一级之上，将 ESP 重置为 0x800000 并跳转到 0x2000。SDK 启动清除新的 BSS。文件缺失、读取错误、无效头或 CRC 失败返回 XL32 READY。只使用受信任的卡。CRC 检测损坏，不认证可执行代码。
+单独构建的 SD 优先配置在 0x2000 启动一个小的[只读第一级](boot/stage1.c)。该级从 FAT32 根目录读取 XOSBOOT.BIN 到 0x40000，验证它并将一个短的[交接例程](boot/handoff.asm)复制到 0x80000。该例程将有效负载复制到第一级之上，将 ESP 重置为 0x800000 并跳转到 0x2000。SDK 启动清除新的 BSS。文件缺失、读取错误、无效头或 CRC 失败返回 XL32 READY。只使用受信任的卡。CRC 检测损坏，不认证可执行代码。
 
 [打包器](scripts/pack_kernel.py)发出 XOS1 魔数，后跟三个小端 32 位字（加载地址 0x2000、有效负载字节长度和有效负载的 IEEE CRC32），然后是平面内核。格式将有效负载限制为 192 KiB，构建检查 BSS 在 0x40000 之前结束。第一级在打开文件后将 FAT 遍历限制为 1536 次扇区读取。因此碎片可能会影响哪些文件启动。使用 Python 3 进行打包。
 

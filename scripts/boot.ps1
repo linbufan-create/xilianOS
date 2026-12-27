@@ -79,7 +79,7 @@ try {
   }
   Write-Output $info
   if ($Test) {
-    Assert-XosReply 'help' "help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT"
+    Assert-XosReply 'help' "help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo|dump  clear  cursor X Y  color FG BG`r`nfb demo|show|text|test|dump  run :fb  linux :fb"
     if (!$Attach) {
       Assert-XosReply 'get' ''
       Assert-XosReply 'ls /ram' '(empty)'
@@ -109,6 +109,11 @@ try {
       Assert-XosReply 'run :idt' "IDT OK: INT3 INTO 80 81 FF`r`nExit 0"
     }
     if ($Int80 -or $Idt) {
+      if (!$Attach) {
+        Assert-XosReply 'linux :memory /ram' "i386 memory OK`r`nExit 0"
+        Assert-XosReply 'linux :files /ram' "i386 files OK`r`nExit 0"
+        Assert-XosReply 'ls /ram' '(empty)'
+      }
       Assert-XosReply 'linux :abi alpha "two words"' "i386 stack envp auxv regs errno OK`r`nExit 37"
       Assert-XosReply 'linux :abi wrong' 'Exit 11'
       Assert-XosReply 'linux :abi' "i386 stack envp auxv regs errno OK`r`nExit 37"

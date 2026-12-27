@@ -2,6 +2,7 @@
 #ifndef XLC_DIRENT_H
 #define XLC_DIRENT_H
 #include <stddef.h>
+#define DT_CHR 2
 #define DT_DIR 4
 #define DT_REG 8
 struct dirent {
