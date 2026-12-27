@@ -8,9 +8,11 @@ param(
   [switch]$Idt,
   [switch]$CheckSD,
   [ValidateSet('Menu','TUI','GUI')][string]$Desktop,
+  [switch]$Mirror,
   [switch]$ShellOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($Mirror -and !$Desktop) { $Desktop = 'Menu' }
 if ($Desktop -and $ShellOnly) { throw 'The shell-only build has no desktop' }
 if ($Desktop -and $Test) { throw 'Choose either -Desktop or -Test' }
 if ($CheckSD -and !$Test) { throw 'Use -CheckSD with -Test' }
@@ -152,6 +154,7 @@ try {
   } else {
     if ($Desktop) {
       . "$PSScriptRoot/desktop.ps1"
+      if ($Mirror) { . "$PSScriptRoot/mirror.ps1" }
       Invoke-XosDesktop $Desktop
     }
     Write-Host 'Type help for commands. Ctrl+C detaches.'

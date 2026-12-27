@@ -16,6 +16,17 @@ The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRA
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a 160x120 pixel interface or the shell on a C2 board. Use the PC keyboard
 over USB serial. Tab switches views without losing the selected file or note.
+For a board already running the desktop, run the following in an interactive
+PowerShell terminal to see its actual video RAM on the computer.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Mirror
+```
+
+This [optional viewer](docs/desktop.md#usb-display-without-a-monitor) needs
+Python with Tk and a matching hardware checkout. It reads one frame after
+each action. For HDMI and keyboard input alone, replace `-Mirror` with
+`-Desktop Menu`.
 
 ![Cyrene GUI replayed from Tang Nano 20K framebuffer RAM](docs/display/cyrene-gui.png)
 

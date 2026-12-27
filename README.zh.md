@@ -8,6 +8,14 @@
 
 [昔涟主题桌面](docs/desktop.md)在 C2 版开发板上提供 80×30 文字界面、160×120 图形界面和命令行。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。
 
+已经启动桌面内核、暂时没接显示器时，在交互式 PowerShell 中运行以下命令，就能用电脑窗口查看实板显存。
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Mirror
+```
+
+[串口预览窗口](docs/desktop.md#usb-display-without-a-monitor)使用本机 Python、Tk 和配套的 Xilian-32 硬件源码。每次操作后读取一帧，读取期间会忽略重复按键。接 HDMI 显示器时可把 `-Mirror` 换成 `-Desktop Menu`，只传按键。选择 Shell 或按 Q 回到当前串口命令行，输入 `ui`、`tui` 或 `gui` 可以再打开桌面。
+
 ![昔涟主题图形界面，从 Tang Nano 20K 帧缓冲读回并经 RTL 回放](docs/display/cyrene-gui.png)
 
 ## 连接已编程的开发板

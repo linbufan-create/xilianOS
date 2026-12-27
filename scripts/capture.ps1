@@ -8,7 +8,6 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pixels = $Plane -eq 'Pixels'
 $tag = if ($pixels) { 'P' } else { 'T' }
-$rows = if ($pixels) { 120 } else { 30 }
 $cmd = if ($pixels) { 'fb dump' } else { 'screen dump' }
 $commands = @()
 if ($Demo) {
@@ -17,19 +16,13 @@ if ($Demo) {
 $commands += $cmd
 $lines = @($commands | & pwsh -NoProfile -File "$PSScriptRoot/boot.ps1" -Attach -Port $Port)
 if ($LASTEXITCODE) { throw 'Snapshot transport failed' }
+. "$PSScriptRoot/snapshot.ps1"
 $start = [Array]::IndexOf($lines, "XOSRAM1 $tag")
-if ($start -lt 0 -or $lines.Count -ne $start + $rows + 2) {
-  throw 'Missing or incomplete C2 readback. Check screen info and initialize the selected plane.'
-}
+if ($start -lt 0) { throw 'Missing C2 readback. Check screen info and initialize the selected plane.' }
 if ($Demo -and $pixels -and $lines -cnotcontains 'libc fb0 OK - use fb show') {
   throw 'Framebuffer application failed'
 }
-$data = $lines[($start+1)..($start+$rows)]
-if ($data -cnotmatch '^[0-9A-F]{320}$') { throw 'Malformed snapshot line' }
-$bytes = [Convert]::FromHexString(($data -join ''))
-[long]$sum = 0
-foreach ($v in $bytes) { $sum = ($sum * 33 + $v) -band 4294967295L }
-if ($lines[-1] -cne ('END {0:X8}' -f $sum)) { throw 'Snapshot checksum mismatch' }
+$bytes = ConvertFrom-XosSnapshot $lines[$start..($lines.Count-1)] $tag
 $out = Join-Path $root ('build/capture_' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $out | Out-Null
 $bin = Join-Path $out "$Plane.bin"

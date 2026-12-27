@@ -69,11 +69,41 @@ compressed kernel and loader in the C2 pROM. Use `-ShellOnly` when testing
 that kernel with `boot.ps1 -Attach -Test`. Its existing console and framebuffer
 commands work independently of the desktop.
 
+## USB display without a monitor
+
+In an interactive PowerShell 7 terminal at the OS checkout, attach to a
+running desktop kernel. Change COM4 to the board's port.
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Mirror
+```
+
+The [bridge](../scripts/mirror.ps1) uses the existing UART session and the
+same [snapshot checksum](../scripts/snapshot.ps1) as the capture tool.
+The [viewer](../scripts/mirror.py) needs local Python 3 with Tk and the
+matching Xilian-32 checkout for the C2 font and palette. Set `-Hardware`
+if the checkout is outside `C:\Tools\x86_cpu_from_scratch`. No network
+listener or extra Python packages are used. The window displays a single
+720x480 scanout with the cursor hidden. It reads the active plane on entry
+and after each action. The board draws every frame.
+
+Click inside the window to use the keyboard. Use the on-screen shortcuts or
+the same keys as above. Wait for the status bar to show the new view before
+the next key. A 19,200-byte framebuffer is sent as hex over the serial port,
+so a redraw can take several seconds. Input during transfer is ignored.
+Choose Q or close the window to return to the terminal. Type `gui`, `tui` or
+`ui` to reopen the viewer. Redirected stdin runs the viewer hidden and
+prints a SHA-256 digest of each displayed PPM frame for the board tests.
+To avoid the extra serial traffic with an HDMI display, omit `-Mirror` and
+use `-Desktop Menu`.
+
 ## Tests
 
 ```powershell
 pwsh -NoProfile -File tests/ui.ps1
 pwsh -NoProfile -File tests/ui_board.ps1 -Port COM4 -CheckSD -CheckPixels
+pwsh -NoProfile -File tests/mirror.ps1
+pwsh -NoProfile -File tests/mirror.ps1 -Port COM4
 ```
 
 The host test uses simulated ports. The second command expects a running
@@ -81,3 +111,10 @@ kernel and exercises USB input. With `-CheckPixels` it reads two full frames and
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual
 video RAM. RTL replay checks pixel generation up to the scanout. Verifying
 the physical video link requires a monitor.
+
+The [mirror test](../tests/mirror.ps1) checks frame sizes, invalid rows,
+checksums, Tk readback, scaling, input gating and note validation. With
+`-Port`, it attaches without rebooting, selects TUI, switches to GUI and
+back, then returns to the shell. The test compares all four displayed
+frames to the menu, TUI and GUI images on this page, decoded to raw RGB.
+It does not change files or notes.

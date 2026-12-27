@@ -1,5 +1,15 @@
 # Used by boot.ps1 after the UART handshake. Input is one key per round trip.
 function Invoke-XosDesktop([string]$Mode) {
+  $viewer = $null
+  try {
+    if ($Mirror) { $viewer = Start-XosMirror $Hardware }
+    Invoke-XosKeys $Mode $viewer
+  } finally {
+    if ($viewer) { Stop-XosMirror $viewer }
+  }
+}
+
+function Invoke-XosKeys([string]$Mode, $Viewer) {
   $keys = @{
     UpArrow='prev'; LeftArrow='prev'; W='prev'; A='prev'
     DownArrow='next'; RightArrow='next'; S='next'; D='next'
@@ -14,14 +24,17 @@ function Invoke-XosDesktop([string]$Mode) {
   while ($true) {
     Write-Output $response
     if ($response -ceq 'UI Shell') { break }
+    $key = $null
+    if ($Viewer) { $key = Read-XosMirror $Viewer $response }
     if ([Console]::IsInputRedirected) {
       $key = [Console]::ReadLine()
       if ($null -eq $key) { return }
-    } else {
+    } elseif (!$Viewer) {
       $key = [Console]::ReadKey($true).Key.ToString()
     }
-    if ($key -eq 'E') {
-      $value = Read-XosLine 'Note (1-55 ASCII characters, blank cancels)'
+    if ($key -eq 'E' -or $key.StartsWith('NOTE ')) {
+      $value = if ($key -eq 'E') { Read-XosLine 'Note (1-55 ASCII characters, blank cancels)' }
+               else { $key.Substring(5) }
       if (!$value) { continue }
       if ($value.Length -gt 55 -or $value -cmatch '[^ -~]') {
         Write-Warning 'Expected up to 55 printable ASCII characters'
