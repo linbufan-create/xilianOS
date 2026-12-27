@@ -1,5 +1,5 @@
 # Check the live desktop without creating or reading regular files.
-param([Parameter(Mandatory)][string]$Port, [switch]$CheckSD)
+param([Parameter(Mandatory)][string]$Port, [switch]$CheckSD, [switch]$CheckPixels)
 $ErrorActionPreference = 'Stop'
 $boot = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/boot.ps1'
 function Test-DesktopKeys([string]$Mode, [string[]]$Keys, [string[]]$Expected) {
@@ -32,5 +32,27 @@ if ($CheckSD) {
     'UI TUI Folder (0/0 - Empty folder|1/([1-9]|[1-5][0-9]|6[0-4])( - First 64 entries)?)',
     'UI TUI Folder (0/0 - Empty folder|1/([1-9]|[1-5][0-9]|6[0-4])( - First 64 entries)?)',
     'UI Shell')
+}
+Test-DesktopKeys 'Menu' @('DownArrow','Enter','Enter','Tab','Tab','UpArrow','Enter',
+                          'Tab','DownArrow','Tab','Home','DownArrow','DownArrow','Enter','Q') @(
+  'UI Menu TUI', 'UI Menu GUI', 'UI GUI Home Files', 'UI GUI Volumes /ram',
+  'UI TUI Volumes /ram', 'UI GUI Volumes /ram', 'UI GUI Volumes /dev', 'UI GUI Folder 1/2',
+  'UI TUI Folder 1/2', 'UI TUI Folder 2/2', 'UI GUI Folder 2/2', 'UI GUI Home Files',
+  'UI GUI Home Notes', 'UI GUI Home System', 'UI GUI System', 'UI Shell')
+if ($CheckPixels) {
+  $capture = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/capture.ps1'
+  function Get-FrameHash([string[]]$Commands) {
+    $reply = @($Commands | & pwsh -NoProfile -File $boot -Port $Port -Attach)
+    if ($LASTEXITCODE -or $reply[-1] -cne 'UI GUI Home Files') { throw "Unexpected view: $reply" }
+    $frame = & pwsh -NoProfile -File $capture -Port $Port -Plane Pixels
+    if ($LASTEXITCODE -or (Get-Item $frame).Length -ne 19200) { throw 'Invalid frame' }
+    return (Get-FileHash -LiteralPath $frame).Hash
+  }
+  $full = Get-FrameHash @('gui')
+  $partial = Get-FrameHash @('ui next','ui prev')
+  if ($full -ne $partial) { throw "Pixel mismatch: $full $partial" }
+  Write-Output "Full and incremental C2 frames match $full"
+  $off = @('ui exit' | & pwsh -NoProfile -File $boot -Port $Port -Attach)
+  if ($LASTEXITCODE -or $off -cnotcontains 'UI Shell') { throw 'UI exit failed' }
 }
 Write-Output 'XILIANOS UI BOARD PASS'

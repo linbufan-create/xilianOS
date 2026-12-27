@@ -90,9 +90,13 @@ static void files(const struct desktop *d) {
 }
 
 static void panel(const struct desktop *d) {
-  if (d->page == HOME) {
+  if (d->page == CHOOSE) {
+    sky();
+    label(40,20,PINK,"C Y R E N E");
+    label(30,22,ICE,"Type 1, 2 or 3 in the serial shell");
+  } else if (d->page == HOME) {
     static const char *const hints[] = {
-      "Open RAM, SD or device files", "Keep one note until reset",
+      "Browse RAM, SD or device files", "Keep one note until reset",
       "View hardware and RAM usage", "Return to the serial shell"
     };
     sky();
@@ -125,6 +129,8 @@ static void panel(const struct desktop *d) {
 }
 
 void ui_tui(const struct desktop *d) {
+  static const char *const modes[] = {"Text   / TUI", "Pixel  / GUI", "Shell"};
+  int menu = d->page == CHOOSE;
   video_ink(ICE);
   video_clear();
   if (video_type() != VIDEO_DIRECT) return;
@@ -134,17 +140,17 @@ void ui_tui(const struct desktop *d) {
   label(18,2,MUTED,"/");
   label(21,2,AQUA,"Cyrene");
   label(58,2,SKY,"Tang Nano 20K");
-  text(73,2,NIGHT,PINK," TUI ",5);
+  text(72,2,NIGHT,PINK,menu ? " MENU " : " TUI ",6);
   label(4,4,MUTED,"-----------------------------------------------------------------------");
-  label(4,6,SKY,"WORKSPACE");
-  for (unsigned i = 0; i < 4; ++i) {
+  label(4,6,SKY,menu ? "CHOOSE A VIEW" : "WORKSPACE");
+  for (unsigned i = 0; i < (menu ? 3u : 4u); ++i) {
     unsigned y = 9 + 3*i;
-    unsigned on = d->home == i;
+    unsigned on = (menu ? d->choice : d->home) == i;
     unsigned bg = on ? PINK : NIGHT;
     if (on) band(4,y,19,bg);
     char id[] = {'0',(char)('1'+i),0};
     text(5,y,on ? NIGHT : MUTED,bg,id,2);
-    text(10,y,on ? NIGHT : ICE,bg,ui_apps[i],12);
+    text(10,y,on ? NIGHT : ICE,bg,menu ? modes[i] : ui_apps[i],12);
   }
   for (unsigned y = 6; y < 24; ++y) label(25,y,MUTED,"|");
   label(4,22,MINT,"+");
@@ -157,6 +163,8 @@ void ui_tui(const struct desktop *d) {
   label(27,27,ICE,"Open");
   label(36,27,AQUA,"Esc");
   label(40,27,ICE,"Back");
+  label(50,27,PINK,"Tab");
+  label(54,27,ICE,"GUI");
   label(66,27,PINK,"Q");
   label(68,27,ICE,"Shell");
   video_graphics(0);

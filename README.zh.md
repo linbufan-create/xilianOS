@@ -6,7 +6,9 @@
 
 [内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
 
-[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面，可以只读浏览文件、记录内存便笺和查看系统信息。运行新版 C2 内核时输入 `tui`，或用 `-Attach -Desktop TUI` 连接，通过电脑键盘和 USB 串口操作。
+[昔涟主题桌面](docs/desktop.md)在 C2 版开发板上提供 80×30 文字界面、160×120 图形界面和命令行。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。
+
+![昔涟主题图形界面，从 Tang Nano 20K 帧缓冲读回并经 RTL 回放](docs/display/cyrene-gui.png)
 
 ## 连接已编程的开发板
 

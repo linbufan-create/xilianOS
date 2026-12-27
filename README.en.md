@@ -9,9 +9,11 @@ The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kerne
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
 The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. There is no multitasking or memory isolation.
 
-The optional [Cyrene desktop](docs/desktop.md) provides a keyboard-driven
-80x30 workspace for browsing files, keeping a RAM note and viewing system
-information. On a running C2 build, use `tui` or attach with `-Desktop TUI`.
+The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
+a 160x120 pixel interface or the shell on a C2 board. Use the PC keyboard
+over USB serial. Tab switches views without losing the selected file or note.
+
+![Cyrene GUI replayed from Tang Nano 20K framebuffer RAM](docs/display/cyrene-gui.png)
 
 ## Connect to an already programmed board
 

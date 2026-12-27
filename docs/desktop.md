@@ -1,22 +1,43 @@
 # Cyrene desktop
 
 The desktop runs inside the XilianOS foreground shell. The board owns the
-text cells and handles each action. The host reads keys and sends plain
+text cells and RGB332 pixels and handles each action. The host reads keys and sends plain
 commands over USB serial. Use a C2 video build and select the monitor's
 HDMI input. Close other serial terminals before connecting.
 
+The menu appears at boot on a C2 board. It never delays the serial shell.
+Type `1`, `2` or `3` and press Enter there to select TUI, GUI or shell.
+On a serial-only board the shell starts directly. Use `ui` to reopen the
+menu, or `tui` and `gui` to switch immediately.
+
+![Mode selection](display/cyrene-menu.png)
+
+| Text cells | RGB332 pixels |
+| --- | --- |
+| ![Cyrene TUI](display/cyrene-tui.png) | ![Cyrene GUI](display/cyrene-gui.png) |
+
+These are FPGA RAM snapshots replayed with the Xilian-32 scanout RTL. The
+[GUI](../kernel/ui/gui.c) draws its type, icons, flower and butterfly in
+software. It repaints only affected rows for selection changes within one
+list page. [TUI](../kernel/ui/tui.c) and GUI share the same
+[selection model](../kernel/ui/model.c). There is one foreground view and
+no local USB keyboard or pointer driver.
+
 ```powershell
 # Load from XL32 READY. This replaces the SDRAM session.
-pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Desktop TUI
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Desktop Menu
 # Connect to an already running desktop-capable kernel.
-pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Desktop TUI
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Desktop Menu
 ```
 
-Use the actual serial port on your computer. In a plain serial shell type
+Use `-Desktop TUI` or `-Desktop GUI` to skip the selector. Use the actual serial port on your computer. In a plain serial shell type
 `tui` to open the text interface and use the line commands below.
 
 | Key | Shell command | Action |
 | --- | --- | --- |
+| M | `ui menu` | Choose an interface |
+| T / G | `tui` / `gui` | Switch directly |
+| Tab | `ui toggle` | Switch renderers in place |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
@@ -48,11 +69,11 @@ commands work independently of the desktop.
 
 ```powershell
 pwsh -NoProfile -File tests/ui.ps1
-pwsh -NoProfile -File tests/ui_board.ps1 -Port COM4 -CheckSD
+pwsh -NoProfile -File tests/ui_board.ps1 -Port COM4 -CheckSD -CheckPixels
 ```
 
 The host test uses simulated ports. The second command expects a running
-kernel and exercises USB input. Omit `-CheckSD` when no FAT32 card is present.
+kernel and exercises USB input. With `-CheckPixels` it reads two full frames and compares their SHA-256 digests after a round trip through the selection list. Omit `-CheckSD` when no FAT32 card is present.
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual
 video RAM. RTL replay checks pixel generation up to the scanout. Verifying
 the physical video link requires a monitor.

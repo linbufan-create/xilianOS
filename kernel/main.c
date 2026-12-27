@@ -64,6 +64,7 @@ int main(void) {
   unsigned n = 0;
   int overflow = 0, cr = 0;
   console_init();
+  ui_boot(note);
   con_puts("XilianOS 0.3-dev\r\nType help for commands.\r\n\036xos> ");
   for (;;) {
     int c = tn20_getc();

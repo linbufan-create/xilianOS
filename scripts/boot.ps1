@@ -7,7 +7,7 @@ param(
   [switch]$Int80,
   [switch]$Idt,
   [switch]$CheckSD,
-  [ValidateSet('TUI')][string]$Desktop,
+  [ValidateSet('Menu','TUI','GUI')][string]$Desktop,
   [switch]$ShellOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -28,12 +28,17 @@ function Read-XosLine([string]$Label) {
   return $text
 }
 function Invoke-XosCommand([string]$Line) {
-  # Pace the short UART FIFO, especially for pasted text.
-  foreach ($ch in $Line.ToCharArray()) {
-    $uart.Write([string]$ch)
-    Start-Sleep -Milliseconds 2
+  # The XL33 loader enables a 16-byte FIFO. Fit one key command plus
+  # its terminator in one burst. Longer lines keep the conservative pacing.
+  if ($Line.StartsWith('ui ') -and $Line.Length -lt 16) {
+    $uart.Write($Line + [char]13)
+  } else {
+    foreach ($ch in $Line.ToCharArray()) {
+      $uart.Write([string]$ch)
+      Start-Sleep -Milliseconds 2
+    }
+    $uart.Write([string][char]13)
   }
-  $uart.Write("`r")
   if ($Line -ceq 'halt') {
     return $uart.ReadTo("XL32 READY`r`n").Trim()
   }
@@ -84,7 +89,7 @@ try {
   Write-Output $info
   if ($Test) {
     $expectedHelp = "help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo|dump  clear  cursor X Y  color FG BG`r`nfb demo|show|text|test|dump  run :fb  linux :fb"
-    if (!$ShellOnly) { $expectedHelp += "`r`nui tui|home|prev|next|open|back|refresh|note TEXT|status|exit" }
+    if (!$ShellOnly) { $expectedHelp += "`r`nui menu|tui|gui|toggle|home|prev|next|open|back|refresh|note TEXT|status|exit" }
     Assert-XosReply 'help' $expectedHelp
     if (!$Attach) {
       Assert-XosReply 'get' ''

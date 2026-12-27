@@ -50,7 +50,7 @@ static void wrap(const unsigned char *p, unsigned n) {
 
 static void refresh(unsigned select) {
   d.page = BROWSE;
-  d.index = d.count = 0;
+  d.index = d.count = d.cropped = 0;
   d.message = 0;
   int fd = fs_open(d.path, XOS_O_DIRECTORY);
   if (fd < 0) { d.message = "Cannot open folder"; return; }
@@ -63,7 +63,7 @@ static void refresh(unsigned select) {
   if (d.count == UI_ENTRIES) {
     struct xos_dirent more;
     rc = fs_getdents(fd, &more);
-    if (rc > 0) d.message = "First 64 entries";
+    if (rc > 0) { d.cropped = 1; d.message = "First 64 entries"; }
   }
   if (fs_close(fd) || rc < 0) {
     d.message = "Directory read failed";
@@ -133,9 +133,13 @@ static unsigned cycle(unsigned at, unsigned count, int forward) {
 }
 
 static void move(int forward) {
+  if (d.page == CHOOSE) d.choice = cycle(d.choice, 3, forward);
   if (d.page == HOME) d.home = cycle(d.home, 4, forward);
   if (d.page == VOLUMES) d.volume = cycle(d.volume, 3, forward);
-  if (d.page == BROWSE) d.index = cycle(d.index, d.count, forward);
+  if (d.page == BROWSE && d.count) {
+    d.index = cycle(d.index, d.count, forward);
+    d.message = d.cropped ? "First 64 entries" : 0;
+  }
   if (d.page == PREVIEW) {
     if (forward && d.scroll + UI_LINES < d.lines) d.scroll += UI_LINES;
     if (!forward && d.scroll) d.scroll -= UI_LINES;
@@ -161,7 +165,13 @@ static void notes(void) {
 }
 
 static void open_selection(void) {
-  if (d.page == HOME) {
+  if (d.page == CHOOSE) {
+    if (d.choice == 2) leave();
+    else {
+      d.graphical = d.choice;
+      d.page = HOME;
+    }
+  } else if (d.page == HOME) {
     d.message = 0;
     if (!d.home) d.page = VOLUMES;
     else if (d.home == 1) notes();
@@ -174,7 +184,7 @@ static void open_selection(void) {
 }
 
 void ui_help(void) {
-  con_puts("ui tui|home|prev|next|open|back|refresh|note TEXT|status|exit\r\n");
+  con_puts("ui menu|tui|gui|toggle|home|prev|next|open|back|refresh|note TEXT|status|exit\r\n");
 }
 
 int ui_active(void) { return active; }
@@ -182,7 +192,14 @@ int ui_active(void) { return active; }
 static void status(void) {
   static const char *const pages[] = {"Home", "Volumes", "Folder", "Preview", "Notes", "System"};
   if (!active) { con_puts("UI Shell\r\n"); return; }
-  con_puts("UI TUI ");
+  if (d.page == CHOOSE) {
+    static const char *const choices[] = {"TUI", "GUI", "Shell"};
+    con_puts("UI Menu ");
+    con_puts(choices[d.choice]);
+    con_puts("\r\n");
+    return;
+  }
+  con_puts(d.graphical ? "UI GUI " : "UI TUI ");
   con_puts(pages[d.page]);
   if (d.page == HOME) { con_putc(' '); con_puts(ui_apps[d.home]); }
   else if (d.page == VOLUMES) { con_putc(' '); con_puts(ui_volumes[d.volume]); }
@@ -201,9 +218,48 @@ static void status(void) {
   con_puts("\r\n");
 }
 
+static void begin(char *note) {
+  if (active) return;
+  d.note = note;
+  d.home = d.volume = d.graphical = 0;
+  d.page = HOME;
+  d.message = 0;
+  console_suspend();
+  console_overlay(1);
+  active = 1;
+}
+
+static void draw(void) {
+  if (!active) return;
+  if (d.page != CHOOSE && d.graphical) {
+    if (!ui_gui(&d)) leave();
+  } else ui_tui(&d);
+  if (video_type() != VIDEO_DIRECT) leave();
+}
+
+static void choose(void) {
+  d.choice = d.graphical;
+  d.page = CHOOSE;
+  d.message = 0;
+}
+
+// Do not wait for input during boot. All ordinary shell commands still work.
+void ui_boot(char *note) {
+  if (video_type() != VIDEO_DIRECT) return;
+  begin(note);
+  choose();
+  draw();
+}
+
 // The shell owns the protocol. Probes and dumps leave the selected view intact.
 int ui_command(const char *line, char *note) {
   if (same(line, "tui")) line = "ui tui";
+  else if (same(line, "gui")) line = "ui gui";
+  else if (active && d.page == CHOOSE) {
+    if (same(line, "1")) line = "ui tui";
+    if (same(line, "2")) line = "ui gui";
+    if (same(line, "3")) line = "ui exit";
+  }
   if (line[0] != 'u' || line[1] != 'i' || (line[2] && line[2] != ' ')) {
     if (*line && !same(line, "info") && !same(line, "help") && !same(line, "screen info") &&
         !same(line, "screen dump") && !same(line, "fb dump")) leave();
@@ -214,36 +270,43 @@ int ui_command(const char *line, char *note) {
   if (same(a, "status")) { status(); return 1; }
   if (same(a, "exit")) { leave(); status(); return 1; }
   if (video_type() != VIDEO_DIRECT) { con_puts("UI requires video C2\r\n"); return 1; }
-  if (!*a || same(a, "tui") || same(a, "home")) {
-    if (!active) {
-      d.note = note;
-      d.home = d.volume = 0;
-      console_suspend();
-      console_overlay(1);
-      active = 1;
-    }
+  if (!*a || same(a, "menu")) {
+    begin(note);
+    choose();
+  } else if (same(a, "tui") || same(a, "gui") || same(a, "toggle")) {
+    begin(note);
+    if (d.page == CHOOSE) { d.page = HOME; d.graphical = 0; }
+    d.graphical = same(a, "toggle") ? !d.graphical : *a == 'g';
+  } else if (same(a, "home")) {
+    begin(note);
     d.page = HOME;
     d.message = 0;
   } else if (!active) { con_puts("Start with ui\r\n"); return 1; }
-  else if (same(a, "next") || same(a, "prev")) move(*a == 'n');
-  else if (same(a, "back")) back();
-  else if (same(a, "open")) open_selection();
+  else if (same(a, "next") || same(a, "prev")) {
+    unsigned old = d.page == HOME ? d.home : d.page == VOLUMES ? d.volume : d.index;
+    move(*a == 'n');
+    if (d.graphical && d.page != CHOOSE && ui_gui_move(&d, old)) {
+      status();
+      return 1;
+    }
+  } else if (same(a, "back")) {
+    if (d.page == CHOOSE) leave();
+    else if (d.page == HOME) choose();
+    else back();
+  } else if (same(a, "open")) open_selection();
   else if (same(a, "refresh") && d.page == BROWSE) refresh(d.index);
   else if (a[0] == 'n' && a[1] == 'o' && a[2] == 't' && a[3] == 'e' && a[4] == ' ') {
     unsigned n = 0;
-    while (a[5+n] && n < UI_NOTE) ++n;
+    while (n < UI_NOTE && a[5+n]) ++n;
     if (n == UI_NOTE) { con_puts("Note too long\r\n"); return 1; }
     memcpy(note, a+5, n+1);
     d.home = 1;
     notes();
   } else {
-    con_puts("Use ui home|prev|next|open|back|refresh|note TEXT|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|prev|next|open|back|refresh|note TEXT|exit\r\n");
     return 1;
   }
-  if (active) {
-    ui_tui(&d);
-    if (video_type() != VIDEO_DIRECT) leave();
-  }
+  draw();
   status();
   return 1;
 }

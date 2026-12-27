@@ -21,7 +21,7 @@ $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", 
 if ($ShellOnly) {
   $sources += "$root/kernel/ui/none.c"
 } else {
-  $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c")
+  $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c")
 }
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
 if (!$image -or !(Test-Path -LiteralPath $image)) { throw 'No kernel image' }

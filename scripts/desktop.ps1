@@ -4,11 +4,12 @@ function Invoke-XosDesktop([string]$Mode) {
     UpArrow='prev'; LeftArrow='prev'; W='prev'; A='prev'
     DownArrow='next'; RightArrow='next'; S='next'; D='next'
     Enter='open'; Spacebar='open'; Backspace='back'; Escape='back'
-    Home='home'; R='refresh'; Q='exit'
+    Home='home'; R='refresh'; Q='exit'; Tab='toggle'; T='tui'; G='gui'; M='menu'
+    D1='tui'; D2='gui'; D3='exit'; NumPad1='tui'; NumPad2='gui'; NumPad3='exit'
   }
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
-  if ($response -cnotlike 'UI TUI *') { throw "Cannot start desktop: $response" }
-  Write-Host 'Arrows/WASD move, Enter opens, Esc goes back, Home returns, R refreshes, E edits the RAM note, Q exits.'
+  if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
+  Write-Host 'Arrows/WASD move, Enter opens, Esc goes back, Tab switches views, M selects, Home returns, R refreshes, E edits the RAM note, Q exits.'
   while ($true) {
     Write-Output $response
     if ($response -ceq 'UI Shell') { break }
