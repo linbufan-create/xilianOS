@@ -31,6 +31,8 @@ pacman -Q
 pacman -Qq
 pacman -Ql pacman
 pacman -Qql pacman
+pacman -Qo /ram/bin/pacman
+pacman -Qi pacman
 pacman -Q ghost
 ```
 
@@ -193,6 +195,9 @@ pacman -Ssq MOTD WelCome
 pacman -Si motd-data motd
 pacman -S --noconfirm motd
 pacman -Ss message
+pacman -Qo /ram/bin/motd
+pacman -Qoq /ram/bin/motd.txt
+pacman -Qi motd-data
 pacman -Sl
 pacman -T motd motd-data>=1.9
 linux /ram/bin/motd
@@ -202,7 +207,10 @@ The first search finds `motd-data`. Its name matches `MOTD` and its
 description contains `Welcome`. The information view shows a 29-byte text
 file in that package and a `motd-data>=1.9` requirement in `motd`.
 The first install prints `installed motd-data 1.10-1` and then
-`installed motd 1.0-1`. The program prints `Welcome to XilianOS, Cyrene!`.
+`installed motd 1.0-1`. The executable belongs to `motd`. Its text file
+belongs to `motd-data`. The local information query shows `motd` in the
+`Required By` row. Remove the program first to release that dependency.
+The program prints `Welcome to XilianOS, Cyrene!`.
 On the HD kernel, you can also launch it from the
 [Apps menu](desktop.md#finding-and-launching-applications). Open `gui`,
 press F9 and then F11, search for `motd` and check the path before F10.
@@ -397,7 +405,8 @@ dependencies first. There is no automatic multi-package upgrade.
 ## Query semantics
 
 - Use options before targets. Short options can be combined. The long forms
-  `--query`, `--quiet`, `--list`, `--check`, `--config`, `--dbpath` and `--root` are
+  `--query`, `--quiet`, `--list`, `--check`, `--owns`, `--info`,
+  `--config`, `--dbpath` and `--root` are
   available. The i386 port accepts exact names and does not permute argv.
 - The default root is `/ram/`, the default database is `/ram/db/` and the
   configuration is `/ram/pm.conf`. The one supported section is `[options]`
@@ -408,6 +417,26 @@ dependencies first. There is no automatic multi-package upgrade.
   cache. It prints only unsatisfied requirements in argument order and
   returns 127 if any are missing, or 0 when all match. Invalid syntax and
   database scan failures return 1. This operation takes no transaction lock.
+- `pacman -Qo /ram/bin/motd` reports the installed package and version
+  that own the file. `-Qoq` prints only the name. Supply one or more
+  existing regular files as absolute paths under the selected root.
+  The command rejects links, directories, empty components, `.` and `..`.
+  It uses complete paths and never searches the host's PATH. Each file
+  list must be a single `%FILES%` record with up to eight distinct
+  relative paths of at most 31 bytes each. A duplicate owner for a
+  requested file, an unreadable list or an unowned target fails the
+  query. Ownership comes from the database, independent of file contents.
+- `pacman -Qi motd-data` displays the installed name and version, its
+  direct `Depends On` entries and the packages that directly require
+  this version (`Required By`). Omit names for all installed packages.
+  Before printing any record, the guest checks the dependency data for
+  the whole local cache. A missing or incompatible provider leaves the
+  requirement visible in the consumer's record but adds no reverse edge.
+  This view is independent of `-Si`, which reads the repository archives.
+- Both `-Qo` and `-Qi` preserve target order. A bad target returns status
+  1, while other valid targets still print. The commands do not acquire
+  a transaction lock, modify the package database or consult `/ram/repo`.
+  They are separate queries and cannot be combined with `-Ql` or `-Qk`.
 - `pacman -Qk machine` checks for the existence of each recorded path under
   the chosen root and prints a summary. `pacman -Qqk` lists only missing
   paths with the package name. A missing file makes the query return 1.
@@ -417,8 +446,8 @@ dependencies first. There is no automatic multi-package upgrade.
   and reads the `%FILES%` section on demand. Listing installed paths reports
   database metadata. It does not check each file's existence or integrity.
   Duplicate names, overlong records and I/O errors cause query failure.
-  Detailed package info, repository sections and Include
-  directives are outside this build.
+  The local database does not store archive descriptions, licenses or
+  build dates. Repository sections and Include directives are unsupported.
 
 ## Reproduce the port
 
@@ -469,6 +498,13 @@ when a dependency has no version. The [local database port](../ports/pacman/dbop
 uses the upstream section delimiters and a bounded list of validated
 dependency strings. Existing dependency-free records keep their format.
 
+The [local query adapter](../ports/pacman/local_query.c) validates the
+full path and checks every candidate's libalpm file list against the
+stored record. It uses `alpm_find_satisfier` to compute reverse dependencies
+in name order once per information query. The port retains the upstream
+`query.c` ownership output and `package.c` information labels. A malformed
+package directory or a symlink in place of one fails the cache scan.
+
 The [transaction selection](../ports/pacman/trans_port.py) retains the
 upstream lock, initialization, target lists, `alpm_add_pkg` version
 comparison via `_alpm_pkg_compare_versions`, prepare, commit and release.
@@ -510,6 +546,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_m
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrade_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
@@ -581,14 +618,19 @@ with the unmodified client.
 
 `-Sync` tests a missing provider, searches for matching and nonmatching
 terms, checks both package records against the demo payloads before
-installation, installs a two-package set by name,
-verifies the installed markers and payloads, runs the installed i386
+installation and installs a two-package set by name. It verifies both
+owners, rejection of an unowned input archive, installed markers, the
+dependency in both directions and the payloads, runs the installed i386
 program and removes both temporary trees. The [kernel test](../tests/pacman_sync.py)
 also exhausts RAMFS nodes during the second package's database write and
 checks rollback, successful retry and reuse of an installed dependency.
 Pass a current HD kernel path and `--desktop` to test launching the newly
 installed ELF from Apps through `int 0x80`. It compares the output and
 desktop frames after dismissing and reopening the result.
+The [local query tests](../tests/pacman_local_query_wsl.py) check absolute
+path boundaries, duplicate owners, corrupt records, blocked output and
+version constraints. The kernel upgrade test checks owners and dependents
+after rollback and again after a successful upgrade.
 The [search and info tests](../tests/pacman_search_wsl.py) run the same
 i386 client in WSL. They check a busy database lock, query ordering,
 unchanged directory metadata, invalid fields and output errors.

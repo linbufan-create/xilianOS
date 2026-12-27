@@ -287,7 +287,7 @@ class Pacman(unittest.TestCase):
     def test_unsupported_operations_and_configuration(self):
         for opt in ("-U", "-R"):
             self.failure("specify --noconfirm", opt, *self.paths, "zeta")
-        for opt in ("-S", "-Qi", "--sync", "--unknown"):
+        for opt in ("-S", "-Qii", "--sync", "--unknown"):
             with self.subTest(option=opt):
                 self.failure("invalid option", opt, *self.paths, "zeta")
         for body, error in (("[repo]\n", "unsupported section"),

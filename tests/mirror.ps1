@@ -74,8 +74,17 @@ foreach ($case in @(@('UI GUI Home Files','P',19200),@('UI GUI Home Files [HD]',
     throw "Invalid mirror response for $($case[0])"
   }
 }
+if ((Get-XosMirrorFrame 'UI GUI Home Files [HD]' -LocalTasks) -cnotmatch '^W0 ' -or
+    (Get-XosMirrorFrame 'UI GUI Home Files' -LocalTasks) -cnotmatch '^P ') {
+  throw 'Unexpected legacy switcher metadata'
+}
 # Preserve program output verbatim. Only the final status controls the desktop.
 $events = @('F9','Enter','F10','Escape','F12','Escape','Q','F12','F9','Enter','F10')
+$events += @('TASK Files SELECT','F5','TASK Notes CANCEL',
+             'F5','TASK Notes PREV','TASK Files SELECT',
+             'F5','TASK Notes NEXT','TASK Files SELECT','TASK System SELECT ',
+             'TASK Shell SELECT','TASK System SELECT','F9','Enter','TASK Notes SELECT','Q',
+             'F5','TASK Notes SELECT','Q')
 $keys = @($events | & pwsh -NoProfile -File "$PSScriptRoot/desktop_keys.ps1")
 if ($LASTEXITCODE -or $keys[-1] -cne 'XILIANOS DESKTOP KEYS PASS') { throw 'Desktop keys failed' }
 $opts = @(if ($Wide) { '--wide' })

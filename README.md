@@ -28,7 +28,10 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 ```
 
 Then enter `pacman -Q`, `pacman -Qq` or `pacman -Ql pacman` at the XilianOS
-prompt. System shows whether the executable is present. The
+prompt. To [identify a file's owner](docs/pacman.md#query-semantics), run
+`pacman -Qo /ram/bin/pacman`. Use `pacman -Qi motd-data` after installing
+the welcome program to see why the package is needed. The System window
+shows whether the pacman executable is present. The
 [local package walkthrough](docs/pacman.md#local-transactions) installs
 a Linux i386 program with `-U`, invokes its uname syscall and removes it
 with `-R`. Use ustar packages, either raw or gzip-compressed.
@@ -78,6 +81,10 @@ press F4 or click the far-right panel button to show the desktop. Repeat
 to restore the window at its previous position and reading page.
 Press F5 or click Cyrene to [switch between applications](docs/desktop.md#switching-tasks).
 Use the arrows or mouse wheel to select a card, Enter to switch or Esc to cancel.
+In the wide USB viewer, hold Ctrl and press Tab to cycle through cards.
+Use Shift to reverse direction. Release Ctrl to select or press Esc to cancel.
+On early HD kernels the picker appears only in the USB viewer, and
+Files may reopen at the storage view.
 F6 or a double-click on the title bar maximizes or restores a window.
 Maximized Files shows eight rows with sizes and previews two pages side by side.
 To [read and take notes side by side](docs/desktop.md#working-side-by-side),

@@ -48,6 +48,26 @@ def local_io(text):
     # readdir returns NULL for both EOF and errors. Never publish a partial
     # package cache after an I/O failure. Keep the separate version scan intact.
     scan, version = text.split("static int local_db_version(")
+    # A redirected package directory can hide an owner or a dependent.
+    # Reject it in both d_type and fallback scans. The format probe skips
+    # unknown entries, leaving the actual cache scan to report the error.
+    scan = replace_once(scan, "return(entry->d_type == DT_DIR);",
+                        "return(entry->d_type == DT_LNK ? -1 : entry->d_type == DT_DIR);")
+    scan = replace_once(scan, """snprintf(buffer, PATH_MAX, "%s/%s", path, entry->d_name);
+
+		if (!stat(buffer, &sbuf)) {
+			return(S_ISDIR(sbuf.st_mode));
+		}
+	}
+
+	return(0);""", """if((unsigned)snprintf(buffer, PATH_MAX, "%s%s", path, entry->d_name) >= PATH_MAX ||
+		    lstat(buffer, &sbuf) || S_ISLNK(sbuf.st_mode)) return(-1);
+		return(S_ISDIR(sbuf.st_mode));
+	}""")
+    scan = replace_once(scan, "if(!is_dir(dbpath, ent)) {", """int kind = is_dir(dbpath, ent);
+		if(kind < 0) goto db_error;
+		if(!kind) {""")
+    version = replace_once(version, "if(!is_dir(dbpath, ent)) {", "if(is_dir(dbpath, ent) != 1) {")
     scan = replace_once(scan, "if(fstat(dirfd(dbdir), &buf) != 0) {",
                         "if(fstat(dirfd(dbdir), &buf) != 0) {\n\t\tclosedir(dbdir);")
     scan = replace_once(scan, "est_count = 0;", "errno = 0;\n\t\test_count = 0;")

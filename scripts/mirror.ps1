@@ -34,7 +34,7 @@ function Start-XosMirror([string]$HardwareRoot) {
   }
 }
 
-function Get-XosMirrorFrame([string]$Status) {
+function Get-XosMirrorFrame([string]$Status, [switch]$LocalTasks) {
   # Refresh outside a directory can return the usage message. Query the
   # actual mode before deciding which video plane to fetch.
   if ($Status -cnotmatch '^UI (Menu|TUI|GUI) ') { $Status = Invoke-XosCommand 'ui status' }
@@ -48,11 +48,13 @@ function Get-XosMirrorFrame([string]$Status) {
   }
   $dump = Invoke-XosCommand $cmd
   $bytes = ConvertFrom-XosSnapshot ($dump -split "\r\n") $tag
+  # W0 is a viewer capability hint. The board always sends a W snapshot.
+  if ($tag -ceq 'W' -and $LocalTasks) { $tag = 'W0' }
   return "$tag $([Convert]::ToBase64String($bytes)) $Status"
 }
 
-function Read-XosMirror([Diagnostics.Process]$Viewer, [string]$Status) {
-  $Viewer.StandardInput.WriteLine((Get-XosMirrorFrame $Status))
+function Read-XosMirror([Diagnostics.Process]$Viewer, [string]$Status, [switch]$LocalTasks) {
+  $Viewer.StandardInput.WriteLine((Get-XosMirrorFrame $Status -LocalTasks:$LocalTasks))
   $Viewer.StandardInput.Flush()
   $key = $Viewer.StandardOutput.ReadLine()
   if (!$key) { throw 'The mirror closed before sending a response.' }

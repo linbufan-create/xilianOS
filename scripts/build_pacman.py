@@ -49,7 +49,7 @@ def build(archive=None):
     units += [(p, [cli, alpm]) for p in frontend_port.prepare(src, frontend)]
     units += [(PORT / name, []) for name in ("entry.s", "getopt.c", "strings.c", "posix.c")]
     units += archive_units()
-    units += [(PORT / name, [alpm]) for name in ("transaction.c", "repository.c")]
+    units += [(PORT / name, [alpm]) for name in ("transaction.c", "repository.c", "local_query.c")]
     units += [(ROOT / "libc" / (name + ".c"), []) for name in
               ("start", "string", "heap", "files", "stdio", "format")]
     image = compile_guest(objects, units)

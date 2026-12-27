@@ -5,6 +5,7 @@
 
 enum { PM_DB_INCOMPLETE = -2 };
 int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out);
+int pm_db_read_files(pmdb_t *db, pmpkg_t *info, alpm_list_t **out);
 int pm_db_write(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
 int pm_db_remove(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
 
@@ -259,6 +260,39 @@ static int pm_db_contents(const char *path, const char *expected) {
     done += got;
   }
   return close(fd) || done != n ? -1 : 0;
+}
+
+// The upstream FILES reader trims whitespace and merges repeated sections.
+// Require an exact, single record before relying on it for a positive owner.
+int pm_db_read_files(pmdb_t *db, pmpkg_t *info, alpm_list_t **out) {
+  char *dir = pm_db_path(db, info, NULL, NULL);
+  if (!dir) return -1;
+  char path[PATH_MAX], text[sizeof(((struct pm_db_records *)0)->files)];
+  unsigned len = snprintf(path, sizeof path, "%sfiles", dir);
+  free(dir);
+  struct stat st;
+  if (len >= sizeof path || lstat(path, &st) || !S_ISREG(st.st_mode) ||
+      st.st_nlink != 1 || st.st_size <= 0 || st.st_size >= (int)sizeof text) return -1;
+  pm_errno = 0;
+  alpm_list_t *files = alpm_pkg_get_files(info);
+  if (pm_errno || info->backup) return -1;
+  strcpy(text, "%FILES%\n");
+  unsigned pos = strlen(text), count = 0;
+  for (alpm_list_t *p = files; p; p = p->next) {
+    const char *name = p->data;
+    if (++count > PM_MAX_FILES || !pm_valid_text(name) || strlen(name) > 31 ||
+        strchr(name, '\\') || *name == '%') return -1;
+    for (alpm_list_t *q = files; q != p; q = q->next)
+      if (!strcmp(q->data, name)) return -1;
+    unsigned n = snprintf(text + pos, sizeof text - pos, "%s\n", name);
+    if (n >= sizeof text - pos) return -1;
+    pos += n;
+  }
+  if (pos + 2 > sizeof text) return -1;
+  strcpy(text + pos, "\n");
+  if (pm_db_contents(path, text)) return -1;
+  *out = files;
+  return 0;
 }
 
 static int pm_db_entries(char *pkgpath) {

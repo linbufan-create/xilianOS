@@ -18,6 +18,7 @@ WIDE_HEADER = b"P6\n960 540\n255\n"
 # The two-tone top border of the fixed panel in kernel/ui/wide.c.
 PANEL_EDGE = b"\x33"*3 + b"\x77"*10 + b"\x33"*147
 APP_KEYS = ("F1", "F2", "F3", "Q")
+TASKS = ("Files", "Notes", "System")
 
 
 def channel(n):
@@ -114,6 +115,7 @@ class WideView(NamedTuple):
     companion_key: str = ""
     output_page: int = 0
     output_pages: int = 0
+    dock: bool = False
 
     @classmethod
     def parse(cls, status, ram=None):
@@ -164,8 +166,17 @@ class WideView(NamedTuple):
         target = {"Files": "F1", "Notes": "F2", "System": "F3"}.get(companion, "")
         # Legacy HD kernels report the same status but draw an expanding dock.
         fixed = bool(layout) or (ram is not None and ram[146*160:147*160] == PANEL_EDGE)
+        # The expanding dock has two solid inset rows from x=88 to 231.
+        # Unknown wide frames must not enable keyboard task selection.
+        dock = (not fixed and ram is not None and
+                ram[146*160+44:146*160+116] == bytes(72) and
+                ram[147*160+44:147*160+116] == b"\x11"*72)
         return cls(page, selected, x, y, rows, fixed, layout == "max",
-                   layout in ("left", "right"), target)
+                   layout in ("left", "right"), target, dock=dock)
+
+    @property
+    def can_cycle(self):
+        return (self.panel or self.dock) and self.page not in ("Apps", "Confirm", "Output")
 
     def title_bar(self, x, y):
         if self.tile:
@@ -289,6 +300,41 @@ def read_frames(inbox):
     inbox.put(None)
 
 
+class TaskCycle:
+    """One held Ctrl+Tab sequence. Only retain the net movement between frames."""
+
+    def __init__(self, view, reverse):
+        self.start = view
+        self.origin = None
+        self.stride = 1
+        self.expected = None
+        self.released = self.cancelled = False
+        self.dock_view = view if view.dock else None
+        if self.dock_view:
+            self.expected = view.selected if view.selected in TASKS else "Files"
+            self.steps = -1 if reverse else 1
+        elif view.page == "Switcher":
+            self.steps = -1 if reverse else 1
+        elif view.page == "Home":
+            self.steps = -1 if reverse else 0
+        else:
+            # The guest picks the previous task first. With three cards,
+            # one more step in that direction picks the other inactive task.
+            self.origin = view.selected
+            self.steps = 1 if reverse else 0
+        self.local_offset = (-1 if reverse else 1) - self.steps
+
+    def advance(self, selected):
+        index = TASKS.index(selected)
+        if self.origin:
+            self.stride = (index - TASKS.index(self.origin)) % len(TASKS) or 1
+            self.origin = None
+        delta = (self.steps * self.stride) % len(TASKS)
+        self.steps = 0
+        self.expected = TASKS[(index + delta) % len(TASKS)]
+        return delta
+
+
 class Viewer:
     def __init__(self, root, hardware, check=False):
         self.root = root
@@ -301,6 +347,10 @@ class Viewer:
         self.last = ""
         self.view = None
         self.drag = None
+        self.cycle = None
+        self.controls = set()
+        self.block_cycle = False
+        self.cancel_click = False
         width, height = root.winfo_screenwidth(), root.winfo_screenheight()
         self.scale = 2 if width >= 1600 and height >= 1180 else 1
         self.wide_scale = 2 if width >= 2000 and height >= 1280 else 1
@@ -330,9 +380,12 @@ class Viewer:
                       bg="#292846", fg="#ffd3fb", activebackground="#ffd3fb",
                       activeforeground=bg, relief="flat", font=("Consolas", 10),
                       padx=8).pack(side="left", padx=3)
-        tk.Label(bar, text="Arrows / WASD", bg=bg, fg="#b9ccef", font=("Consolas", 10)).pack(side="right")
+        self.hint = tk.Label(bar, bg=bg, fg="#b9ccef", font=("Consolas", 10))
+        self.hint.pack(side="right")
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<KeyPress>", self.key)
+        root.bind("<KeyRelease>", self.key_release)
+        root.bind("<FocusOut>", self.focus_out)
         root.report_callback_exception = self.error
 
     def error(self, *exc):
@@ -342,10 +395,137 @@ class Viewer:
 
     def close(self):
         self.closing = True
+        self.panel.delete("dock-tasks")
+        self.cycle = None
         self.cancel_drag()
         self.send("Q")
 
+    def cycle_task(self, reverse):
+        if self.cycle:
+            if self.cycle.cancelled or self.cycle.released:
+                return
+            step = -1 if reverse else 1
+            self.cycle.steps = (self.cycle.steps + step) % len(TASKS)
+        elif (self.busy or self.drag or self.closing or self.block_cycle
+              or not self.view or not self.view.can_cycle):
+            return
+        else:
+            self.cycle = TaskCycle(self.view, reverse)
+            if not self.cycle.dock_view and self.view.page != "Switcher":
+                self.dispatch("F5")
+                return
+        self.advance_cycle()
+
+    def dock_tasks(self, cycle):
+        # Old HD firmware has Files/Notes/System shortcuts but no switcher.
+        # Highlight locally, without changing focus on the board before release.
+        self.panel.delete("dock-tasks")
+        if self.view is not cycle.dock_view or cycle.cancelled:
+            self.cycle = None
+            self.status.config(text=self.last)
+            return
+        cycle.advance(cycle.expected)
+        s = self.picture.width() // 320
+        for i, name in enumerate(TASKS):
+            left = (52 + i*73)*s
+            active = name == cycle.expected
+            self.panel.create_rectangle(left, 77*s, left+70*s, 101*s, tags="dock-tasks",
+                                        fill="#ffcbeb" if active else "#242040",
+                                        outline="#ffcbeb" if active else "#7761a5", width=s)
+            self.panel.create_text(left+35*s, 89*s, text=name, tags="dock-tasks",
+                                   fill="#151328" if active else "#fffaff",
+                                   font=("Consolas", -7*s, "bold"))
+        self.status.config(text="USB viewer   /   Release Ctrl to select, Esc to cancel")
+        if cycle.released:
+            self.root.after_idle(self.finish_cycle, cycle)
+
+    def advance_cycle(self):
+        cycle = self.cycle
+        if not cycle or self.busy:
+            return
+        # Early fixed panels also predate F5. Switch modes only after the
+        # bridge confirms the missing command and reads the same view back.
+        if (not cycle.dock_view and self.view and self.view.dock and
+                cycle.expected is None and self.view == cycle.start._replace(dock=True)):
+            cycle.dock_view = self.view
+            cycle.origin = None
+            cycle.steps += cycle.local_offset
+            cycle.expected = self.view.selected if self.view.selected in TASKS else "Files"
+        if cycle.dock_view:
+            self.dock_tasks(cycle)
+            return
+        if not self.view or self.view.page != "Switcher":
+            # An old kernel may answer F5 with the original desktop.
+            self.cycle = None
+            return
+        task = self.view.selected
+        if cycle.cancelled or (cycle.expected and task != cycle.expected):
+            self.cycle = None
+            self.dispatch(f"TASK {task} CANCEL")
+            return
+        delta = cycle.advance(task)
+        if delta:
+            action = "NEXT" if delta == 1 else "PREV"
+            self.dispatch(f"TASK {task} {action}")
+        elif cycle.released:
+            # Let queued focus-loss and Escape events veto a pending release.
+            self.root.after_idle(self.finish_cycle, cycle)
+        else:
+            self.status.config(text=f"{task}   /   Ctrl+Tab to cycle, release Ctrl to select, Esc to cancel")
+
+    def finish_cycle(self, cycle):
+        if self.cycle is not cycle or self.busy:
+            return
+        self.cycle = None
+        lost_focus = self.root.focus_displayof() is None
+        if cycle.dock_view:
+            self.panel.delete("dock-tasks")
+            self.status.config(text=self.last)
+            if (not lost_focus and not cycle.cancelled and self.view is cycle.dock_view and
+                    (self.view.page == "Home" or self.view.selected != cycle.expected)):
+                self.dispatch(APP_KEYS[TASKS.index(cycle.expected)])
+            return
+        if not self.view or self.view.page != "Switcher":
+            return
+        task = self.view.selected
+        action = "CANCEL" if lost_focus or cycle.cancelled or task != cycle.expected else "SELECT"
+        self.dispatch(f"TASK {task} {action}")
+
+    def cancel_cycle(self):
+        if self.cycle:
+            # A held Tab may continue to repeat after the cancel readback.
+            self.block_cycle = not self.cycle.released
+            self.cycle.cancelled = True
+            self.advance_cycle()
+
+    def focus_out(self, event):
+        self.controls.clear()
+        self.cancel_cycle()
+
+    def key_release(self, event):
+        if event.keysym in ("Control_L", "Control_R"):
+            self.controls.discard(event.keysym)
+            if not self.controls:
+                self.block_cycle = False
+            if self.cycle and not self.controls and not self.cycle.released:
+                self.cycle.released = True
+                self.advance_cycle()
+                return "break"
+
     def key(self, event):
+        if event.keysym in ("Control_L", "Control_R"):
+            if not self.controls:
+                self.block_cycle = False
+            self.controls.add(event.keysym)
+            return
+        state = getattr(event, "state", 0)
+        if event.keysym in ("Tab", "ISO_Left_Tab") and state & 4:
+            self.cycle_task(bool(state & 1) or event.keysym == "ISO_Left_Tab")
+            return "break"
+        if self.cycle:
+            if event.keysym == "Escape":
+                self.cancel_cycle()
+            return "break"
         if self.drag and event.keysym == "Escape":
             self.cancel_drag()
             return "break"
@@ -386,11 +566,20 @@ class Viewer:
             return
         x, y = self.position(event)
         can_drag = not (self.view.maximized or self.view.tile) and self.view.title_bar(x, y)
-        cursor = "fleur" if can_drag else "hand2" if self.view.key(x, y) else ""
+        key = self.view.key(x, y)
+        clickable = key and (not self.cycle or key == "Escape")
+        cursor = "fleur" if can_drag else "hand2" if clickable else ""
         self.panel.configure(cursor=cursor)
 
     def double_click(self, event):
-        if self.busy or self.drag or not self.view:
+        # Tk routes the second press here even if Ctrl was released
+        # since the first press dismissed the local task picker.
+        if self.cancel_click:
+            return
+        if self.cycle and self.cycle.dock_view:
+            self.cancel_cycle()
+            return
+        if self.busy or self.cycle or self.drag or not self.view:
             return
         if self.view.title_bar(*self.position(event)):
             self.send("F6")
@@ -398,6 +587,11 @@ class Viewer:
             self.click(event)
 
     def click(self, event):
+        self.cancel_click = False
+        if self.cycle and self.cycle.dock_view:
+            self.cancel_click = True
+            self.cancel_cycle()
+            return
         if self.busy or self.drag or not self.view:
             return
         x, y = self.position(event)
@@ -421,7 +615,7 @@ class Viewer:
                 self.send(f"MOVE {x} {y}")
 
     def wheel(self, event):
-        if self.busy or self.drag or not self.view:
+        if self.busy or self.cycle or self.drag or not self.view:
             return
         # Windows may deliver the wheel to a focused widget outside the canvas.
         scale = self.picture.width() // 320
@@ -449,8 +643,11 @@ class Viewer:
             self.send("UpArrow" if delta > 0 else "DownArrow")
 
     def send(self, key):
+        if self.cycle and key == "Escape":
+            self.cancel_cycle()
+            return
         # Do not queue stale actions while a frame is still arriving.
-        if self.busy or self.drag:
+        if self.busy or self.cycle or self.drag:
             return
         if key == "F10" and (not self.view or self.view.page != "Confirm"):
             return
@@ -476,11 +673,19 @@ class Viewer:
                 self.status.config(text="Note unchanged   /   " + self.last)
                 return
             key = "NOTE " + value
+        self.dispatch(key)
+
+    def dispatch(self, key):
+        self.busy = True
+        self.panel.configure(cursor="")
         self.status.config(text="Reading board...   /   " + self.last)
         print(key, flush=True)
 
     def draw(self, line):
         tag, encoded, status = line.split(" ", 2)
+        local_tasks = tag == "W0"
+        if local_tasks:
+            tag = "W"
         ram = b64decode(encoded, validate=True)
         frame = self.scan.render(tag, ram)
         photo = tk.PhotoImage(master=self.root, data=frame, format="PPM")
@@ -490,6 +695,13 @@ class Viewer:
         self.panel.configure(width=self.picture.width(), height=self.picture.height(), cursor="")
         self.panel.itemconfigure(self.image, image=self.picture)
         self.view = WideView.parse(status, ram) if tag == "W" else None
+        if (local_tasks and self.view and self.view.can_cycle and
+                self.view.page not in ("Desktop", "Switcher")):
+            self.view = self.view._replace(dock=True)
+        hint = "Arrows / WASD"
+        if self.view and self.view.can_cycle:
+            hint += "    Ctrl+Tab Tasks"
+        self.hint.config(text=hint)
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"
         self.status.configure(text=self.last)
@@ -501,6 +713,8 @@ class Viewer:
             print("C2", sha256(frame).hexdigest(), flush=True)
         elif self.closing:
             self.send("Q")
+        elif self.cycle:
+            self.advance_cycle()
 
     def poll(self):
         try:

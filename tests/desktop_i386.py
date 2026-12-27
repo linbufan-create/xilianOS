@@ -221,6 +221,16 @@ def test(kernel, hardware=None):
     refocus = gui("ui files", "Folder 3/9 @left+Notes")
     gui("ui maximize", "Folder 3/9 @max")
     tile_restore = gui("ui maximize", "Folder 3/9 @left+Notes")
+    # Ctrl+Tab commits a named task only after the selected card arrives.
+    gui("ui switch", "Switcher Notes")
+    gui("ui next", "Switcher System")
+    cancel_cycle = gui("ui back", "Folder 3/9 @left+Notes")
+    gui("ui switch", "Switcher Notes")
+    cycle_notes = gui("ui notes", "Notes @right+Files")
+    gui("ui switch", "Switcher Files")
+    gui("ui prev", "Switcher System")
+    gui("ui next", "Switcher Files")
+    cycle_files = gui("ui files", "Folder 3/9 @left+Notes")
     gui("ui apps", "Apps 1/3")
     gui("ui find fil", "Apps 1/1")
     from_launcher = gui("ui open", "Folder 3/9 @left+Notes")
@@ -352,6 +362,7 @@ def test(kernel, hardware=None):
                  (pair, returned), (pair, again), *[(output, i) for i in stale_output],
                  *[(lone, i) for i in locked],
                  (split, tile_restore), (split, show_pair), (split, cancel_pair),
+                 (split, cancel_cycle), (inactive, cycle_notes), (split, cycle_files),
                  (last, resumed_page),
                  (home_cards, wrap_right), (cycle, full_cycle), (home, cancel_home),
                  (folder, cancel_folder), (hide_preview, cancel_hidden), (second, same_app),

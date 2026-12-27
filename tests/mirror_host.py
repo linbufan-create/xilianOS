@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import tkinter as tk
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -176,6 +177,227 @@ def check_switcher(viewer, desktop):
             viewer.draw(line)
             viewer.click(point(250, 45))
     assert out.getvalue() == "F5\nDownArrow\nF3\nEscape\n" * 2
+
+
+def check_task_cycle(viewer, desktop, legacy):
+    ram = bytearray(28800)
+    ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    prefix = "W " + b64encode(ram).decode("ascii") + " UI GUI "
+    viewer.wide_scale = 1
+    out = StringIO()
+
+    def draw(page):
+        viewer.draw(prefix + page + " [HD]")
+
+    def key(name="Tab", state=4):
+        return viewer.key(SimpleNamespace(keysym=name, state=state))
+
+    def release(side="Control_L"):
+        viewer.key_release(SimpleNamespace(keysym=side))
+
+    def expect(*actions):
+        viewer.root.update_idletasks()
+        assert out.getvalue().splitlines() == list(actions), out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    # The test window is intentionally withdrawn.
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof", return_value=viewer.root) as focus:
+        # A quick tap can end before the first serial response.
+        draw("Preview 2/3 @left+Notes")
+        assert "Ctrl+Tab" in viewer.hint.cget("text")
+        key("Control_L")
+        assert key() == "break"
+        release()
+        expect("F5")
+        draw("Switcher Notes")
+        expect("TASK Notes SELECT")
+        assert viewer.busy and not viewer.cycle
+
+        # Previous task sits left of Notes. Reverse must reach System.
+        draw("Notes @right+Files")
+        key("Control_R")
+        key("Control_L")
+        key("ISO_Left_Tab")
+        draw("Switcher Files")
+        expect("F5", "TASK Files PREV")
+        draw("Switcher System")
+        release("Control_R")
+        key("Return", 0)
+        key("F10", 0)
+        viewer.send("Enter")
+        viewer.click(SimpleNamespace(x=60*3, y=64*3))
+        expect()
+        release()
+        expect("TASK System SELECT")
+
+        # Bursts are reduced modulo the three tasks, even over two slow frames.
+        draw("Desktop Files")
+        key()
+        for _ in range(302):
+            key()
+        key(state=5)
+        expect("F5")
+        draw("Switcher Notes")
+        expect("TASK Notes NEXT")
+        key(state=5)
+        release()
+        draw("Switcher System")
+        expect("TASK System PREV")
+        draw("Switcher Notes")
+        expect("TASK Notes SELECT")
+
+        # A manually opened switcher advances directly. Cancel a pending
+        # move, and test loss of focus both before and after releasing Ctrl.
+        draw("Switcher Files")
+        key("Control_L")
+        key()
+        key("Escape", 0)
+        draw("Switcher Notes")
+        expect("TASK Files NEXT", "TASK Notes CANCEL")
+        draw("Home Files")
+        key()  # A held Tab after Esc must not start another gesture.
+        release()
+        expect()
+        draw("Home Notes")
+        key("Control_L")
+        key()
+        viewer.focus_out(None)
+        draw("Switcher Notes")
+        expect("F5", "TASK Notes CANCEL")
+        cancel = SimpleNamespace(x=271*3, y=45*3)
+        for veto in (lambda: viewer.focus_out(None), lambda: key("Escape", 0),
+                     lambda: viewer.click(cancel)):
+            draw("Home Shell")
+            key("Control_L")
+            key(state=5)
+            draw("Switcher Files")
+            draw("Switcher System")
+            release()
+            veto()
+            expect("F5", "TASK Files PREV", "TASK System CANCEL")
+        draw("Home Notes")
+        key()
+        draw("Switcher Notes")
+        focus.return_value = None
+        release()
+        expect("F5", "TASK Notes CANCEL")
+        focus.return_value = viewer.root
+
+        # A real - but early - fixed panel can reject F5. Until that
+        # explicit response, do not infer support from a stale status.
+        old_panel = "W0 " + prefix[2:]
+        draw("Home Files")
+        key(state=5)
+        release()
+        expect("F5")
+        viewer.draw(old_panel + "Home Files [HD]")
+        expect("F3")
+        viewer.draw(old_panel + "System [HD]")
+        key()
+        release()
+        expect("F1")
+        draw("System")
+        key()
+        key()
+        release()
+        viewer.draw(old_panel + "System [HD]")
+        expect("F5", "F2")
+        draw("Home Files")
+        key()
+        release()
+        viewer.draw(old_panel + "Notes [HD]")
+        expect("F5")
+        assert not viewer.cycle
+        draw("Notes")
+        key()
+        key("Escape", 0)
+        release()
+        viewer.draw(old_panel + "Notes [HD]")
+        expect("F5")
+        assert not viewer.cycle
+
+        # Original HD dock. Preview in the viewer, never send F5 or a
+        # generic Enter. Unknown wide buffers stay ineligible below.
+        dock = bytearray(28800)
+        dock[147*160+44:147*160+116] = b"\x11"*72
+        old = "W " + b64encode(dock).decode("ascii") + " UI GUI "
+        viewer.draw(old + "Home Files [HD]")
+        key("Control_L")
+        key(state=5)
+        assert viewer.cycle.expected == "System"
+        assert len(viewer.panel.find_withtag("dock-tasks")) == 6
+        key("F10", 0)
+        expect()
+        release()
+        expect("F3")
+        assert not viewer.panel.find_withtag("dock-tasks")
+        viewer.draw(old + "System [HD]")
+        key()
+        key()
+        release()
+        expect("F2")
+        viewer.draw(old + "Preview 1/3 [HD]")
+        key()
+        key()
+        key()
+        release()
+        expect()  # Never reopen Files on top of its own preview.
+        for veto in (lambda: key("Escape", 0), lambda: viewer.focus_out(None),
+                     lambda: viewer.click(cancel), lambda: viewer.draw(old + "Home Files [HD]")):
+            key("Control_L")
+            key()
+            release()
+            veto()
+            expect()
+            assert not viewer.cycle and not viewer.panel.find_withtag("dock-tasks")
+        focus.return_value = None
+        key()
+        release()
+        expect()
+        focus.return_value = viewer.root
+        # A double click that dismisses the strip must not also click Shell.
+        shell = SimpleNamespace(x=213*3, y=160*3)
+        viewer.draw(old + "Home Files [HD]")
+        key("Control_L")
+        key()
+        viewer.click(shell)
+        release()
+        viewer.double_click(shell)
+        expect()
+        assert not viewer.busy and not viewer.cycle
+        viewer.click(shell)
+        expect("Q")
+        dock[147*160+80] = 0
+        viewer.draw("W " + b64encode(dock).decode("ascii") + " UI GUI Notes [HD]")
+        assert not viewer.view.can_cycle
+
+        # A different card or an unsupported kernel must never cause a commit.
+        draw("Switcher System")
+        key()
+        release()
+        draw("Switcher Notes")
+        expect("TASK System NEXT", "TASK Notes CANCEL")
+        draw("Notes")
+        key()
+        release()
+        draw("Notes")
+        assert not viewer.cycle
+        expect("F5")
+        key("F5", 0)
+        key()  # Ignore a new chord during an unrelated request.
+        release()
+        draw("Switcher Files")
+        key("Return", 0)
+        expect("F5", "Enter")
+        for frame in (desktop, legacy, prefix + "Apps 2/3 [HD]",
+                      prefix + "Confirm test-app [HD]", prefix + "Output test-app 1/2 [HD]"):
+            viewer.draw(frame)
+            assert "Ctrl+Tab" not in viewer.hint.cget("text")
+            key()
+            release()
+            assert not viewer.cycle and not viewer.busy
+        expect()
 
 
 def check_windows(viewer, desktop, legacy):
@@ -516,6 +738,7 @@ def run(root, hardware):
     check_actions(viewer, desktop, frame)
     check_panel(viewer)
     check_switcher(viewer, desktop)
+    check_task_cycle(viewer, desktop, frame)
     check_windows(viewer, desktop, frame)
     check_maximized(viewer, desktop)
     check_snap(viewer)
@@ -539,6 +762,9 @@ def run(root, hardware):
         assert (viewer.picture.width(), viewer.picture.height()) == (1920, 1080)
         viewer.draw("T " + b64encode(text).decode("ascii") + " UI TUI Home Files")
         assert (viewer.picture.width(), viewer.picture.height()) == (720, 480)
+        viewer.key(SimpleNamespace(keysym="Tab", state=4))
+        viewer.key_release(SimpleNamespace(keysym="Control_L"))
+        assert not viewer.busy and not viewer.cycle
         viewer.scale = 2
         viewer.draw(frame)
         assert viewer.picture.width() == 1440
@@ -560,12 +786,32 @@ def run(root, hardware):
         print(sha256(pixels).hexdigest())
 
 
+def dock_key(root, hardware):
+    # Input is a checksum-verified board frame from desktop_dock_live.ps1.
+    # Inject only keyboard and focus events into a hidden viewer.
+    viewer = Viewer(root, hardware)
+    viewer.draw(input())
+    if not viewer.view or not viewer.view.dock or viewer.view.page not in ("Home", "System"):
+        raise SystemExit("Expected an HD kernel without a switcher on Home or System")
+    with patch.object(root, "focus_displayof", return_value=root):
+        viewer.key(SimpleNamespace(keysym="Control_L"))
+        state = 5 if viewer.view.page == "Home" else 4
+        viewer.key(SimpleNamespace(keysym="Tab", state=state))
+        if viewer.busy or not viewer.panel.find_withtag("dock-tasks"):
+            raise SystemExit("Task selection must remain local until release")
+        viewer.key_release(SimpleNamespace(keysym="Control_L"))
+        root.update_idletasks()
+
+
 if __name__ == "__main__":
-    if sys.argv[2:] not in ([], ["--wide"]):
-        raise SystemExit("Usage: mirror_host.py hardware [--wide]")
+    if sys.argv[2:] not in ([], ["--wide"], ["--dock-key"]):
+        raise SystemExit("Usage: mirror_host.py hardware [--wide|--dock-key]")
     window = tk.Tk()
     window.withdraw()
     try:
-        run(window, sys.argv[1])
+        if sys.argv[2:] == ["--dock-key"]:
+            dock_key(window, sys.argv[1])
+        else:
+            run(window, sys.argv[1])
     finally:
         window.destroy()

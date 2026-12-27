@@ -46,6 +46,7 @@ and accepts the shell commands below.
 | F2 / F3 | `ui notes` / `ui system` | Switch directly to Notes or System |
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
 | F5 | `ui switch` | Open the wide task switcher or advance to the next card |
+| Ctrl+Tab / Ctrl+Shift+Tab | HD USB mirror only | Hold Ctrl to preview tasks, release to switch, Esc to cancel |
 | F6 | `ui maximize` | Maximize the active HD window or restore its original position |
 | F7 / F8 | `ui snap left` / `ui snap right` | Tile the active HD window on the left or right. Repeat to restore it. |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
@@ -203,6 +204,35 @@ to resume the file. Repeat F5 and Enter to see the note again. From Home,
 the initial selection follows the launcher. The Shell favorite maps to Files
 because opening the shell ends the desktop session.
 
+In the **HD USB mirror**, hold **Ctrl** and tap **Tab** to preview that
+first choice. Tap Tab again to visit the remaining tasks, or hold Shift
+to cycle in reverse. Starting with **Ctrl+Shift+Tab** from an app selects
+the other inactive task. From Home it moves one card back from the initial
+choice. Release the last Ctrl key to switch. Press **Esc**, click **Esc
+Cancel** or move focus away from the mirror to cancel the gesture.
+
+Quick taps work even when the switcher takes a few seconds to arrive.
+The mirror combines repeated Tab presses during a readback into a single
+net move. It waits for the selected card from the kernel before requesting
+Files, Notes or System by name. The gesture cannot confirm a program
+launch. It is disabled in Applications, confirmation and output views.
+
+With an early HD desktop the viewer can draw its own Files, Notes and
+System picker. It recognizes the expanding dock in a verified frame or
+learns that a fixed panel lacks the switcher when `ui switch` returns
+the usage text. The preview appears only on the PC. Release Ctrl to
+send the selected F1, F2 or F3 shortcut. Escape, clicking or losing
+focus cancels this local picker. Files can reopen at the storage view
+on these kernels. Plain Tab still changes renderers. In the console
+bridge use F5 and Enter on kernels with a native switcher.
+
+To check the older firmware, start at `UI GUI Home Files [HD]` with
+the serial port idle, then run
+`pwsh -NoProfile -File tests/desktop_dock_live.ps1 -Port COM4`.
+The test reads checksummed frames from the board, injects synthetic Tk
+key events, verifies System and Files through the serial bridge and
+returns to Home. It does not check physical keyboard or HDMI output.
+
 Use the arrows, WASD, another F5 or the mouse wheel over the cards to move
 the border. Press Enter or click a card to switch. Escape or **Esc Cancel**
 returns to the exact prior view, including Show Desktop. Row clicks, drag
@@ -335,7 +365,9 @@ and after each action. The board draws every frame.
 Click inside the window to use the keyboard. Use the on-screen shortcuts or
 the same keys as above. Wait for the status bar to show the new view before
 the next key. A 19,200-byte framebuffer is sent as hex over the serial port,
-so a redraw can take several seconds. Input during transfer is ignored.
+so a redraw can take several seconds. Start Ctrl+Tab on an idle view.
+Other input during a transfer is ignored except for an ongoing Ctrl+Tab
+gesture and its cancellation.
 Choose Q or close the window to return to the terminal. Type `gui`, `tui` or
 `ui` to reopen the viewer. Redirected stdin runs the viewer hidden and
 prints a SHA-256 digest of each displayed PPM frame for the board tests.
@@ -386,7 +418,11 @@ System and a moved two-page preview. It checks that Show Desktop leaves
 the same landscape behind different apps, ignores stale clicks and restores
 the original window pixel for pixel. Switcher tests check focus wraparound,
 partial updates of the two changed cards, cancellation and previous-app
-recall. The maximize tests cover restoring a moved window, paired preview
+recall. The guest also checks that selecting a task by name or cancelling
+after cycling restores both snapped windows pixel for pixel. The local
+mirror tests cover repeated keys across slow frames, reverse cycling,
+early release, focus loss, cancellation and stale or unsupported replies.
+The maximize tests cover restoring a moved window, paired preview
 pages, opening the eighth entry and crossing into a short final page.
 The split view tests compare the two halves across focus changes and
 check swapping, selection updates and restoration after displacement.

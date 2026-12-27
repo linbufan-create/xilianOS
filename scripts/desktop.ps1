@@ -29,6 +29,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     '1'='tui'; '2'='gui'; '3'='exit'
     D1='tui'; D2='gui'; D3='exit'; NumPad1='tui'; NumPad2='gui'; NumPad3='exit'
   }
+  $localTasks = $false
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
   Write-Host 'HD applications: F9 opens, F11 searches, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
@@ -37,7 +38,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     Write-Output $response
     if ($response -ceq 'UI Shell') { break }
     $key = $null
-    if ($Viewer) { $key = Read-XosMirror $Viewer $response }
+    if ($Viewer) { $key = Read-XosMirror $Viewer $response -LocalTasks:$localTasks }
     if ([Console]::IsInputRedirected) {
       $key = [Console]::ReadLine()
       if ($null -eq $key) { return }
@@ -47,7 +48,20 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     $apps = $response -cmatch '^UI GUI Apps [0-9]{1,2}/[0-9]{1,2} \[HD\]\z'
     $confirm = $response -cmatch '^UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]\z'
     $output = $response -cmatch '^UI GUI Output [A-Za-z0-9._+-]{1,22} [1-6]/[1-6] \[HD\]\z'
-    if ($confirm -and $key -ceq 'F10') {
+    if ($Viewer -and $key -cmatch '^TASK (Files|Notes|System) (NEXT|PREV|CANCEL|SELECT)\z') {
+      # A modifier release is only valid for the exact switcher frame read
+      # by the viewer. Never translate this gesture into a generic Enter.
+      $task, $action = $Matches[1], $Matches[2]
+      if ($response -ceq "UI GUI Switcher $task [HD]") {
+        $target = switch ($action) {
+          'NEXT'   { 'next' }
+          'PREV'   { 'prev' }
+          'CANCEL' { 'back' }
+          'SELECT' { $task.ToLowerInvariant() }
+        }
+        $response = Invoke-XosCommand "ui $target"
+      }
+    } elseif ($confirm -and $key -ceq 'F10') {
       $response = Invoke-XosCommand 'ui launch'
       # Only the final line is desktop state. Preserve earlier text, even if
       # a program printed a status-looking line. Older kernels return to Shell.
@@ -92,6 +106,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
       $response = Invoke-XosCommand $action
       # Older panels used the screen button for Home. Ignore unsupported keys.
       if ($response.StartsWith('Use ui menu|')) {
+        if ($key -eq 'F5') { $localTasks = $true }
         $fallback = if ($key -eq 'SHOW') { 'ui home' } else { 'ui status' }
         $response = Invoke-XosCommand $fallback
       }

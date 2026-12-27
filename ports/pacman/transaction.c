@@ -118,7 +118,7 @@ static int fail(enum _pmerrno_t code) {
 
 // Require relative, canonical ownership records even from other packages.
 // Directory entries may end in a slash. Do not fold aliases during mutation.
-static int canonical(const char *path) {
+int pm_canonical(const char *path) {
   if (!path || !*path) return 0;
   while (*path) {
     const char *end = strchr(path, '/');
@@ -141,7 +141,7 @@ static int shared_file(const struct pm_archive *a) {
     if (pm_errno) return 1;
     for (; files; files = files->next) {
       const char *other = files->data;
-      if (!canonical(other)) return 1;
+      if (!pm_canonical(other)) return 1;
       for (unsigned i = 0; i < a->count; ++i) {
         const char *file = a->entries[i].file;
         size_t len = strlen(file);

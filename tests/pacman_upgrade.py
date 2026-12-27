@@ -42,6 +42,10 @@ command("cd /ram", "OK")
 command("ls /ram/db/db.lck", "Not found")
 command("ls /ram/bin/news.txt", "Not found")
 command("pacman -Qql motd-data", "/ram/bin/motd.txt\nExit 0")
+command("pacman -Qo /ram/bin/motd.txt", "/ram/bin/motd.txt is owned by motd-data 1.10-1\nExit 0")
+command("pacman -Qi motd-data",
+        "Name           : motd-data\nVersion        : 1.10-1\n"
+        "Depends On     : None\nRequired By    : motd\n\nExit 0")
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command(add + "2/a", "upgraded motd-data 1.11-1\nExit 0")
 command("linux /ram/bin/motd", "Welcome back to XilianOS, Cyrene!\nExit 0")
@@ -51,6 +55,14 @@ command(add + "1/a", "error: '/ram/t34aa0001/a': duplicate target\nExit 1")
 command("pacman -Q", "motd 1.1-1\nmotd-data 1.11-1\npacman 3.5.4-1\nExit 0")
 command("pacman -Qk motd-data", "motd-data: 2 total files, 0 missing files\nExit 0")
 command("pacman -T motd=1.1 motd-data=1.11-1", "Exit 0")
+command("pacman -Qo /ram/bin/motd.txt /ram/bin/news.txt",
+        "/ram/bin/motd.txt is owned by motd-data 1.11-1\n"
+        "/ram/bin/news.txt is owned by motd-data 1.11-1\nExit 0")
+command("pacman -Qi motd motd-data",
+        "Name           : motd\nVersion        : 1.1-1\n"
+        "Depends On     : motd-data=1.11-1\nRequired By    : None\n\n"
+        "Name           : motd-data\nVersion        : 1.11-1\n"
+        "Depends On     : None\nRequired By    : motd\n\nExit 0")
 command("linux /ram/bin/motd -n", "The news file was installed by motd-data 1.11-1.\nExit 0")
 command("ls /ram/db/local/motd-1.0-1", "Not found")
 command("ls /ram/db/local/motd-data-1.10-1", "Not found")

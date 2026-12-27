@@ -52,33 +52,66 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (53, 55), 57, (63, 65), (73, 87), (184, 191), (298, 326),
            # No terminal width or locale queries in the guest.
            (441, 448), 'printf("%s", string);', (452, 454),
+           (456, 458), 461, (463, 468), (471, 472),
+           (474, 475), (486, 487), 490, (492, 495),
            # Keep sync diagnostics out of the package list and install log,
            # including errors from the upstream option and config parsers.
            (997, 1003),
-           "FILE *out = (config->op == PM_OP_SYNC && level == PM_LOG_ERROR) ? stderr : stdout;",
+           "FILE *out = (config && config->op == PM_OP_SYNC && level == PM_LOG_ERROR) ? stderr : stdout;",
            "ret = pm_vfprintf(out, level, format, args);",
-           (1005, 1021), (1075, 1121))
+           (1005, 1021), (1075, 1078),
+           # The library log callback also enters here, bypassing pm_printf.
+           # Keep DB errors out of -Qi and -Qo data, including quiet owners.
+           """if(!config) return vfprintf(stream, format, args);
+if(config->op == PM_OP_QUERY && (config->op_q_info || config->op_q_owns) &&
+        level == PM_LOG_ERROR) stream = stderr;""",
+           (1079, 1121))
     select("callback", (1, 25), (32, 37), (690, 695), 703, 705)
-    # Keep dump_pkg_sync's field labels and ordering for available metadata.
-    # The archive reader retains direct dependencies as literal strings.
+    # Keep local and sync field labels and ordering for available metadata.
+    # Both readers retain direct dependencies as bounded literal strings.
+    # The reverse list is borrowed from the local database adapter.
     # Show exact byte counts without requiring floating-point formatting.
     select("package", (1, 25), (31, 36), '#include "transaction.h"',
-           '#include "archive_port.h"', (149, 155),
+           '#include "local_query.h"',
+           r"""static void display_dependencies(const struct pm_deps *deps)
+{
+    printf("Depends On     : ");
+    if(!deps->count) printf("None");
+    for(unsigned i = 0; i < deps->count; ++i)
+        printf("%s%s", i ? "  " : "", deps->items[i]);
+    printf("\n");
+}""",
+           (49, 50), (57, 59),
+           """const struct pm_deps *deps = NULL;
+alpm_list_t *requiredby = NULL;
+if(pm_query_info(pkg, &deps, &requiredby)) {
+    pm_errno = PM_ERR_DB_OPEN;
+    return;
+}""",
+           (94, 96), "display_dependencies(deps);", (103, 105),
+           (142, 143), (147, 155),
            """(void)level;
 const struct pm_archive *archive = pm_loaded_archive(pkg);
 if(!archive) {
     pm_errno = PM_ERR_PKG_INVALID;
     return;
 }""", 156, (95, 96),
-           r"""printf("Depends On     : ");
-if(!archive->deps.count) printf("None");
-for(unsigned i = 0; i < archive->deps.count; ++i)
-    printf("%s%s", i ? "  " : "", archive->deps.items[i]);
-printf("\nInstalled Size : %u bytes\n", archive->size);
+           r"""display_dependencies(&archive->deps);
+printf("Installed Size : %u bytes\n", archive->size);
 string_display(_("Architecture   :"), archive->arch);
 string_display(_("Description    :"), archive->description);""",
            (142, 143), 159, (232, 251))
-    select("query", (1, 38),
+    select("query", (1, 38), '#include "local_query.h"',
+           # Resolve each target against checked local metadata. Keep
+           # upstream owner output, target order and no-owner diagnostics.
+           (99, 111), 116, (119, 124), 135,
+           """const char *filename = alpm_list_getdata(t);
+pmpkg_t *info = NULL;
+if(pm_query_owner(filename, &info)) {
+    ret = 1;
+    continue;
+}
+if(info) {""", 206, "} else {", 229, "ret = 1;", 231, (234, 237),
            # File names in local metadata must stay relative to the chosen root.
            # lstat checks a leaf symlink itself, but would follow any parent link.
            r"""static int safe_relative_path(char *file, size_t rootlen)
@@ -109,11 +142,23 @@ string_display(_("Description    :"), archive->description);""",
     pm_fprintf(stderr, PM_LOG_ERROR, "%s: could not read file list\n", pkgname);
     return(1);
 }""",
-           # display: file list, existence check or name/version.
-           (450, 463), 472, "pm_errno = 0;", 473,
+           # display: package info, file list, existence check or name/version.
+           (450, 464), "pm_errno = 0;", 469, "if(pm_errno) return(1);",
+           (471, 472), "pm_errno = 0;", 473,
            "if(pm_errno == PM_ERR_DB_OPEN) return(1);", 474, (478, 480),
-           # pacman_query: unfiltered local cache and named-target loops.
-           (481, 499), (523, 524), 528, (534, 535), "{", (537, 551),
+           # Dispatch --owns first, including its missing-target check.
+           (481, 499), (552, 556), (523, 524),
+           # A failed cache load must not turn into "package not found" for
+           # each requested name. An empty cache without an error is valid.
+           r"""if(config->op_q_info) {
+    pm_errno = 0;
+    (void)alpm_db_get_pkgcache(db_local);
+    if(pm_errno) {
+        pm_fprintf(stderr, PM_LOG_ERROR, "cannot read local package database\n");
+        return(1);
+    }
+}""",
+           528, (534, 535), "{", (537, 548),
            (560, 562), 566, (568, 574), "{", (576, 582), (587, 594))
 
     # Retain the upstream -T traversal, reporting order and exit status.
@@ -183,6 +228,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
 {
     (void)op;
     printf("usage: %s -Q [-klq] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
+    printf("       %s -Qi [PACKAGE ...]      --query --info\n"
+           "       %s -Qo [-q] FILE [...]    --query --owns\n", myname, myname);
     printf("       %s -T [DEPENDENCY ...]\n", myname);
     printf("       %s -Ss [-q] [TERM ...]    --sync --search\n"
            "       %s -Si PACKAGE [...]      --sync --info\n", myname, myname);
@@ -212,14 +259,16 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);",
            "free(config->rootdir); config->rootdir = strdup(optarg);",
            "if(!config->rootdir) return(1);", "break;",
-           (519, 522), (534, 536), (542, 543), 547, (551, 554),
-           # A repeated -i is unsupported. Saturate the upstream unsigned
-           # short so a long option cluster cannot wrap back to installation.
+           (519, 522), (534, 536),
+           # A repeated -i is unsupported. Saturate both upstream unsigned
+           # shorts so long option clusters cannot wrap back to zero.
+           "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
+           (542, 543), 545, 547, (551, 554),
            (620, 621), 624,
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
-           (644, 653), 'const char *optstring = "QRSTUVb:hiklqr:s";',
-           (655, 656), (658, 664), (673, 674), (676, 677), (683, 684), 686, (694, 695),
+           (644, 653), 'const char *optstring = "QRSTUVb:hikloqr:s";',
+           (655, 656), (658, 664), (673, 674), (676, 677), 680, (683, 684), 686, (694, 695),
            (709, 753), (757, 759), (763, 765), (769, 788),
            "char *target = strdup(argv[optind]);",
            "size_t count = alpm_list_count(pm_targets);",
@@ -227,6 +276,13 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "pm_targets = alpm_list_add(pm_targets, target);",
            "if(alpm_list_count(pm_targets) != count + 1) { free(target); return(1); }",
            (790, 792),
+           r"""if(config->op == PM_OP_QUERY &&
+        (config->op_q_info + config->op_q_owns > 1 ||
+         (config->op_q_info && config->quiet) ||
+         ((config->op_q_info || config->op_q_owns) && (config->op_q_list || config->op_q_check)))) {
+    pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: conflicting local query flags\n");
+    return(1);
+}""",
            r"""if(config->op == PM_OP_REMOVE || config->op == PM_OP_UPGRADE || config->op == PM_OP_SYNC) {
     /* Reject parent traversal before the guest's lexical normalization. */
     for(const char *p = config->rootdir; p && (p = strchr(p, '/')); ++p) {

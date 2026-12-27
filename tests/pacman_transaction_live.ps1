@@ -149,6 +149,15 @@ function Test-XosSync {
     $found = "offline/motd 1.0-1 [installed]`r`n    Print the message of the day`r`nExit 0"
     Test-XosGuest $pm "-Ss -r $base message" $found
     Test-XosGuest $pm "-Q -r $base" "motd 1.0-1`r`nmotd-data 1.10-1`r`nExit 0"
+    Test-XosGuest $pm "-Qo -r $base $base/bin/motd" "$base/bin/motd is owned by motd 1.0-1`r`nExit 0"
+    Test-XosGuest $pm "-Qoq -r $base $base/bin/motd.txt" "motd-data`r`nExit 0"
+    Test-XosGuest $pm "-Qo -r $base $base/a" "error: No package owns $base/a`r`nExit 1"
+    $graph = "Name           : motd`r`nVersion        : 1.0-1`r`n" +
+             "Depends On     : motd-data>=1.9`r`nRequired By    : None`r`n`r`n" +
+             "Name           : motd-data`r`nVersion        : 1.10-1`r`n" +
+             "Depends On     : None`r`nRequired By    : motd`r`n`r`nExit 0"
+    Test-XosGuest $pm "-Qi -r $base" $graph
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosGuest $pm $add "error: already installed: motd`r`nExit 1"
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
   } finally {

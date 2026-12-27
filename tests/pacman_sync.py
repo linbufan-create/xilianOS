@@ -33,6 +33,11 @@ transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
 transfer(image("pm_motd_data"), "ELF OK\r\nSaved /ram/local.pkg.tar\r\nExit 0", " put")
 transfer(image("pm_motd_gzip"), "ELF OK\r\nSaved /ram/local.pkg.tar.gz\r\nExit 0", " put")
 install = "pacman -S --noconfirm motd"
+command("pacman -Qo /ram/bin/pacman", "/ram/bin/pacman is owned by pacman 3.5.4-1\nExit 0")
+command("pacman -Qoq /ram/pm.conf", "pacman\nExit 0")
+command("pacman -Qi pacman",
+        "Name           : pacman\nVersion        : 3.5.4-1\n"
+        "Depends On     : None\nRequired By    : None\n\nExit 0")
 command("mkdir /ram/repo", "OK")
 command("cp /ram/local.pkg.tar.gz /ram/repo/app.pkg.tar.gz", "OK")
 command("pacman -Sl", "offline motd 1.0-1\nExit 0")
@@ -74,6 +79,20 @@ command("pacman --sync --search",
         "offline/motd-data 1.10-1 [installed]\n    Welcome text\nExit 0")
 command(install, "error: already installed: motd\nExit 1")
 command("pacman -T motd motd-data>=1.9", "Exit 0")
+command("pacman --query --owns /ram/bin/motd /ram/bin/motd.txt",
+        "/ram/bin/motd is owned by motd 1.0-1\n"
+        "/ram/bin/motd.txt is owned by motd-data 1.10-1\nExit 0")
+command("pacman -Qoq /ram/bin/motd.txt /ram/bin/motd", "motd-data\nmotd\nExit 0")
+command("pacman -Qo /ram/repo/app.pkg.tar.gz",
+        "error: No package owns /ram/repo/app.pkg.tar.gz\nExit 1")
+for path in ("/ram/bin/../bin/motd", "/ram/bin/motd/", "/ram//bin/motd", "/ram/bin"):
+    command("pacman -Qo " + path, "error: invalid ownership path: " + path + "\nExit 1")
+command("pacman --query --info motd motd-data",
+        "Name           : motd\nVersion        : 1.0-1\n"
+        "Depends On     : motd-data>=1.9\nRequired By    : None\n\n"
+        "Name           : motd-data\nVersion        : 1.10-1\n"
+        "Depends On     : None\nRequired By    : motd\n\nExit 0")
+command("ls /ram/db/db.lck", "Not found")
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 video = None
 if args.desktop:
@@ -93,6 +112,10 @@ if args.desktop:
     closed = command("ui back", "UI GUI Home Files [HD]")
     command("ui exit", "UI Shell")
 command("pacman -R --noconfirm motd", "removed motd 1.0-1\nExit 0")
+command("pacman -Qi motd-data",
+        "Name           : motd-data\nVersion        : 1.10-1\n"
+        "Depends On     : None\nRequired By    : None\n\nExit 0")
+command("pacman -Qo /ram/bin/motd", "error: invalid ownership path: /ram/bin/motd\nExit 1")
 # A second install must reuse the provider and leave its original record.
 command(install, "installed motd 1.0-1\nExit 0")
 command("pacman -R --noconfirm motd", "removed motd 1.0-1\nExit 0")
