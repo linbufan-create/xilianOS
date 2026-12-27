@@ -5,8 +5,9 @@
 #include "tn20.h"
 #include "fs.h"
 #include "app.h"
+#include "ui/ui.h"
 
-static char note[64];
+static char note[UI_NOTE];
 
 static int equal(const char *a, const char *b) {
   while (*a && *a == *b) {
@@ -17,9 +18,10 @@ static int equal(const char *a, const char *b) {
 }
 
 static int dispatch(char *line) {
-  if (!*line) return 0;
+  if (!*line || ui_command(line, note)) return 0;
   if (equal(line, "help")) {
     con_puts("help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt\r\nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT\r\nscreen info|test|demo|dump  clear  cursor X Y  color FG BG\r\nfb demo|show|text|test|dump  run :fb  linux :fb\r\n");
+    ui_help();
   } else if (equal(line, "info")) {
     con_puts("XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM\r\n");
   } else if (equal(line, "run") || (line[0] == 'r' && line[1] == 'u' &&
@@ -79,12 +81,12 @@ int main(void) {
     } else if (!overflow && (c == 8 || c == 127)) {
       if (n) {
         --n;
-        screen_puts("\b \b");
+        if (!ui_active()) screen_puts("\b \b");
       }
     } else if (c >= 32 && c <= 126) {
       if (n < sizeof line - 1) {
         line[n++] = (char)c;
-        screen_putc(c);
+        if (!ui_active()) screen_putc(c);
       }
       else overflow = 1;
     }

@@ -1,4 +1,4 @@
-param([switch]$Pack, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
+param([switch]$Pack, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [switch]$ShellOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 & "$PSScriptRoot/fatfs.ps1"
@@ -18,8 +18,17 @@ $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", 
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
              "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
+if ($ShellOnly) {
+  $sources += "$root/kernel/ui/none.c"
+} else {
+  $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c")
+}
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
 if (!$image -or !(Test-Path -LiteralPath $image)) { throw 'No kernel image' }
+# A Clang struct copy can introduce REP MOVS on the compact target.
+$listing = Join-Path (Split-Path $image) 'guest.lst'
+$unsupported = Select-String -LiteralPath $listing -Pattern '\s(rep(n?z)?|bt|bsf|bsr)\s'
+if ($unsupported) { throw "Unsupported compact instruction in $listing at $($unsupported[0].Line)" }
 New-Item -ItemType Directory -Force "$root/build" | Out-Null
 Copy-Item -LiteralPath $image -Destination "$root/build/XilianOS.bin"
 if ($Pack) {

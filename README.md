@@ -13,6 +13,10 @@ The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kerne
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
 The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. There is no multitasking or memory isolation.
 
+The optional [Cyrene desktop](docs/desktop.md) provides a keyboard-driven
+80x30 workspace for browsing files, keeping a RAM note and viewing system
+information. On a running C2 build, use `tui` or attach with `-Desktop TUI`.
+
 ## Connect to an already programmed board
 
 In PowerShell 7, run the following from this checkout with the correct serial port.

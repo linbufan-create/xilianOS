@@ -26,6 +26,8 @@ static struct node nodes[NODES];
 static uint8_t used[BLOCKS];
 static unsigned allocated;
 
+unsigned ram_used_kib(void) { return allocated * (BLOCK / 1024); }
+
 // Return a node index or negative errno. Only the last component can be created.
 static int lookup(const char *path, unsigned create, int exclusive) {
   unsigned parent = 0;
