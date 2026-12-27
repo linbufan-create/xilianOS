@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Read-only adapters for the 3.5.4 local database. No implicit PATH lookup.
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,8 +10,21 @@
 #include "transaction.h"
 #include "dbops.h"
 
-// The Linux host also exercises this code. Check every directory before
-// lstat of the leaf so a link cannot redirect a query outside its root.
+// Walk the parents before inspecting a leaf. Neither query may follow a
+// link in the private, single-writer trees used for Linux tests.
+static const char *inspect_file(char *path, struct stat *st) {
+  for (char *p = path+1; (p = strchr(p, '/')); ++p) {
+    *p = 0;
+    int rc = lstat(path, st);
+    *p = '/';
+    if (rc) return "missing or inaccessible";
+    if (!S_ISDIR(st->st_mode)) return "unsafe file";
+  }
+  if (lstat(path, st)) return "missing or inaccessible";
+  if (!S_ISREG(st->st_mode) || st->st_nlink != 1) return "unsafe file";
+  return NULL;
+}
+
 static const char *relative_file(const char *target) {
   const char *root = alpm_option_get_root();
   size_t n = strlen(root);
@@ -18,13 +33,64 @@ static const char *relative_file(const char *target) {
   if (!n || root[n-1] != '/' || strncmp(target, root, n) || strlen(target) >= sizeof path ||
       !pm_canonical(target+1) || strchr(target, '\\')) return NULL;
   strcpy(path, target);
-  for (char *p = path+1; (p = strchr(p, '/')); ++p) {
-    *p = 0;
-    if (lstat(path, &st) || !S_ISDIR(st.st_mode)) return NULL;
-    *p = '/';
+  return inspect_file(path, &st) ? NULL : target+n;
+}
+
+// Stream a bounded payload without allocating another transaction image.
+// Verify the opened file and EOF as well as the recorded byte count.
+static const char *check_file(char *path, unsigned size, unsigned mode, unsigned expected) {
+  struct stat st, opened;
+  const char *problem = inspect_file(path, &st);
+  if (problem) return problem;
+  if ((st.st_mode & 07777) != mode) return "mode mismatch";
+  if (st.st_size != size) return "size mismatch";
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return "missing or inaccessible";
+  if (fstat(fd, &opened) || opened.st_dev != st.st_dev || opened.st_ino != st.st_ino ||
+      opened.st_mode != st.st_mode || opened.st_size != st.st_size || opened.st_nlink != 1) {
+    problem = "unsafe file";
+  } else {
+    unsigned char bytes[512];
+    unsigned sum = PM_CHECKSUM_INIT;
+    while (size) {
+      int got = read(fd, bytes, size < sizeof bytes ? size : sizeof bytes);
+      if (got <= 0) break;
+      sum = pm_checksum_update(sum, bytes, got);
+      size -= got;
+    }
+    if (size || read(fd, bytes, 1) != 0) problem = "read failed";
+    else if (sum != expected) problem = "checksum mismatch";
   }
-  if (lstat(target, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) return NULL;
-  return target+n;
+  return close(fd) ? "close failed" : problem;
+}
+
+int pm_query_check(pmpkg_t *pkg, int quiet) {
+  struct pm_checks checks;
+  const char *name = alpm_pkg_get_name(pkg);
+  int rc = pm_db_read_checks(alpm_option_get_localdb(), pkg, &checks);
+  if (rc) {
+    fprintf(stderr, "error: %s: %s file fingerprints\n", name, rc > 0 ? "no" : "cannot read");
+    return 1;
+  }
+  const char *root = alpm_option_get_root();
+  unsigned changed = 0;
+  for (unsigned i = 0; i < checks.count; ++i) {
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof path, "%s%s", root, checks.entries[i].file);
+    if (n < 0 || (unsigned)n >= sizeof path) {
+      fprintf(stderr, "error: %s: path too long\n", name);
+      return 1;
+    }
+    const char *problem = check_file(path, checks.entries[i].size,
+                                      checks.entries[i].mode, checks.entries[i].sum);
+    if (!problem) continue;
+    ++changed;
+    if (quiet) printf("%s %s\n", name, path);
+    else fprintf(stderr, "warning: %s: %s (%s)\n", name, path, problem);
+  }
+  if (!quiet) printf("%s: %u total file%s, %u altered file%s\n", name, checks.count,
+                     checks.count == 1 ? "" : "s", changed, changed == 1 ? "" : "s");
+  return changed != 0;
 }
 
 int pm_query_owner(const char *target, pmpkg_t **owner) {

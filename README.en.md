@@ -31,8 +31,11 @@ shows whether the pacman executable is present. The
 [local package walkthrough](docs/pacman.md#local-transactions) installs
 a Linux i386 program with `-U`, invokes its uname syscall and removes it
 with `-R`. Use ustar packages, either raw or gzip-compressed.
-Run `pacman -Qk machine` before removal to check for missing files. The
-database is separate from XPM. There is no network sync, signature
+Use `pacman -Qk machine` to find missing files. Run
+[`pacman -Qkk`](docs/pacman.md#checking-installed-files) to check sizes,
+permissions and contents against installation records. `-Qqkk` lists
+changed paths. A fresh bootstrap includes the client and its config in
+this check. The database is separate from XPM. There is no network sync, signature
 verification or support for current Arch Linux binary packages.
 
 To install four Linux programs in one transaction, build the
@@ -82,6 +85,9 @@ Use Shift to reverse direction. Release Ctrl to select or press Esc to cancel.
 On early HD kernels the picker appears only in the USB viewer, and
 Files may reopen at the storage view.
 F6 or a double-click on the title bar maximizes or restores a window.
+In the wide USB viewer, drag a floating title bar to the top to maximize
+or to either side to tile it. Check the shaded target before releasing.
+Press Esc to cancel.
 Maximized Files shows eight rows with sizes and previews two pages side by side.
 To [read and take notes side by side](docs/desktop.md#working-side-by-side),
 press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.

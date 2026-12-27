@@ -335,6 +335,21 @@ class TaskCycle:
         return delta
 
 
+class Drop(NamedTuple):
+    x: int
+    y: int
+    width: int = 209
+    height: int = 110
+    key: str = ""
+    label: str = ""
+    color: str = "#ffd3fb"
+
+
+MAXIMIZE = Drop(0, 14, 320, 132, "F6", "Maximize", "#ffcbeb")
+SNAP_LEFT = Drop(0, 14, 160, 132, "F7", "Snap left", "#9be9d8")
+SNAP_RIGHT = Drop(160, 14, 160, 132, "F8", "Snap right", "#b3c5ef")
+
+
 class Viewer:
     def __init__(self, root, hardware, check=False):
         self.root = root
@@ -347,6 +362,8 @@ class Viewer:
         self.last = ""
         self.view = None
         self.drag = None
+        self.drag_escape = False
+        self.drop_key = ""
         self.cycle = None
         self.controls = set()
         self.block_cycle = False
@@ -500,9 +517,13 @@ class Viewer:
 
     def focus_out(self, event):
         self.controls.clear()
+        self.drag_escape = False
+        self.cancel_drag()
         self.cancel_cycle()
 
     def key_release(self, event):
+        if event.keysym == "Escape":
+            self.drag_escape = False
         if event.keysym in ("Control_L", "Control_R"):
             self.controls.discard(event.keysym)
             if not self.controls:
@@ -526,7 +547,9 @@ class Viewer:
             if event.keysym == "Escape":
                 self.cancel_cycle()
             return "break"
-        if self.drag and event.keysym == "Escape":
+        if event.keysym == "Escape" and (self.drag or self.drag_escape):
+            # Holding Escape after a cancelled drag must not invoke Back.
+            self.drag_escape = True
             self.cancel_drag()
             return "break"
         key = key_name(event.keysym)
@@ -540,29 +563,53 @@ class Viewer:
 
     def destination(self, event):
         x, y = self.position(event)
-        # Preview a half-screen drop only inside the workspace. Keep an
-        # ordinary click at the edge and drags beyond the canvas unchanged.
-        if self.view.panel and 14 <= y < 146 and x != self.drag[0]+self.view.x:
-            if 0 <= x < 6:
-                return 0, 14, 160, 132
-            if 314 <= x < 320:
-                return 160, 14, 160, 132
-        return max(0, min(108, x-self.drag[0])), max(14, min(33, y-self.drag[1])), 209, 110
+        # Older fixed panels tagged W0 and the original dock only support
+        # movement. A drop outside the image still clamps the floating window.
+        if self.view.panel and not self.view.dock and 0 <= x < 320:
+            if 0 <= y < 6:
+                return MAXIMIZE
+            if 14 <= y < 146 and x != self.drag[0]+self.view.x:
+                if x < 6:
+                    return SNAP_LEFT
+                if x >= 314:
+                    return SNAP_RIGHT
+        return Drop(max(0, min(108, x-self.drag[0])), max(14, min(33, y-self.drag[1])))
 
-    def cancel_drag(self):
+    def cancel_drag(self, suppress_double=True):
         if self.drag:
+            # A second press immediately after a cancelled drag must not
+            # maximize the window or activate a control underneath it.
+            self.cancel_click = suppress_double
             self.drag = None
+            self.drop_key = ""
             self.panel.delete("outline")
+            self.panel.delete("drop-label")
             self.panel.configure(cursor="")
+
+    def preview_drop(self, drop):
+        s = self.picture.width() // 320
+        x, y, width, height = drop.x*s, drop.y*s, drop.width*s, drop.height*s
+        self.panel.coords("outline", x, y, x+width-1, y+height-1)
+        if self.drop_key == drop.key:
+            return
+        self.drop_key = drop.key
+        self.panel.delete("drop-label")
+        self.panel.itemconfigure("outline", outline=drop.color,
+                                 fill=drop.color if drop.key else "", stipple="gray25")
+        if drop.key:
+            cx, cy = x+width//2, y+height//2
+            self.panel.create_rectangle(cx-47*s, cy-9*s, cx+47*s, cy+9*s,
+                                        outline=drop.color, fill="#151328", tags="drop-label")
+            self.panel.create_text(cx, cy, text=f"{drop.label}   {drop.key}",
+                                   fill=drop.color, font=("Consolas", -8*s, "bold"),
+                                   tags=("drop-label", "drop-caption"))
 
     def hover(self, event):
         if self.busy or not self.view:
             return
         if self.drag:
-            # Only the outline is local. The kernel redraws on release.
-            x, y, width, height = self.destination(event)
-            s = self.picture.width() // 320
-            self.panel.coords("outline", x*s, y*s, (x+width)*s-1, (y+height)*s-1)
+            # Reuse the target graphics until crossing a region boundary.
+            self.preview_drop(self.destination(event))
             return
         x, y = self.position(event)
         can_drag = not (self.view.maximized or self.view.tile) and self.view.title_bar(x, y)
@@ -607,12 +654,13 @@ class Viewer:
 
     def release(self, event):
         if self.drag:
-            x, y, width, _ = self.destination(event)
-            self.cancel_drag()
-            if width == 160:
-                self.send("F8" if x else "F7")
-            elif (x, y) != (self.view.x, self.view.y):
-                self.send(f"MOVE {x} {y}")
+            drop = self.destination(event)
+            moved = (drop.x, drop.y) != (self.view.x, self.view.y)
+            self.cancel_drag(suppress_double=bool(drop.key or self.drop_key or moved))
+            if drop.key:
+                self.send(drop.key)
+            elif moved:
+                self.send(f"MOVE {drop.x} {drop.y}")
 
     def wheel(self, event):
         if self.busy or self.cycle or self.drag or not self.view:

@@ -4,5 +4,6 @@
 #include "archive_port.h"
 
 // Results are borrowed from the current single-command guest.
+int pm_query_check(pmpkg_t *pkg, int quiet);
 int pm_query_owner(const char *target, pmpkg_t **owner);
 int pm_query_info(pmpkg_t *pkg, const struct pm_deps **deps, alpm_list_t **required);

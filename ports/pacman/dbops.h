@@ -2,10 +2,22 @@
 #pragma once
 #include <alpm.h>
 #include "archive_port.h"
+#include "fingerprint.h"
 
 enum { PM_DB_INCOMPLETE = -2 };
+
+struct pm_checks {
+  unsigned count;
+  struct {
+    unsigned size, mode, sum;
+    const char *file;  // Borrowed from the local package's cached file list.
+  } entries[PM_MAX_FILES];
+};
+
 int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out);
 int pm_db_read_files(pmdb_t *db, pmpkg_t *info, alpm_list_t **out);
+// 0: checked records, 1: valid records without fingerprints, -1: invalid.
+int pm_db_read_checks(pmdb_t *db, pmpkg_t *info, struct pm_checks *out);
 int pm_db_write(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
 int pm_db_remove(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
 
@@ -13,6 +25,7 @@ int pm_db_remove(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
 // Included at the end of the ported libalpm/be_local.c translation unit.
 #include "../../libc/internal.h"
 #include <fcntl.h>
+#include "transaction.h"
 
 static int pm_db_parents(const char *base) {
   // XilianOS RAMFS has no symlinks. Reject redirected directories when
@@ -43,6 +56,10 @@ struct pm_db_records {
 static unsigned pm_db_header(char *buf, unsigned capacity, const pmpkg_t *pkg) {
   return snprintf(buf, capacity, "%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n",
                   pkg->name, pkg->version);
+}
+
+static int pm_db_member(const char *file) {
+  return !strncmp(file, "bin/", 4) && pm_valid_name(file+4) && strcmp(file, "bin/pacman");
 }
 
 // Compute the expected bytes once, including each file's change detector.
@@ -84,8 +101,7 @@ static int pm_db_format(pmpkg_t *info, const struct pm_archive *a, struct pm_db_
     if (!node || !node->data) return -1;
     const char *file = node->data;
     size_t len = strlen(file);
-    if (len >= sizeof e->file || memcmp(e->file, file, len + 1) ||
-        strncmp(file, "bin/", 4) || !pm_valid_name(file+4) || !strcmp(file, "bin/pacman") ||
+    if (len >= sizeof e->file || memcmp(e->file, file, len + 1) || !pm_db_member(file) ||
         (i && strcmp(a->entries[i-1].file, file) >= 0) ||
         (e->mode != 0644 && e->mode != 0755) || !e->size ||
         e->size > sizeof a->data - total || e->offset > sizeof a->data - e->size) return -1;
@@ -97,10 +113,7 @@ static int pm_db_format(pmpkg_t *info, const struct pm_archive *a, struct pm_db_
           other->offset < e->offset + e->size) return -1;
     }
     total += e->size;
-    // FNV-1a detects changes. It does not authenticate packages.
-    unsigned sum = 2166136261u;
-    for (unsigned j = 0; j < e->size; ++j)
-      sum = (sum ^ a->data[e->offset + j]) * 16777619u;
+    unsigned sum = pm_checksum_update(PM_CHECKSUM_INIT, a->data + e->offset, e->size);
     // Keep single-file records byte-compatible with the first transaction port.
     n = snprintf(r->desc + d, sizeof r->desc - d, "%u %u %u%s%s\n",
                  e->size, e->mode, sum,
@@ -151,9 +164,37 @@ static int pm_db_number(char **cursor, char sep, unsigned *out) {
   return 0;
 }
 
+// Only the bootstrapper creates this exact pair. Do not extend the size
+// limit or allow reserved paths in ordinary package transactions.
+static int pm_db_boot(char *p, struct pm_checks *checks, alpm_list_t *files) {
+  for (unsigned i = 0; i < 2; ++i) {
+    unsigned size, mode, sum;
+    if (pm_db_number(&p, ' ', &size) || pm_db_number(&p, ' ', &mode) ||
+        pm_db_number(&p, ' ', &sum)) return -1;
+    if (!i) {
+      if (!size || size > PM_BOOT_SIZE_MAX || mode != 0755) return -1;
+    } else if (size != sizeof PM_BOOT_CONFIG - 1 || mode != 0644) return -1;
+    const char *name = i ? "pm.conf" : "bin/pacman";
+    unsigned n = strlen(name);
+    if (strncmp(p, name, n) || p[n] != '\n') return -1;
+    p += n + 1;
+    if (checks) {
+      if (!files || strcmp(files->data, name)) return -1;
+      checks->entries[i].file = files->data;
+      checks->entries[i].size = size;
+      checks->entries[i].mode = mode;
+      checks->entries[i].sum = sum;
+      files = files->next;
+    }
+  }
+  if (files || strcmp(p, "\n")) return -1;
+  if (checks) checks->count = 2;
+  return 0;
+}
+
 // Reject unexpected fields even after a valid marker. A parser that stops
 // early could miss a dependent and allow its provider to be removed.
-static int pm_db_marker(char *p) {
+static int pm_db_marker(char *p, struct pm_checks *checks, alpm_list_t *files) {
   if (!*p) return 0; // Minimal local record without a payload fingerprint.
   int multi = !strncmp(p, "%XOSFILES%\n", sizeof "%XOSFILES%\n" - 1);
   if (!multi && strncmp(p, "%XOSFILE%\n", sizeof "%XOSFILE%\n" - 1)) return -1;
@@ -167,23 +208,42 @@ static int pm_db_marker(char *p) {
         !size || size > PM_MAX_PAYLOAD - total ||
         (mode != 0644 && mode != 0755)) return -1;
     total += size;
+    if (multi) {
+      char *end = strchr(p, '\n');
+      if (!end || end - p >= 32) return -1;
+      *end = 0;
+      if (!pm_db_member(p) || (last && strcmp(last, p) >= 0)) return -1;
+      last = p;
+      p = end + 1;
+    }
+    if (checks) {
+      // A single-file marker has no pathname. Only its sole FILES entry
+      // can supply it. Multi-file markers must match each name in order.
+      if (!files || (multi ? strcmp(last, files->data) : !pm_db_member(files->data))) return -1;
+      checks->entries[count-1].file = files->data;
+      checks->entries[count-1].size = size;
+      checks->entries[count-1].mode = mode;
+      checks->entries[count-1].sum = sum;
+      files = files->next;
+    }
     if (!multi) break;
-    char *end = strchr(p, '\n');
-    if (!end || end - p >= 32) return -1;
-    *end = 0;
-    if (strncmp(p, "bin/", 4) || !pm_valid_name(p + 4) || !strcmp(p, "bin/pacman") ||
-        (last && strcmp(last, p) >= 0)) return -1;
-    last = p;
-    p = end + 1;
   }
-  return count < (multi ? 2u : 1u) || strcmp(p, "\n") ? -1 : 0;
+  if (count < (multi ? 2u : 1u) || strcmp(p, "\n") || files) return -1;
+  if (checks) checks->count = count;
+  return 0;
 }
 
-static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out) {
+static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out,
+                            struct pm_checks *checks, alpm_list_t *files) {
   char prefix[96];
   unsigned len = pm_db_header(prefix, sizeof prefix, info);
   if (len >= sizeof prefix || strncmp(p, prefix, len)) return -1;
   p += len;
+  // A boot record must immediately follow VERSION, with no dependencies.
+  if (!strncmp(p, "%XOSBOOT%\n", sizeof "%XOSBOOT%\n" - 1)) {
+    if (strcmp(info->name, "pacman") || strcmp(info->version, "3.5.4-1")) return -1;
+    return pm_db_boot(p + sizeof "%XOSBOOT%\n" - 1, checks, files);
+  }
   if (!strncmp(p, "%DEPENDS%\n", sizeof "%DEPENDS%\n" - 1)) {
     p += sizeof "%DEPENDS%\n" - 1;
     while (*p != '\n') {
@@ -196,10 +256,11 @@ static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out) {
     if (!out->count || pm_depends_on_self(out, info->name)) return -1;
     ++p;
   }
-  return pm_db_marker(p);
+  return pm_db_marker(p, checks, files);
 }
 
-int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out) {
+static int pm_db_read_desc(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
+                           struct pm_checks *checks, alpm_list_t *files) {
   if (!out) return -1;
   out->count = 0;
   char *dir = pm_db_path(db, info, NULL, NULL);
@@ -221,11 +282,15 @@ int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out) {
   }
   if (close(fd) || done != (unsigned)st.st_size) return -1;
   text[done] = 0;
-  if (strlen(text) != done || pm_db_parse_deps(text, info, out)) {
+  if (strlen(text) != done || pm_db_parse_deps(text, info, out, checks, files)) {
     out->count = 0;
     return -1;
   }
   return 0;
+}
+
+int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out) {
+  return pm_db_read_desc(db, info, out, NULL, NULL);
 }
 
 // Reserve the stream first, then atomically create a new name. fopen("w")
@@ -293,6 +358,19 @@ int pm_db_read_files(pmdb_t *db, pmpkg_t *info, alpm_list_t **out) {
   if (pm_db_contents(path, text)) return -1;
   *out = files;
   return 0;
+}
+
+int pm_db_read_checks(pmdb_t *db, pmpkg_t *info, struct pm_checks *out) {
+  if (!out) return -1;
+  out->count = 0;
+  alpm_list_t *files;
+  if (pm_db_read_files(db, info, &files)) return -1;
+  // Bootstrap records may contain ordinary relative paths such as pm.conf.
+  for (alpm_list_t *p = files; p; p = p->next)
+    if (!pm_canonical(p->data)) return -1;
+  struct pm_deps deps;
+  if (pm_db_read_desc(db, info, &deps, out, files)) return -1;
+  return out->count ? 0 : 1;
 }
 
 static int pm_db_entries(char *pkgpath) {

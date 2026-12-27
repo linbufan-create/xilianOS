@@ -464,6 +464,7 @@ def check_windows(viewer, desktop, legacy):
             viewer.release(title)
             viewer.click(title)
             viewer.key(SimpleNamespace(keysym="Escape"))
+            viewer.key_release(SimpleNamespace(keysym="Escape"))
             viewer.release(point(72, 43))
             viewer.click(title)
             viewer.draw(legacy)
@@ -596,6 +597,112 @@ def check_snap(viewer):
             viewer.draw(both)
             viewer.click(point(274, 20))
         assert out.getvalue() == "F7\nF8\nF6\nUpArrow\nROW 8\nF2\nF1\nF8\n"
+
+
+def check_edge_drag(viewer):
+    ram = bytearray(28800)
+    ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    frame = "W " + b64encode(ram).decode("ascii") + " UI GUI Folder 3/9 [HD]"
+    dock = bytearray(28800)
+    dock[147*160+44:147*160+116] = b"\x11"*72
+    old = "W " + b64encode(dock).decode("ascii") + " UI GUI Notes [HD]"
+    for scale in (1, 2):
+        viewer.wide_scale = scale
+        unit = 3*scale
+
+        def point(x, y):
+            return SimpleNamespace(x=x*unit, y=y*unit)
+
+        def clean():
+            assert not viewer.drag and not viewer.panel.find_withtag("outline")
+            assert not viewer.panel.find_withtag("drop-label")
+
+        title = point(85, 30)
+        out = StringIO()
+        with redirect_stdout(out):
+            viewer.draw(frame)
+            viewer.click(title)
+            colors = set()
+            for x, y, left, right, caption in (
+                    (5, 14, 0, 160, "Snap left   F7"),
+                    (314, 145, 160, 320, "Snap right   F8"),
+                    (319, 5, 0, 320, "Maximize   F6")):
+                viewer.hover(point(x, y))
+                assert viewer.panel.coords("outline") == [left*unit, 14*unit, right*unit-1, 146*unit-1]
+                assert viewer.panel.itemcget("drop-caption", "text") == caption
+                x0, y0, x1, y1 = viewer.panel.bbox("drop-caption")
+                assert left*unit < x0 < x1 < right*unit and 14*unit < y0 < y1 < 146*unit
+                color = viewer.panel.itemcget("outline", "fill")
+                assert color and viewer.panel.itemcget("outline", "stipple")
+                colors.add(color)
+                labels = viewer.panel.find_withtag("drop-label")
+                viewer.hover(point(x, y))
+                assert len(labels) == 2 and viewer.panel.find_withtag("drop-label") == labels
+            assert len(colors) == 3
+            for x, y in ((6, 14), (313, 145), (0, 146), (0, 13), (140, 6),
+                         (-1, 0), (320, 0), (140, -1)):
+                viewer.hover(point(x, y))
+                assert not viewer.panel.find_withtag("drop-label")
+                assert not viewer.panel.itemcget("outline", "fill")
+            viewer.hover(point(0, 0))
+            assert not out.getvalue()
+            viewer.release(point(85, 0))
+            viewer.release(point(85, 0))
+            clean()
+            assert viewer.busy and out.getvalue() == "F6\n"
+            viewer.draw(frame.replace(" [HD]", " @max [HD]"))
+            viewer.double_click(point(20, 2))  # No launcher under the target.
+            assert not viewer.busy
+
+            # A target is provisional. Release in the workspace to move.
+            viewer.draw(frame)
+            viewer.click(title)
+            viewer.hover(point(150, 5))
+            viewer.release(point(100, 33))
+            clean()
+            assert out.getvalue() == "F6\nMOVE 36 27\n"
+            out.seek(0)
+            out.truncate()
+            def hold_escape():
+                esc = SimpleNamespace(keysym="Escape")
+                viewer.key(esc)
+                viewer.key(esc)
+                viewer.key_release(esc)
+
+            for cancel in (hold_escape, lambda: viewer.focus_out(None), lambda: viewer.draw(frame)):
+                viewer.draw(frame)
+                viewer.click(title)
+                viewer.hover(point(150, 0))
+                cancel()
+                viewer.release(point(150, 0))
+                viewer.double_click(title)
+                clean()
+                assert not out.getvalue() and not viewer.busy
+            viewer.key(SimpleNamespace(keysym="Escape"))
+            assert out.getvalue() == "Escape\n"
+            out.seek(0)
+            out.truncate()
+            viewer.draw(frame)
+            # Cancellation consumes only the trailing press. A fresh double
+            # click must still maximize.
+            viewer.click(title)
+            viewer.release(title)
+            viewer.double_click(title)
+            assert out.getvalue() == "F6\n"
+            out.seek(0)
+            out.truncate()
+
+            # The original expanding dock and known pre-switcher fixed
+            # firmware retain ordinary motion at the top and sides.
+            for legacy in (old, "W0 " + frame[2:]):
+                for edge in (point(85, 0), point(0, 90), point(319, 90)):
+                    viewer.draw(legacy)
+                    viewer.click(title)
+                    viewer.hover(edge)
+                    assert not viewer.panel.find_withtag("drop-label")
+                    viewer.release(edge)
+                    clean()
+            assert out.getvalue() == "MOVE 21 14\nMOVE 0 33\nMOVE 108 33\n" * 2
 
 
 def check_apps(viewer, desktop):
@@ -742,6 +849,7 @@ def run(root, hardware):
     check_windows(viewer, desktop, frame)
     check_maximized(viewer, desktop)
     check_snap(viewer)
+    check_edge_drag(viewer)
     check_apps(viewer, desktop)
     check_output(viewer, desktop)
     out = StringIO()
@@ -788,11 +896,26 @@ def run(root, hardware):
 
 def dock_key(root, hardware):
     # Input is a checksum-verified board frame from desktop_dock_live.ps1.
-    # Inject only keyboard and focus events into a hidden viewer.
+    # Inject synthetic pointer, keyboard and focus events into a hidden viewer.
     viewer = Viewer(root, hardware)
     viewer.draw(input())
     if not viewer.view or not viewer.view.dock or viewer.view.page not in ("Home", "System"):
         raise SystemExit("Expected an HD kernel without a switcher on Home or System")
+    if viewer.view.page == "System":
+        # This verified legacy frame must never advertise a native tile or
+        # send a MOVE after a focus change. Only the task key may reach UART.
+        unit = viewer.picture.width() // 320
+        title = SimpleNamespace(x=(viewer.view.x+60)*unit, y=(viewer.view.y+8)*unit)
+        for x, y in ((160, 0), (0, 90), (319, 90)):
+            edge = SimpleNamespace(x=x*unit, y=y*unit)
+            viewer.click(title)
+            viewer.hover(edge)
+            if not viewer.drag or viewer.panel.find_withtag("drop-label"):
+                raise SystemExit("Expected a floating outline on legacy firmware")
+            viewer.focus_out(None)
+            viewer.release(edge)
+            if viewer.drag or viewer.busy or viewer.panel.find_withtag("outline"):
+                raise SystemExit("Cancelled drag left a pending desktop action")
     with patch.object(root, "focus_displayof", return_value=root):
         viewer.key(SimpleNamespace(keysym="Control_L"))
         state = 5 if viewer.view.page == "Home" else 4

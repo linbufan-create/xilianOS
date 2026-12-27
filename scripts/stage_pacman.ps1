@@ -3,11 +3,15 @@
 # Build a one-shot RAMFS initializer. Only an explicit -Port transfers it.
 param(
   [switch]$BuildOnly,
-  [ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port
+  [ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
+  [ValidatePattern('^[0-9a-f]{8}\z')][string]$FixtureToken
 )
 $ErrorActionPreference = 'Stop'
 if ([bool]$BuildOnly -eq [bool]$Port) {
   throw 'Choose either -BuildOnly or -Port COMn for an idle XilianOS shell.'
+}
+if ($PSBoundParameters.ContainsKey('FixtureToken') -and (!$BuildOnly -or !$FixtureToken)) {
+  throw 'FixtureToken is only for isolated -BuildOnly tests.'
 }
 $root = Split-Path -Parent $PSScriptRoot
 $pm = "$root/build/pacman.elf"
@@ -23,6 +27,7 @@ $source = "$dir/bootstrap.c"
 $guest = "$dir/bootstrap.elf"
 $image = [IO.File]::ReadAllBytes($pm)
 $text = [Text.StringBuilder]::new()
+if ($FixtureToken) { [void]$text.AppendLine('#define PM_STAGE_FIXTURE "' + $FixtureToken + '"') }
 [void]$text.AppendLine('static const unsigned char pacman_image[] = {')
 for ($offset = 0; $offset -lt $image.Length; $offset += 32) {
   $count = [Math]::Min(32, $image.Length - $offset)
@@ -43,6 +48,14 @@ $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image))
 if (!$needle.Length -or !$bytes.Contains($needle,[StringComparison]::Ordinal) -or
     (Get-FileHash -LiteralPath $pm).Hash -cne $hash) {
   throw 'The bootstrap does not contain the current pacman image.'
+}
+# Never publish a test-root initializer under the normal staging name.
+if ($FixtureToken) {
+  if (!$bytes.Contains("/ram/t$FixtureToken/bin/pacman", [StringComparison]::Ordinal)) {
+    throw 'Missing private staging path.'
+  }
+  Write-Output $guest
+  return
 }
 Copy-Item -LiteralPath $guest -Destination $output
 Write-Output "pacman.elf SHA256 $hash"

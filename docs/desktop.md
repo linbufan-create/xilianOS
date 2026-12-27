@@ -230,8 +230,10 @@ To check the older firmware, start at `UI GUI Home Files [HD]` with
 the serial port idle, then run
 `pwsh -NoProfile -File tests/desktop_dock_live.ps1 -Port COM4`.
 The test reads checksummed frames from the board, injects synthetic Tk
-key events, verifies System and Files through the serial bridge and
-returns to Home. It does not check physical keyboard or HDMI output.
+events, verifies System and Files through the serial bridge and returns
+to Home. On the System frame it cancels three edge drags by moving focus
+away and checks that no placement command escapes the viewer. It does
+not check a physical mouse, keyboard or HDMI output.
 
 Use the arrows, WASD, another F5 or the mouse wheel over the cards to move
 the border. Press Enter or click a card to switch. Escape or **Esc Cancel**
@@ -246,7 +248,9 @@ graphics. TUI and the smaller GUI retain their normal navigation.
 ### Maximizing a window
 
 In the HD desktop, press **F6** or double-click the title bar in the USB
-mirror. The active app fills the area between the two panels. Press F6
+mirror. You can also drag a floating window by its title bar to the top
+edge of the mirrored image. Release when the pink **Maximize** preview
+fills the workspace between the two panels. Press F6
 again, double-click the title bar or click **F6 Restore** to put the
 window back where you left it. Each app remembers its own size and position
 until you exit to the shell.
@@ -273,8 +277,9 @@ again to open it.
 
 ![Files and Notes side by side, rendered by the i386 kernel under Unicorn](display/snapped-windows.png)
 
-In the USB mirror, drag a floating title bar to the left or right edge
-between the two panels. Release when the outline fills half the screen.
+In the USB mirror, drag a floating title bar toward either side between
+the two panels. Release when the shaded half shows **Snap left** in mint
+or **Snap right** in blue. Move back toward the middle to keep floating.
 Click **F7** or **F8** on the active title bar to restore the saved
 floating position. **F6** temporarily maximizes a tile. Press it again
 to return to the same half.
@@ -301,9 +306,18 @@ Tab preserves the current selection across graphical and text modes.
 The USB mirror accepts clicks on the panel, Tab and Esc.
 Click a visible volume or file to open it. Scroll over a list or preview to
 change the selection or page. Drag a title bar to move the foreground
-window. The outline is local to the PC until release. Escape cancels the
-drag. Files, Notes and System keep their own positions until you exit to
+window. The outline, shaded target and label exist only in the viewer.
+Press Escape or switch away from the viewer to cancel the drag. A new
+frame also cancels a pending drag. No action reaches the board until
+release. Files, Notes and System keep their own positions until you exit to
 the shell. The board redraws the window and reports its position.
+
+The top six logical rows trigger F6. The outer six columns between the
+panels trigger F7 or F8. Releasing outside the image keeps the window
+floating and limits its position to the workspace. The expanding dock
+and early fixed panels identified by the bridge as lacking a task
+switcher retain ordinary dragging. If a kernel rejects a placement
+command, the bridge reloads the current view.
 
 The equivalent HD commands are `ui move X Y` for the top-left corner
 (X from 0 to 108, Y from 14 to 33) and `ui row N` to open a visible row
@@ -422,6 +436,9 @@ recall. The guest also checks that selecting a task by name or cancelling
 after cycling restores both snapped windows pixel for pixel. The local
 mirror tests cover repeated keys across slow frames, reverse cycling,
 early release, focus loss, cancellation and stale or unsupported replies.
+They also check the three drop targets at both viewer scales, switching
+between targets, cancelling a drag and suppressing an accidental second
+click on a control behind the preview.
 The maximize tests cover restoring a moved window, paired preview
 pages, opening the eighth entry and crossing into a short final page.
 The split view tests compare the two halves across focus changes and

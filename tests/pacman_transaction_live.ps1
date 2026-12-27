@@ -3,7 +3,10 @@
 # Use a fresh isolated -r root on an idle, already staged XilianOS session.
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
-      [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync)
+      [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck)
+if ($SelfCheck -and ($Sync -or $Dependencies -or $Tools -or $Gzip -or $Upgrade)) {
+  throw 'Use -SelfCheck on its own.'
+}
 if ($Sync -and ($Dependencies -or $Tools -or $Gzip -or $Upgrade)) { throw 'Use -Sync on its own.' }
 if ($Upgrade -and ($Dependencies -or $Tools -or $Gzip)) { throw 'Use -Upgrade on its own.' }
 if ($Dependencies -and ($Tools -or $Gzip)) { throw 'Use -Dependencies on its own.' }
@@ -157,6 +160,28 @@ function Test-XosSync {
              "Name           : motd-data`r`nVersion        : 1.10-1`r`n" +
              "Depends On     : None`r`nRequired By    : motd`r`n`r`nExit 0"
     Test-XosGuest $pm "-Qi -r $base" $graph
+    Test-XosGuest $pm "-Qkk -r $base" ("motd: 1 total file, 0 altered files`r`n" +
+        "motd-data: 1 total file, 0 altered files`r`nExit 0")
+    # The only modified payload is this run's private copy. Replace the
+    # final LF with '!' to keep its size and mode identical, then recover.
+    $dataPath = "$base/bin/motd.txt"
+    $changed = 'Welcome to XilianOS, Cyrene!!'
+    Test-XosShell "cp $dataPath $base/b" @('OK')
+    Test-XosShell "cat $base/b" @('Welcome to XilianOS, Cyrene!')
+    Test-XosShell "write $dataPath $changed" @('OK')
+    try {
+      Test-XosGuest $pm "-Qk -r $base motd-data" "motd-data: 1 total file, 0 missing files`r`nExit 0"
+      Test-XosGuest $pm "-Qkk -r $base motd-data" ("warning: motd-data: $dataPath (checksum mismatch)`r`n" +
+          "motd-data: 1 total file, 1 altered file`r`nExit 1")
+      Test-XosGuest $pm "-Qqkk -r $base" "motd-data $dataPath`r`nExit 1"
+    } finally {
+      Test-XosShell "cat $dataPath" @($changed)
+      Test-XosShell "rm $dataPath" @('OK')
+      Test-XosShell "cp $base/b $dataPath" @('OK')
+      Test-XosGuest $provider "check $token" "Payload verified`r`nExit 0"
+      Test-XosShell "rm $base/b" @('OK')
+    }
+    Test-XosGuest $pm "-Qqkk -r $base" "Exit 0"
     Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosGuest $pm $add "error: already installed: motd`r`nExit 1"
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
@@ -220,6 +245,7 @@ function Test-XosUpgrade {
     Test-XosGuest $pm "$install $($paths[1])/a" "error: '$($paths[1])/a': duplicate target`r`nExit 1"
     Test-XosGuest $pm "-Q -r $base" "motd 1.1-1`r`nmotd-data 1.11-1`r`nExit 0"
     Test-XosGuest $pm "-Qk -r $base motd-data" "motd-data: 2 total files, 0 missing files`r`nExit 0"
+    Test-XosGuest $pm "-Qkk -r $base motd-data" "motd-data: 2 total files, 0 altered files`r`nExit 0"
     Test-XosShell "ls $base/db/local/motd-1.0-1" @('Not found')
     Test-XosShell "ls $base/db/local/motd-data-1.10-1" @('Not found')
     Test-XosShell "ls $base/db/db.lck" @('Not found')
@@ -239,6 +265,35 @@ function Test-XosUpgrade {
     }
   }
   foreach ($path in $paths) { Test-XosShell "ls $path" @('Not found') }
+}
+
+# Stage the exact production pacman ELF under an exclusive RAMFS root.
+# Its private initializer and the normal one differ only in the root string.
+function Test-XosSelfCheck {
+  $local = "$base/db/local/pacman-3.5.4-1"
+  $staged = $false
+  Test-XosShell "mkdir $base" @('OK')
+  try {
+    Test-XosGuest $initializer '' "pacman 3.5.4-1 staged in RAMFS`r`nExit 0"
+    $staged = $true
+    Test-XosShell "linux $base/bin/pacman -Qkk -r $base" @('pacman: 2 total files, 0 altered files','Exit 0')
+    Test-XosShell "linux $base/bin/pacman -Qqkk -r $base" @('Exit 0')
+    # Preserve size and mode. Only the new fixture's config is changed.
+    Test-XosShell "write $base/pm.conf #different" @('OK')
+    Test-XosShell "linux $base/bin/pacman -Qqkk -r $base" @("pacman $base/pm.conf",'Exit 1')
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+  } finally {
+    if ($staged) {
+      foreach ($file in "$base/bin/pacman", "$base/pm.conf", "$local/desc", "$local/files") {
+        Test-XosShell "rm $file" @('OK')
+      }
+      foreach ($dir in $local, "$base/db/local", "$base/db", "$base/bin") {
+        Test-XosShell "rmdir $dir" @('OK')
+      }
+    }
+    Test-XosShell "rmdir $base" @('OK')
+  }
+  Test-XosShell "ls $base" @('Not found')
 }
 
 $options = @()
@@ -261,10 +316,18 @@ if ($Upgrade) {
   $guests = @($pm, $originalApp, $newData, $newApp) + $fixtures
 }
 if ($Tools) { $options += '--tools' }
-& python -B "$root/scripts/pacman_demo.py" @options
-if ($LASTEXITCODE) { throw 'Demo build failed' }
-& python -B "$root/scripts/build_pacman.py"
-if ($LASTEXITCODE) { throw 'Pacman build failed' }
+if ($SelfCheck) {
+  $build = @(& pwsh -NoProfile -File "$root/scripts/stage_pacman.ps1" -BuildOnly -FixtureToken $token)
+  Write-Output $build
+  if ($LASTEXITCODE -or !$build.Count) { throw 'Fixture build failed' }
+  $initializer = $build[-1]
+  $guests = @($pm, $initializer)
+} else {
+  & python -B "$root/scripts/pacman_demo.py" @options
+  if ($LASTEXITCODE) { throw 'Demo build failed' }
+  & python -B "$root/scripts/build_pacman.py"
+  if ($LASTEXITCODE) { throw 'Pacman build failed' }
+}
 $hashes = @{}
 foreach ($file in $guests | Select-Object -Unique) {
   $hashes[$file] = (Get-FileHash -LiteralPath $file).Hash
@@ -273,17 +336,19 @@ foreach ($file in $guests | Select-Object -Unique) {
 $status = @(Invoke-XosShell @('ui status'))
 if ($status.Count -ne 2 -or $status[0] -cne 'ui status' -or
     $status[1] -cnotin @('UI Shell', $homeView)) { throw 'Expected idle shell or HD Files home' }
-if ($Dependencies -or $Upgrade -or $Sync) {
+if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
   try {
     Test-XosShell 'cat /ram/pm.conf' @('[options]')
-    if ($Sync) { Test-XosSync }
+    if ($SelfCheck) { Test-XosSelfCheck }
+    elseif ($Sync) { Test-XosSync }
     elseif ($Upgrade) { Test-XosUpgrade }
     else { Test-XosDependencies }
   } finally {
     if ($status[1] -ceq $homeView) { Test-XosShell 'gui' @($homeView) }
     Test-XosShell 'ui status' @($status[1])
   }
-  if ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
+  if ($SelfCheck) { Write-Output 'XILIANOS LIVE PACMAN SELF CHECK PASS' }
+  elseif ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
   elseif ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }
   else { Write-Output 'XILIANOS LIVE PACMAN DEPENDENCIES PASS' }
   return
@@ -306,6 +371,7 @@ try {
   $summary = if ($Tools) { '4 total files' } else { '1 total file' }
   Test-XosGuest $pm "-Qk -r $base $package" "${package}: $summary, 0 missing files`r`nExit 0"
   Test-XosGuest $pm "-Qqk -r $base $package" "Exit 0"
+  Test-XosGuest $pm "-Qkk -r $base $package" "${package}: $summary, 0 altered files`r`nExit 0"
   if ($Tools) {
     $archive = "$root/build/xostools-1.0-1-i386.pkg.tar"
     if ($Gzip) { $archive += '.gz' }

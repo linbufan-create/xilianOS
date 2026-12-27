@@ -1,12 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Single-task XilianOS RAMFS only. stage_pacman.ps1 supplies pacman_image.
 #include "tools/tool.h"
+#include "fingerprint.h"
 
+// The live regression builds an isolated copy under a fresh test root.
+#ifdef PM_STAGE_FIXTURE
+#define ROOT "/ram/t" PM_STAGE_FIXTURE
+#else
 #define ROOT "/ram"
+#endif
 #define LOCAL ROOT "/db/local"
 #define PKG LOCAL "/pacman-3.5.4-1"
-static const char config[] = "[options]\n";
-static const char desc[] = "%NAME%\npacman\n\n%VERSION%\n3.5.4-1\n\n";
+static const unsigned char config[] = PM_BOOT_CONFIG;
+_Static_assert(sizeof pacman_image <= PM_BOOT_SIZE_MAX, "oversized pacman");
+#define DESC_HEAD "%NAME%\npacman\n\n%VERSION%\n3.5.4-1\n\n%XOSBOOT%\n"
+// At most three 10-digit integers, three spaces, a 10-byte name
+// and a newline per row, followed by a blank line.
+static char desc[sizeof DESC_HEAD + 2 * 44] = DESC_HEAD;
+
+static char *decimal(char *p, unsigned value) {
+  char digits[10];
+  unsigned n = 0;
+  do {
+    digits[n++] = '0' + value % 10;
+    value /= 10;
+  } while (value);
+  while (n) *p++ = digits[--n];
+  *p++ = ' ';
+  return p;
+}
+
+static char *record(char *p, const char *name, const unsigned char *bytes,
+                    unsigned size, unsigned mode) {
+  p = decimal(p, size);
+  p = decimal(p, mode);
+  p = decimal(p, pm_checksum_update(PM_CHECKSUM_INIT, bytes, size));
+  while (*name) *p++ = *name++;
+  *p++ = '\n';
+  return p;
+}
+
+static unsigned describe(void) {
+  char *p = desc + sizeof DESC_HEAD - 1;
+  p = record(p, "bin/pacman", pacman_image, sizeof pacman_image, 0755);
+  p = record(p, "pm.conf", config, sizeof config - 1, 0644);
+  *p++ = '\n';
+  return (unsigned)(p - desc);
+}
+
 static const char files[] = "%FILES%\nbin/pacman\npm.conf\n\n";
 
 // A reused bin directory is skipped. Everything else must be created
@@ -22,7 +63,7 @@ static const struct item {
   { ROOT "/pm.conf", config, sizeof config - 1, 0644 },
   { LOCAL, 0, 0, 0755 },
   { PKG, 0, 0, 0755 },
-  { PKG "/desc", desc, sizeof desc - 1, 0644 },
+  { PKG "/desc", desc, 0, 0644 },
   { PKG "/files", files, sizeof files - 1, 0644 },
   { ROOT "/bin/pacman", pacman_image, sizeof pacman_image, 0755 }
 };
@@ -105,7 +146,8 @@ int tool_main(int argc, char **argv) {
       int fd = call(OPEN, PTR(item->path), CREATE_EXCLUSIVE_RW, item->mode);
       if (fd < 0) { rc = fd; break; }
       ++created; // Roll back even a partial write or failed readback.
-      rc = write_and_check(fd, item->data, item->size);
+      unsigned size = item->data == desc ? describe() : item->size;
+      rc = write_and_check(fd, item->data, size);
       int closed = call(CLOSE, fd, 0, 0);
       if (!rc) rc = closed;
       if (rc) break;

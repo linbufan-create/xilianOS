@@ -61,9 +61,9 @@ def prepare(src: Path, out: Path) -> list[Path]:
            "ret = pm_vfprintf(out, level, format, args);",
            (1005, 1021), (1075, 1078),
            # The library log callback also enters here, bypassing pm_printf.
-           # Keep DB errors out of -Qi and -Qo data, including quiet owners.
+           # Keep DB errors out of local info, ownership and full-check output.
            """if(!config) return vfprintf(stream, format, args);
-if(config->op == PM_OP_QUERY && (config->op_q_info || config->op_q_owns) &&
+if(config->op == PM_OP_QUERY && (config->op_q_info || config->op_q_owns || config->op_q_check >= 2) &&
         level == PM_LOG_ERROR) stream = stderr;""",
            (1079, 1121))
     select("callback", (1, 25), (32, 37), (690, 695), 703, 705)
@@ -132,7 +132,9 @@ if(info) {""", 206, "} else {", 229, "ret = 1;", 231, (234, 237),
 }""",
            # Keep upstream check(), including lstat, quiet output and plurals.
            # An overlong path or failed file-list read cannot count as success.
-           (408, 427), "pm_errno = 0;", (428, 433), "return(1);", (435, 436),
+           (408, 411),
+           "if(config->op_q_check == 2) return pm_query_check(pkg, config->quiet);",
+           (412, 427), "pm_errno = 0;", (428, 433), "return(1);", (435, 436),
            r"""if(!safe_relative_path(f, rootlen)) {
     pm_fprintf(stderr, PM_LOG_ERROR, "%s: unsafe package path\n", pkgname);
     return(1);
@@ -150,7 +152,7 @@ if(info) {""", 206, "} else {", 229, "ret = 1;", 231, (234, 237),
            (481, 499), (552, 556), (523, 524),
            # A failed cache load must not turn into "package not found" for
            # each requested name. An empty cache without an error is valid.
-           r"""if(config->op_q_info) {
+           r"""if(config->op_q_info || config->op_q_check == 2) {
     pm_errno = 0;
     (void)alpm_db_get_pkgcache(db_local);
     if(pm_errno) {
@@ -230,6 +232,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("usage: %s -Q [-klq] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
     printf("       %s -Qi [PACKAGE ...]      --query --info\n"
            "       %s -Qo [-q] FILE [...]    --query --owns\n", myname, myname);
+    printf("       %s -Qkk [-q] [PACKAGE ...]  check installed files against XOS records\n", myname);
     printf("       %s -T [DEPENDENCY ...]\n", myname);
     printf("       %s -Ss [-q] [TERM ...]    --sync --search\n"
            "       %s -Si PACKAGE [...]      --sync --info\n", myname, myname);
@@ -263,7 +266,9 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            # A repeated -i is unsupported. Saturate both upstream unsigned
            # shorts so long option clusters cannot wrap back to zero.
            "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
-           (542, 543), 545, 547, (551, 554),
+           # 3.5.4 has one level. A second -k enables the local fingerprints.
+           "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
+           543, 545, 547, (551, 554),
            (620, 621), 624,
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
@@ -278,7 +283,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            (790, 792),
            r"""if(config->op == PM_OP_QUERY &&
         (config->op_q_info + config->op_q_owns > 1 ||
-         (config->op_q_info && config->quiet) ||
+         (config->op_q_info && config->quiet) || config->op_q_check > 2 ||
+         (config->op_q_check == 2 && config->op_q_list) ||
          ((config->op_q_info || config->op_q_owns) && (config->op_q_list || config->op_q_check)))) {
     pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: conflicting local query flags\n");
     return(1);

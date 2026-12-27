@@ -37,12 +37,17 @@ if __name__ == "__main__":
         ("pacman -Q", "pacman 3.5.4-1\r\nExit 0"),
         ("pacman -Qq", "pacman\r\nExit 0"),
         ("pacman -Ql pacman", "pacman /ram/bin/pacman\r\npacman /ram/pm.conf\r\nExit 0"),
+        ("pacman -Qkk", "pacman: 2 total files, 0 altered files\r\nExit 0"),
+        ("pacman -Qqkk pacman", "Exit 0"),
         ("cd /dev", "OK"),
         ("pacman -Qql pacman", "/ram/bin/pacman\r\n/ram/pm.conf\r\nExit 0"),
         ("pacman -Q ghost", 'error: package "ghost" not found\r\nExit 1'),
         ("xpm -Q", "uname 1-1"),
         ("uname -m", "i386\r\nExit 0"),
         ("linux /ram/bin/pacman -Q", "pacman 3.5.4-1\r\nExit 0"),
+        ("append /ram/pm.conf #", "OK"),
+        ("pacman -Qqkk", "pacman /ram/pm.conf\r\nExit 1"),
+        ("pacman -Qk", "pacman: 2 total files, 0 missing files\r\nExit 0"),
     ])
     boot(IMAGE.read_bytes(), tuple(cases), packets)
     print("XILIANOS PACMAN RAMFS STAGE PASS")

@@ -90,6 +90,7 @@ pacman -U --noconfirm /ram/local.pkg.tar
 pacman -Q machine
 pacman -Ql machine
 pacman -Qk machine
+pacman -Qkk machine
 linux /ram/bin/machine -m
 pacman -R --noconfirm machine
 pacman -Q machine
@@ -134,6 +135,7 @@ the Linux loader. The XPM database remains independent.
 pacman -U --noconfirm /ram/local.pkg.tar.gz
 pacman -Ql xostools
 pacman -Qk xostools
+pacman -Qkk xostools
 linux /ram/bin/echo Tang Nano 20K
 linux /ram/bin/id
 linux /ram/bin/uname -m
@@ -198,6 +200,7 @@ pacman -Ss message
 pacman -Qo /ram/bin/motd
 pacman -Qoq /ram/bin/motd.txt
 pacman -Qi motd-data
+pacman -Qkk motd motd-data
 pacman -Sl
 pacman -T motd motd-data>=1.9
 linux /ram/bin/motd
@@ -449,6 +452,43 @@ dependencies first. There is no automatic multi-package upgrade.
   The local database does not store archive descriptions, licenses or
   build dates. Repository sections and Include directives are unsupported.
 
+### Checking installed files
+
+This port extends the single `-k` flag in pacman 3.5.4. Use `-Qkk`
+or `--query --check --check` for a read-only comparison against local
+installation records. With no names it scans all installed packages,
+including the freshly staged client. To narrow the check, supply one
+or more package names. In the offline demo a clean check looks like this.
+
+```text
+pacman -Qkk motd motd-data
+motd: 1 total file, 0 altered files
+motd-data: 1 total file, 0 altered files
+Exit 0
+```
+
+The client checks each path, regular file type, single link, permission
+bits, size and 32-bit FNV-1a checksum. It streams 512 bytes at a time,
+checks the opened descriptor and requires EOF after the last byte.
+A timestamp change alone is ignored. A missing file counts as altered.
+`-Qqkk` prints only the package name and path of each affected file.
+Errors reading metadata still go to stderr. Any failed check returns 1.
+The query takes no lock, performs no repairs and needs no repository.
+Use an idle, trusted tree. The checksum detects ordinary changes and
+cannot authenticate a package or its database.
+
+The [database reader](../ports/pacman/dbops.h) checks the exact
+`%FILES%` record before using the sizes, modes and checksums. A single-file
+`%XOSFILE%` record takes its one path from that list. The `%XOSFILES%`
+format also stores the paths and requires an exact match in order.
+The [bootstrap](../ports/pacman/bootstrap.c) writes a separate `%XOSBOOT%`
+record restricted to `pacman 3.5.4-1` with no dependencies, `bin/pacman` at
+0755 and `pm.conf` at 0644. Its ELF must fit within the 3 MiB loader limit
+and available RAMFS space. Ordinary packages retain the 64 KiB aggregate
+payload limit. Older records without fingerprints report
+`no file fingerprints` and status 1 on a full check. You can still use
+`-Qk` on those packages or `-Qkk` on a named package with records.
+
 ## Reproduce the port
 
 Use Python 3.9+, PowerShell 7.2+, Clang, LLD (or the Windows Rust toolchain's
@@ -547,6 +587,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrad
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
@@ -564,6 +605,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Tools -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Dependencies
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -SelfCheck
 ```
 
 The `-Resident` check uses the shell command and absolute ELF path with
@@ -578,7 +620,8 @@ also forces node exhaustion late in the bootstrap and checks rollback.
 
 The [live transaction test](../tests/pacman_transaction_live.ps1) needs an
 idle shell or HD Files home and the default `[options]` config. Each
-operation transfers the newly built client. A random exclusive RAMFS root
+ordinary query or transaction transfers the newly built client.
+A random exclusive RAMFS root
 keeps the test package, executable and database separate from the existing
 session. Use `-Gzip` to exercise decompression. Both variants check duplicate
 refusal, fresh queries, exact installed bytes, `-Qk`, `-Qqk`, execution of the
@@ -616,12 +659,22 @@ database file list. It compares restored bytes, modes and link counts,
 checks that the lock is gone, then upgrades and removes the same package
 with the unmodified client.
 
+`-SelfCheck` stages the production ELF in its own fresh RAMFS tree,
+invokes it by absolute path with `-r`, changes only that tree's config
+and requires the running client to report the changed file. The fixture
+initializer is built with a restricted token and never published as the
+normal bootstrap. The original resident command and config stay in place.
+The [WSL tests](../tests/pacman_check_wsl.py) also cover missing files,
+links, damaged fingerprints, maximum payloads and output failures.
+
 `-Sync` tests a missing provider, searches for matching and nonmatching
 terms, checks both package records against the demo payloads before
 installation and installs a two-package set by name. It verifies both
 owners, rejection of an unowned input archive, installed markers, the
-dependency in both directions and the payloads, runs the installed i386
-program and removes both temporary trees. The [kernel test](../tests/pacman_sync.py)
+dependency in both directions and the payloads. It changes the final
+byte of a private data file, checks that `-Qk` passes and `-Qkk` fails,
+then restores the saved original and verifies it byte for byte. It runs
+the installed i386 program before removing both temporary trees. The [kernel test](../tests/pacman_sync.py)
 also exhausts RAMFS nodes during the second package's database write and
 checks rollback, successful retry and reuse of an installed dependency.
 Pass a current HD kernel path and `--desktop` to test launching the newly

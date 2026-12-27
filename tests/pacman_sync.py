@@ -79,6 +79,19 @@ command("pacman --sync --search",
         "offline/motd-data 1.10-1 [installed]\n    Welcome text\nExit 0")
 command(install, "error: already installed: motd\nExit 1")
 command("pacman -T motd motd-data>=1.9", "Exit 0")
+command("pacman -Qkk", "motd: 1 total file, 0 altered files\n"
+        "motd-data: 1 total file, 0 altered files\npacman: 2 total files, 0 altered files\nExit 0")
+# Replace the final newline with a printable byte. Size and mode still match.
+command("cp /ram/bin/motd.txt /ram/original", "OK")
+command("write /ram/bin/motd.txt Welcome to XilianOS, Cyrene!!", "OK")
+command("pacman -Qk motd-data", "motd-data: 1 total file, 0 missing files\nExit 0")
+command("pacman -Qkk motd-data", "warning: motd-data: /ram/bin/motd.txt (checksum mismatch)\n"
+        "motd-data: 1 total file, 1 altered file\nExit 1")
+command("pacman -Qqkk", "motd-data /ram/bin/motd.txt\nExit 1")
+command("rm /ram/bin/motd.txt", "OK")
+command("cp /ram/original /ram/bin/motd.txt", "OK")
+command("rm /ram/original", "OK")
+command("pacman -Qqkk", "Exit 0")
 command("pacman --query --owns /ram/bin/motd /ram/bin/motd.txt",
         "/ram/bin/motd is owned by motd 1.0-1\n"
         "/ram/bin/motd.txt is owned by motd-data 1.10-1\nExit 0")

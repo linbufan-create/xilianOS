@@ -46,6 +46,7 @@ send(pm, f"-Ql -r {base} xostools",
 send(raw, "check " + token, "Payload verified\nExit 0")
 send(pm, f"-Qk -r {base} xostools", "xostools: 4 total files, 0 missing files\nExit 0")
 send(pm, f"-Qqk -r {base} xostools", "Exit 0")
+send(pm, f"-Qkk -r {base} xostools", "xostools: 4 total files, 0 altered files\nExit 0")
 cases.extend([
     (f"linux {base}/bin/echo Tang Nano 20K", "Tang Nano 20K\r\nExit 0"),
     (f"linux {base}/bin/id", "uid=1000 gid=1000\r\nExit 0"),
@@ -95,7 +96,9 @@ cases.extend([
     ("cat /ram/bin/wc", "preserved"),
     ("linux /ram/bin/echo still here", "still here\r\nExit 0"),
     ("pacman -Qk xostools", "xostools: 4 total files, 0 missing files\r\nExit 0"),
+    ("pacman -Qqkk xostools", "xostools /ram/bin/wc\r\nExit 1"),
     ("rm /ram/bin/wc", "OK"),
+    ("pacman -Qqkk xostools", "xostools /ram/bin/wc\r\nExit 1"),
     ("pacman -Qqk xostools", "xostools /ram/bin/wc\r\nExit 1"),
     (remove, "error: failed to prepare transaction (cannot remove all files for package)\r\nExit 1"),
     ("linux /ram/bin/id -u", "1000\r\nExit 0"),
