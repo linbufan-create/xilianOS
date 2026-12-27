@@ -209,7 +209,7 @@ pm_errno = 0;""",
            (64, 88), "char *targ = target;", (95, 104), (126, 129), (165, 177))
     # A single offline directory replaces the remote sync database loop.
     # Retain sync_list's output and installed-version check. For installs,
-    # resolve the target only after sync_trans acquires the transaction lock.
+    # resolve all names together after sync_trans acquires the transaction lock.
     select("sync", (1, 39), '#include "transaction.h"', '#include "archive_port.h"',
            (301, 316), "static int sync_search(alpm_list_t *targets)", 318,
            "alpm_list_t *j, *ret = NULL;", 322,
@@ -235,8 +235,11 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "for(alpm_list_t *j = packages; j; j = alpm_list_next(j)) {",
            (559, 561), 'printf("%s %s %s", "offline", alpm_pkg_get_name(pkg),',
            (563, 569), (576, 578),
-           (702, 704), "return pm_repo_add(target) ? 1 : 0;",
-           (735, 757), (768, 771), (807, 817),
+           (736, 741), (743, 749),
+           # Pass only the needed bit. Testing a flags word on the i386
+           # adapter stack otherwise produces BT on the compact target.
+           "if(pm_repo_add(targets, config->flags & PM_TRANS_FLAG_NEEDED)) {",
+           (753, 755), (768, 771), (807, 817),
            (838, 840), (873, 890),
            (928, 929), "return(sync_search(targets));", 931,
            (938, 939), "return(sync_info(targets));", (941, 944), "return(sync_list());", 946,
@@ -257,7 +260,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Ss [-q] [TERM ...]    --sync --search\n"
            "       %s -Si PACKAGE [...]      --sync --info\n", myname, myname);
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
-           "       %s -S --noconfirm [--needed] PACKAGE    (offline install or upgrade)\n", myname, myname);
+           "       %s -S --noconfirm [--needed] PACKAGE [...]   (offline install or single upgrade)\n", myname, myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
            "       %s -R --noconfirm PACKAGE\n", myname, myname);
     printf("  -Q --query    local database only    -T --deptest\n"
@@ -344,8 +347,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
         }
     }
     if(!config->op_s_info && (!config->noconfirm || !pm_targets ||
-            pm_targets->next || !*(char *)pm_targets->data)) {
-        pm_printf(PM_LOG_ERROR, "invalid option: specify --noconfirm and one local target\n");
+            (config->op != PM_OP_SYNC && pm_targets->next) || !*(char *)pm_targets->data)) {
+        pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: specify --noconfirm and one local target\n");
         return(1);
     }
     if(config->op == PM_OP_SYNC) {

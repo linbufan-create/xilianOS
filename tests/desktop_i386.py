@@ -88,7 +88,7 @@ def save_previews(switcher, files, split, apps, review, output, hardware):
                         ("Program output", "program-output.png", output)], hardware)
 
 
-def check_viewer_frames(hardware, cases, frames, transitions, scrolls):
+def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
     # Replay the checked i386 responses and the packed frame read at each
     # prompt. No synthetic panel bytes or hard-coded window positions.
     from base64 import b64encode
@@ -143,10 +143,29 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls):
                     draw(index + 1)
                     if viewer.busy or not viewer.view:
                         raise AssertionError(f"Task selection did not resume at prompt {index+1}")
+
+        # Verify the active/hidden task stripe against actual kernel pixels.
+        # A double-click after the reply must not undo the first click.
+        for index, x in clicks:
+            if cases[index][0] != "ui desktop":
+                raise AssertionError(f"Expected a desktop toggle after prompt {index}")
+            draw(index)
+            unit = viewer.picture.width() // 320
+            event = SimpleNamespace(x=x*unit, y=160*unit)
+            output = StringIO()
+            with redirect_stdout(output):
+                viewer.click(event)
+                if not viewer.busy:
+                    raise AssertionError(f"No task click at prompt {index}")
+                draw(index + 1)
+                viewer.double_click(event)
+            if output.getvalue() != "F4\n" or viewer.busy:
+                raise AssertionError((index, x, output.getvalue()))
     finally:
         window.destroy()
     print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
     print(f"XILIANOS I386 TASK WHEEL REPLAY PASS ({len(scrolls)} transitions)")
+    print(f"XILIANOS I386 TASK CLICK REPLAY PASS ({len(clicks)} transitions)")
 
 
 def test(kernel, hardware=None):
@@ -459,6 +478,10 @@ def test(kernel, hardware=None):
             (restored-1, -120), (back, -120), (notes_home, 120),
             (max_full, -120), (notes_max, -120), (system, -120),
             (max_resumed-1, 120), (split, -120), (refocus-1, 120),
+        ], [
+            (folder, 50), (show_folder-1, 50), (after_show-3, 50),
+            (after_show-1, 50), (restore_moved, 50), (recall_note, 108),
+            (restored-2, 166), (show_pair-3, 50), (show_pair-1, 50),
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], hardware)

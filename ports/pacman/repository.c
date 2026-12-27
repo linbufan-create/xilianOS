@@ -222,7 +222,14 @@ invalid:
   return -1;
 }
 
-int pm_repo_add(const char *name) {
+// All explicit targets share a scan and a dependency graph under the
+// upstream sync lock. A repeated command-line name is a usage error.
+// Dependencies that are also explicit targets are resolved only once.
+int pm_repo_add(alpm_list_t *targets, int needed) {
+  if (!targets || alpm_list_count(targets) > PM_REPO_LIMIT) {
+    fprintf(stderr, "error: expected 1 to %u offline targets\n", (unsigned)PM_REPO_LIMIT);
+    return -1;
+  }
   struct plan plan;
   if (pm_repo_scan(&plan.repo)) return -1;
   plan.count = 0;
@@ -231,22 +238,58 @@ int pm_repo_add(const char *name) {
     fprintf(stderr, "error: cannot read local database\n");
     return -1;
   }
-  pmpkg_t *target = _alpm_pkg_find(plan.repo, name);
-  if (!target) {
-    fprintf(stderr, "error: target not found: %s\n", name);
-    return -1;
+  pmpkg_t *installed[PM_REPO_LIMIT];
+  unsigned count = 0;
+  for (alpm_list_t *p = targets; p; p = p->next) {
+    const char *name = p->data;
+    for (alpm_list_t *q = targets; q != p; q = q->next) {
+      if (!strcmp(name, q->data)) {
+        fprintf(stderr, "error: duplicate target: %s\n", name);
+        return -1;
+      }
+    }
+    pmpkg_t *target = _alpm_pkg_find(plan.repo, name);
+    if (!target) {
+      fprintf(stderr, "error: target not found: %s\n", name);
+      return -1;
+    }
+    pmpkg_t *local = _alpm_pkg_find(plan.local, name);
+    if (!local) {
+      if (resolve(&plan, target)) return -1;
+      continue;
+    }
+
+    // Only single-target transactions can snapshot an old package. In
+    // a group, --needed may skip an equal version but never replace one.
+    if (targets->next) {
+      if (!needed) {
+        fprintf(stderr, "error: invalid option: specify --noconfirm and one local target\n");
+        return -1;
+      }
+      pm_errno = 0;
+      int cmp = _alpm_pkg_compare_versions(target, local);
+      if (pm_errno) {
+        fprintf(stderr, "error: cannot compare offline versions\n");
+        return -1;
+      }
+      if (cmp) {
+        fprintf(stderr, "error: version change requires a single target: %s\n", name);
+        return -1;
+      }
+    }
+    installed[count++] = target;
   }
-  if (_alpm_pkg_find(plan.local, name)) {
-    // Use the same single-target transaction as -U. libalpm checks for
-    // a strictly newer version. Preparation checks installed providers
-    // and reverse dependencies before the old files can be removed.
-    // Never enqueue the resolver's fresh dependencies in an upgrade.
-    if (!alpm_add_pkg(target)) return 0;
+
+  // Defer the upstream --needed notices until all names and dependencies
+  // resolve. A single installed target follows exactly the -U preflight.
+  for (unsigned i = 0; i < count; ++i) {
+    pmpkg_t *target = installed[i];
+    if (!alpm_add_pkg(target)) continue;
     if (pm_errno == PM_ERR_TRANS_DUP_TARGET)
-      fprintf(stderr, "error: already installed: %s\n", name);
+      fprintf(stderr, "error: already installed: %s\n", target->name);
     else
-      fprintf(stderr, "error: cannot upgrade %s (%s)\n", name, alpm_strerrorlast());
+      fprintf(stderr, "error: cannot upgrade %s (%s)\n", target->name, alpm_strerrorlast());
     return -1;
   }
-  return resolve(&plan, target);
+  return 0;
 }

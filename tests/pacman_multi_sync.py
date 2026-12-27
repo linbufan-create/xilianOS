@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise one offline install with two explicit Linux ELF targets."""
+from pathlib import Path
+import sys
+
+from boot_i386 import IMAGE, boot
+from uart_elf import cases, packets, transfer
+
+
+def image(name):
+    return IMAGE.with_name(name + ".elf").read_bytes()
+
+
+def command(line, expected):
+    if len(line) > 63:
+        raise AssertionError(line)
+    cases.append((line, expected.replace("\n", "\r\n")))
+
+
+kernel = Path(sys.argv[1] if len(sys.argv) > 1 else IMAGE).read_bytes()
+bootstrap = image("pacman_bootstrap")
+if bootstrap.count(image("pacman")) != 1:
+    raise AssertionError("Rebuild pacman_bootstrap.elf")
+transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
+archives = ["pm_motd_data", "pm_motd_gzip", "pm_deliver_gzip"]
+names = ["data.pkg.tar", "app.pkg.tar.gz", "arch.pkg.tar.gz"]
+for i, name in enumerate(archives):
+    transfer(image(name), "ELF OK\r\nArchive ready\r\nExit 0", f" init 58cd000{i}")
+root = "/ram/t58cd0000"
+repo = root + "/repo"
+command(f"mkdir {repo}", "OK")
+for i, name in enumerate(names):
+    command(f"cp /ram/t58cd000{i}/a {repo}/{name}", "OK")
+install = f"pacman -S --noconfirm -r {root} motd "
+command(install + "missing", "error: target not found: missing\nExit 1")
+command(install + "motd", "error: duplicate target: motd\nExit 1")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
+
+# The private trees, repository and bootstrap occupy 28 of the 64 nodes.
+# Leave 12 for the lock, two whole packages and the last through desc.
+for i in range(24):
+    command(f"mkdir /ram/fill{i}", "OK")
+command(install + "machine",
+        f"error: could not open file {root}/db/local/machine-1.0-1/files: No space left on device\n"
+        "error: failed to commit transaction (could not update database)\nExit 1")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
+for i in range(24):
+    command(f"rmdir /ram/fill{i}", "OK")
+command(install + "machine",
+        "installed motd-data 1.10-1\ninstalled motd 1.0-1\ninstalled machine 1.0-1\nExit 0")
+command(f"pacman -Sr{root} --noconfirm --needed motd machine",
+        "warning: motd-1.0-1 is up to date -- skipping\n"
+        "warning: machine-1.0-1 is up to date -- skipping\n there is nothing to do\nExit 0")
+command(f"pacman -Qqkk -r {root}", "Exit 0")
+command(f"linux {root}/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
+command(f"linux {root}/bin/machine -m", "i386\nExit 0")
+remove = f"pacman -R --noconfirm -r {root} "
+command(remove + "motd", "removed motd 1.0-1\nExit 0")
+# An explicitly requested installed dependency may be skipped in a group.
+command(f"pacman -Sr{root} --noconfirm --needed motd motd-data",
+        "warning: motd-data-1.10-1 is up to date -- skipping\ninstalled motd 1.0-1\nExit 0")
+command(f"pacman -Qqkk -r {root}", "Exit 0")
+for name in "machine", "motd", "motd-data":
+    version = "1.10-1" if name == "motd-data" else "1.0-1"
+    command(remove + name, f"removed {name} {version}\nExit 0")
+for name in names:
+    command(f"rm {repo}/{name}", "OK")
+command(f"rmdir {repo}", "OK")
+for i, name in enumerate(archives):
+    transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
+command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
+boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN MULTI-TARGET SYNC PASS")

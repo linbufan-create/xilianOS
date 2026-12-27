@@ -64,6 +64,12 @@ The i386 guest resolves versions, checks all paths and rolls back earlier
 members if a later install fails. The repository holds up to eight archives,
 one per package name.
 
+To [install several programs together](docs/pacman.md#installing-several-targets),
+use `pacman -S --noconfirm motd machine` with both programs and their
+dependencies in the repository. The client holds one database lock,
+reads each archive once and installs shared dependencies once. Add
+`--needed` to skip equal versions. Upgrade existing packages one at a time.
+
 Run [`pacman -Qu`](docs/pacman.md#finding-offline-updates) to see the
 installed and available versions of packages with newer local archives.
 `pacman -Qm` lists installed names missing from the offline repository.
@@ -94,6 +100,9 @@ F1 to return to the same folder, row and preview page. A blue line under
 Files marks a view you can resume from the panel. On the wide desktop,
 press F4 or click the far-right panel button to show the desktop. Repeat
 to restore the window at its previous position and reading page.
+In the HD USB viewer you can also click the active task button to hide
+its window or split pair. Click the button with the short mint line to
+restore it.
 Press F5 or click Cyrene to [switch between applications](docs/desktop.md#switching-tasks).
 Use the arrows or mouse wheel to select a card, Enter to switch or Esc to cancel.
 In the wide USB viewer, hold Ctrl and press Tab to cycle through cards.

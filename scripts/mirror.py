@@ -225,6 +225,19 @@ class WideView(NamedTuple):
                 left = right
         return None
 
+    def toggle_slot(self, ram):
+        # Require the selected task's mint underline in the same snapshot.
+        # task_button() draws 44 active pixels, or 14 centered when hidden.
+        # Unknown panels retain the ordinary F1/F2/F3 action.
+        if not (self.can_place or self.page == "Desktop"):
+            return None
+        slot = TASKS.index(self.selected)
+        start = 173*160 + (32 + 58*slot + 6)//2
+        mark = "3"*15 + "b"*14 + "3"*15 if self.page == "Desktop" else "b"*44
+        if all(ram[i:i+22].hex() == mark for i in (start, start+160)):
+            return slot
+        return None
+
     def key(self, x, y):
         if self.page == "Output":
             if 213 <= x <= 261 and 0 <= y <= 13:
@@ -393,6 +406,7 @@ class Viewer:
         self.failed = False
         self.last = ""
         self.view = None
+        self.toggle_slot = None
         self.drag = None
         self.drag_escape = False
         self.drop_key = ""
@@ -694,7 +708,12 @@ class Viewer:
             return
         if self.busy or self.cycle or self.drag or not self.view:
             return
-        if self.view.title_bar(*self.position(event)):
+        x, y = self.position(event)
+        # A fast reply may already have focused the task from the first
+        # press. Never let the second press immediately hide it again.
+        if self.view.panel and self.view.task_slot(x, y) is not None:
+            return
+        if self.view.title_bar(x, y):
             self.send("F6")
         else:
             self.click(event)
@@ -705,9 +724,14 @@ class Viewer:
             self.cancel_click = True
             self.cancel_cycle()
             return
-        if self.busy or self.drag or not self.view:
+        if self.busy or self.drag or self.closing or not self.view or not self.inbox.empty():
             return
         x, y = self.position(event)
+        if self.toggle_slot is not None and self.view.task_slot(x, y) == self.toggle_slot:
+            # Use F4 so an older untagged panel that rejects ui desktop
+            # keeps the current window. The edge button falls back to Home.
+            self.send("F4")
+            return
         if not (self.view.maximized or self.view.tile) and self.view.title_bar(x, y):
             self.drag = (x-self.view.x, y-self.view.y)
             self.panel.configure(cursor="fleur")
@@ -827,6 +851,7 @@ class Viewer:
         self.panel.configure(width=self.picture.width(), height=self.picture.height(), cursor="")
         self.panel.itemconfigure(self.image, image=self.picture)
         self.view = WideView.parse(status, ram) if tag == "W" else None
+        self.toggle_slot = self.view.toggle_slot(ram) if self.view and not local_tasks else None
         if (local_tasks and self.view and self.view.can_cycle and
                 self.view.page not in ("Desktop", "Switcher")):
             self.view = self.view._replace(dock=True)

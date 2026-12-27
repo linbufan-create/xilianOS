@@ -243,19 +243,66 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
   package name. All candidates must pass archive validation before the
   client lists or installs any of them. The guest keeps the checked
   payloads in memory. It never runs a host package manager.
-- `-S --noconfirm NAME` selects a single target by its `.PKGINFO` name.
-  For a new package, the client prefers installed packages that satisfy
-  a requirement, then follows missing requirements in the directory.
-  It rejects cycles, version conflicts
-  and duplicate file ownership before writing. Shared dependencies are
-  installed once. For an [installed target](#upgrading-by-name), the
-  client upgrades that package alone.
+- `-S --noconfirm NAME [NAME ...]` uses the names in `.PKGINFO`.
+  For new packages the client prefers installed providers and resolves
+  missing requirements from the directory. It rejects cycles, version
+  conflicts and duplicate file ownership before writing. Give an
+  [upgrade](#upgrading-by-name) its own command.
 - The client acquires one local database lock for the entire install.
   It publishes success messages only after every package commits. If a
   write fails, it attempts to undo fresh installs in reverse order.
   Previously installed providers are left alone. RAMFS must have space
   for the archives, installed files, lock and database records. There is
   no remote index, `-Sy`, system upgrade or signature verification.
+
+### Installing several targets
+
+With a fresh client and the `motd`, `motd-data` and `machine` archives in
+`/ram/repo`, request both programs in one transaction. `motd` depends on the
+text file in `motd-data`. The independent `machine` program calls `uname`.
+
+```text
+pacman -S --noconfirm motd machine
+installed motd-data 1.10-1
+installed motd 1.0-1
+installed machine 1.0-1
+Exit 0
+pacman -Qkk motd motd-data machine
+linux /ram/bin/motd
+linux /ram/bin/machine -m
+```
+
+The guest reads each archive once under a single lock. It walks the
+explicit names in command-line order, adding each missing dependency
+before its first consumer. A dependency also named as a target installs
+only once. Repeating a name explicitly, as in `motd motd`, fails.
+If any target cannot be resolved the client leaves the installed tree alone.
+
+Run `pacman -S --needed --noconfirm motd machine` to skip equal versions.
+Without `--needed` every explicit name in a group must be new. Neither
+mode can change a version in a group. Use a separate single-target
+transaction to upgrade an installed provider. The rollback buffer holds
+one previous package. Fresh packages can be undone in reverse order.
+
+The repository holds up to eight packages including dependencies. The
+[XilianOS argument parser](../kernel/app.c) accepts eight words including
+`pacman`. This leaves room for up to five short names after `-S --noconfirm`
+or four with `--needed`. The complete command must also fit in 63 characters.
+The Linux comparison test can pass all eight names explicitly.
+
+For a self-contained demonstration with the full kernel, attach to an
+idle board with the default pacman configuration already staged. Close the
+serial terminal before running the test from PowerShell.
+
+```powershell
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi
+```
+
+This uses three private RAMFS trees. It rejects a missing second name
+and a duplicate, installs both programs, repeats with `--needed` and
+runs both installed ELF files. It checks all three payloads and cleans
+up the test packages, archives and directories. It does not replace the
+resident client or write to the SD card.
 
 ### Finding offline updates
 
@@ -324,7 +371,7 @@ from the data package. The client looks up the name in the validated
 directory, so the archive filename can differ from the package name.
 
 An upgrade requires all new dependencies to be installed in advance.
-Each invocation holds its own lock and commits only the named change.
+Each upgrade holds its own lock and commits only the named change.
 If you stop between these commands, the old application can still read
 the upgraded data. For a fresh installation `-S` can also install new
 dependencies. Neither operation replaces an installed provider implicitly.
@@ -472,8 +519,10 @@ dependencies first. There is no automatic multi-package upgrade.
   `pkgdesc` field may occur once. After trimming surrounding spaces and
   tabs, it must contain 1 to 127 printable ASCII bytes. The client rejects
   malformed metadata even if a search would exclude the package.
-- Install, upgrade and removal require `--noconfirm` and one explicit
-  target. `-U` accepts fresh installs and strictly newer versions. A reinstall or downgrade
+- All writes require `--noconfirm`. Only a fresh `-S` install accepts
+  multiple targets, optionally skipping equal versions. `-R` takes one
+  name. `-U` takes one archive and accepts fresh installs and strictly
+  newer versions. A reinstall or downgrade
   reports `duplicate target`. Install scripts, links and unmanaged file
   collisions are refused. The `pacman` package and
   `bin/pacman` path are reserved. Running an installed program requires a
@@ -665,7 +714,10 @@ available in the guest and displays exact bytes. The local search uses
 literal terms in place of the upstream regular expression engine. The
 [offline resolver](../ports/pacman/repository.c) uses `alpm_pkg_load`,
 `alpm_find_satisfier` and `alpm_add_pkg` to build a dependency-first target
-list from the directory. The [local adapter](../ports/pacman/transaction.c)
+list from the directory. All explicit names share one graph and scan.
+Installed versions in a group must match exactly under the libalpm
+comparison and require `--needed`. The client resolves fresh targets before
+asking libalpm to process those skips. The [local adapter](../ports/pacman/transaction.c)
 checks all target paths and implements installation, upgrade, removal
 and rollback. This build omits remote sync databases and libarchive.
 The [database adapter](../ports/pacman/dbops_port.py)
@@ -695,6 +747,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_w
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_max_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrade_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
@@ -709,6 +762,7 @@ python -B tests/pacman_deps.py
 python -B tests/pacman_upgrade.py
 python -B tests/pacman_upgrade.py --named
 python -B tests/pacman_sync.py
+python -B tests/pacman_multi_sync.py
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
@@ -719,6 +773,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Dependencies
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -SelfCheck
 ```
 
@@ -812,6 +867,16 @@ unchanged directory metadata, invalid fields and output errors.
 The [WSL tests](../tests/pacman_sync_wsl.py)
 include an eight-level chain, invalid archives, conflicts and a late short
 write. Filesystem events show the order of writes and rollback.
+
+The [multi-target tests](../tests/pacman_multi_sync_wsl.py) watch the
+lock and archive opens on Linux. They cover shared dependencies, explicit
+target order, equal-version skips, conflicts and overlapping paths.
+The [kernel test](../tests/pacman_multi_sync.py) exhausts nodes only in
+emulated RAMFS. Failure occurs while writing the third package's `files`
+record. Both the database and payload directories must be empty before
+retrying. The same run checks a mixed transaction with one fresh target
+and one skipped dependency. Build the `machine` and `--motd` fixtures
+before running it.
 
 ## Version comparison utility
 

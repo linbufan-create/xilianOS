@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Local adapter for libalpm 3.5.4. One explicit target per invocation.
+// Local adapter for libalpm 3.5.4. Group fresh installs or replace one package.
 // No external helper, package script, recursive delete or unchecked overwrite.
 #include <errno.h>
 #include <fcntl.h>

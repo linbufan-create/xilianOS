@@ -115,6 +115,18 @@ hidden app. Repeat the action, select that app, click **F4 Restore** in
 the top bar, or press Escape or Enter to restore the same window. Files
 keeps its selected row and preview page, even in a moved window.
 
+In the HD USB viewer, click the task button with the long mint underline
+to hide the active window. A split pair hides together. Click the same
+button with the short mint line to restore the previous layout. Other
+buttons still switch tasks. A double-click sends only the first action,
+even if a new frame arrives between presses.
+
+The viewer requires the active or hidden stripe in both rows of the
+captured frame. The expanding dock and known legacy fixed panels keep
+their direct F1 to F3 shortcuts. Before an early fixed panel is recognized,
+it can look like a current desktop. The viewer sends F4 for a matching
+stripe so an unsupported command leaves that window open.
+
 While the window is hidden, the shell reports `UI GUI Desktop Files [HD]`
 for Files, with the corresponding name for Notes or System. Row clicks,
 drag commands, refresh and navigation keys cannot change the hidden view.
@@ -246,8 +258,10 @@ the serial port idle, then run
 The test reads checksummed frames from the board, injects synthetic Tk
 events and checks that Ctrl+Tab and the panel wheel independently select
 the same shortcut. It sends the command once, verifies System and Files
-through the serial bridge and returns to Home. On the System frame it cancels three edge drags by moving focus
-away and checks that no placement command escapes the viewer. It does
+through the serial bridge and returns to Home. A separate click on the
+legacy selection must still produce F1 or F3 locally. On the System frame
+the test cancels three edge drags by moving focus away and checks that no
+placement command escapes the viewer. It does
 not check a physical mouse, keyboard or HDMI output. It also checks that
 Ctrl+Shift+Arrow and an auto-repeat with released modifiers send no
 placement or navigation command on a known legacy frame.
@@ -463,6 +477,9 @@ the key through a second frame must leave the restored layout alone.
 Nine task changes use the same frame replay with synthetic wheel events,
 including a hidden window, a maximized folder and paired views. Each
 pair of scroll events before readback must send exactly one command.
+Nine more frame pairs exercise task button clicks on folders, previews,
+Notes, System and split windows. The replay checks the F4 command before
+readback and suppresses a second click after the new frame arrives.
 The desktop regression uses `id` for its application list and confirmation.
 The [package walkthrough](pacman.md#offline-repository) uses `motd`.
 See the separate `motd` preview command below.

@@ -4,7 +4,8 @@
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
       [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
-      [switch]$ByName)
+      [switch]$ByName, [switch]$Multi)
+if ($Multi -and !$Sync) { throw 'Use -Multi with -Sync.' }
 if ($ByName -and !$Upgrade) { throw 'Use -ByName with -Upgrade.' }
 if ($SelfCheck -and ($Sync -or $Dependencies -or $Tools -or $Gzip -or $Upgrade)) {
   throw 'Use -SelfCheck on its own.'
@@ -209,6 +210,70 @@ function Test-XosSync {
 
 # Five unrelated, exclusive roots keep the input archives intact. Only
 # root 0 receives packages. Confirm exact bytes before removing either one.
+# Keep all three archives and the installation in fresh, private trees.
+# The on-board negative tests never exhaust RAMFS or modify other packages.
+function Test-XosMultiSync {
+  $ids = @($token, [guid]::NewGuid().ToString('N').Substring(0,8),
+           [guid]::NewGuid().ToString('N').Substring(0,8))
+  $inputs = @($provider, $consumer, $machineGzip)
+  $names = @('data.pkg.tar', 'app.pkg.tar.gz', 'arch.pkg.tar.gz')
+  $repo = "$base/repo"
+  $ready = $copied = 0
+  $installed = $folder = $false
+  $add = "-S --noconfirm -r $base motd"
+  $remove = "-R --noconfirm -r $base"
+  try {
+    foreach ($inputFile in $inputs) {
+      Test-XosGuest $inputFile "init $($ids[$ready])" "Archive ready`r`nExit 0"
+      ++$ready
+    }
+    Test-XosShell "mkdir $repo" @('OK')
+    $folder = $true
+    foreach ($name in $names) {
+      Test-XosShell "cp /ram/t$($ids[$copied])/a $repo/$name" @('OK')
+      ++$copied
+    }
+    Test-XosGuest $pm "$add missing" "error: target not found: missing`r`nExit 1"
+    Test-XosGuest $pm "$add motd" "error: duplicate target: motd`r`nExit 1"
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosShell "ls $base/db/local" @('(empty)')
+    Test-XosShell "ls $base/bin" @('(empty)')
+    Test-XosGuest $pm "$add machine" ("installed motd-data 1.10-1`r`n" +
+        "installed motd 1.0-1`r`ninstalled machine 1.0-1`r`nExit 0")
+    $installed = $true
+    # Cluster -S and -r to fit the complete 63-character UART command.
+    Test-XosGuest $pm "-Sr$base --noconfirm --needed motd machine" (
+        "warning: motd-1.0-1 is up to date -- skipping`r`n" +
+        "warning: machine-1.0-1 is up to date -- skipping`r`n there is nothing to do`r`nExit 0")
+    Test-XosGuest $pm "-Qkk -r $base" ("machine: 1 total file, 0 altered files`r`n" +
+        "motd: 1 total file, 0 altered files`r`nmotd-data: 1 total file, 0 altered files`r`nExit 0")
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
+    Test-XosShell "linux $base/bin/machine -m" @('i386', 'Exit 0')
+  } finally {
+    if ($installed) {
+      foreach ($verifierFile in $verifier, $checkApp, $provider) {
+        Test-XosGuest $verifierFile "check $token" "Payload verified`r`nExit 0"
+      }
+      Test-XosGuest $pm "$remove machine" "removed machine 1.0-1`r`nExit 0"
+      Test-XosGuest $pm "$remove motd" "removed motd 1.0-1`r`nExit 0"
+      Test-XosGuest $pm "$remove motd-data" "removed motd-data 1.10-1`r`nExit 0"
+      Test-XosShell "ls $base/db/local" @('(empty)')
+      Test-XosShell "ls $base/bin" @('(empty)')
+    }
+    while ($copied -gt 0) {
+      --$copied
+      Test-XosShell "rm $repo/$($names[$copied])" @('OK')
+    }
+    if ($folder) { Test-XosShell "rmdir $repo" @('OK') }
+    while ($ready -gt 0) {
+      --$ready
+      Test-XosGuest $inputs[$ready] "clean $($ids[$ready])" "Fixture removed`r`nExit 0"
+    }
+  }
+  foreach ($id in $ids) { Test-XosShell "ls /ram/t$id" @('Not found') }
+}
+
 function Test-XosUpgrade {
   $ids = @($token)
   for ($i = 1; $i -lt $fixtures.Count; ++$i) {
@@ -333,6 +398,12 @@ if ($Dependencies -or $Sync) {
   $checkApp = "$root/build/pm_motd.elf"
   $guests = @($pm, $provider, $consumer, $checkApp)
 }
+if ($Multi) {
+  & python -B "$root/scripts/pacman_demo.py"
+  if ($LASTEXITCODE) { throw 'Machine fixture build failed' }
+  $machineGzip = "$root/build/pm_deliver_gzip.elf"
+  $guests += @($machineGzip, $verifier)
+}
 if ($Upgrade) {
   $options += '--upgrade'
   $originalData = "$root/build/pm_motd_data.elf"
@@ -368,6 +439,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
   try {
     Test-XosShell 'cat /ram/pm.conf' @('[options]')
     if ($SelfCheck) { Test-XosSelfCheck }
+    elseif ($Multi) { Test-XosMultiSync }
     elseif ($Sync) { Test-XosSync }
     elseif ($Upgrade) { Test-XosUpgrade }
     else { Test-XosDependencies }
@@ -376,6 +448,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
     Test-XosShell 'ui status' @($status[1])
   }
   if ($SelfCheck) { Write-Output 'XILIANOS LIVE PACMAN SELF CHECK PASS' }
+  elseif ($Multi) { Write-Output 'XILIANOS LIVE PACMAN MULTI-TARGET SYNC PASS' }
   elseif ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
   elseif ($ByName) { Write-Output 'XILIANOS LIVE PACMAN NAMED UPGRADE PASS' }
   elseif ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }

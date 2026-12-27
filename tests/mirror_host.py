@@ -136,6 +136,97 @@ def check_panel(viewer):
     assert wide_key(home, 160, 7, ram) is None
 
 
+def check_task_clicks(viewer):
+    # Sample the guest's taskbar at both zoom levels, including the short
+    # underline on the hidden window. One logical pixel is one hex digit.
+    def panel(status, slot, hidden=False, tag="W", torn=False):
+        ram = bytearray(28800)
+        ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+        for row in (173, 174):
+            bar = ["3"] * 320
+            first = (53, 111, 169)[slot] if hidden else (38, 96, 154)[slot]
+            for x in range(first, first + (14 if hidden else 44)):
+                bar[x] = "b"
+            if torn and row == 174:
+                bar[first] = "3"
+            ram[row*160:(row+1)*160] = bytes.fromhex("".join(bar))
+        return f"{tag} " + b64encode(ram).decode("ascii") + f" UI GUI {status} [HD]"
+
+    def point(x, y=160):
+        unit = viewer.picture.width() // 320
+        return SimpleNamespace(x=x*unit, y=y*unit)
+
+    def expect(key=None):
+        assert out.getvalue() == (key+"\n" if key else ""), out.getvalue()
+        assert viewer.busy == bool(key)
+        out.seek(0)
+        out.truncate()
+
+    out = StringIO()
+    with redirect_stdout(out):
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            for page, task, slot in (("Volumes /ram", "Files", 0),
+                                     ("Preview 2/4 @9,30", "Files", 0),
+                                     ("Folder 3/9 @max", "Files", 0),
+                                     ("Notes @right+Files", "Notes", 1),
+                                     ("System @left", "System", 2)):
+                frame = panel(page, slot)
+                viewer.draw(frame)
+                corner = point(32 + 58*slot, 152)
+                viewer.click(corner)
+                viewer.double_click(corner)
+                expect("F4")
+                viewer.draw(panel("Desktop " + task, slot, hidden=True))
+                viewer.double_click(corner)
+                expect()
+                viewer.click(point(87 + 58*slot, 174))
+                expect("F4")
+                viewer.draw(frame)
+                viewer.key(SimpleNamespace(keysym=f"F{slot+1}"))
+                expect(f"F{slot+1}")
+
+            # Clicking a different task must switch once, even if the
+            # second press arrives after the selected button has changed.
+            viewer.draw(panel("Notes @right+Files", 1))
+            viewer.click(point(50))
+            expect("F1")
+            viewer.draw(panel("Folder 3/9 @left+Notes", 0))
+            viewer.double_click(point(50))
+            expect()
+            for line, x, key in (
+                    (panel("Desktop Files", 0, hidden=True), 108, "F2"),
+                    (panel("Home Notes", 1), 108, "F2"),
+                    (panel("Home Shell", 1), 220, "Q"),
+                    (panel("System", 2), 280, "F3"),
+                    (panel("Notes", 1, tag="W0"), 108, "F2"),
+                    (panel("Notes", 1, torn=True), 108, "F2"),
+                    (panel("Notes", 2), 108, "F2"),
+                    (panel("Desktop Notes", 1), 108, "F2")):
+                viewer.draw(line)
+                viewer.click(point(x))
+                expect(key)
+            dock = bytearray(28800)
+            dock[147*160+44:147*160+116] = b"\x11"*72
+            viewer.draw("W " + b64encode(dock).decode("ascii") + " UI GUI System [HD]")
+            viewer.click(point(160))
+            expect("F3")
+            for page in ("Apps 1/1", "Confirm id", "Output id 1/1", "Switcher Files"):
+                viewer.draw(panel(page, 0))
+                viewer.click(point(50))
+                expect()
+            viewer.draw(panel("Notes", 1))
+            viewer.click(point(60, 30))
+            assert viewer.drag
+            viewer.click(point(108))
+            viewer.cancel_drag()
+            expect()
+            viewer.inbox.put(panel("System", 2))
+            viewer.click(point(108))
+            expect()
+            viewer.draw(viewer.inbox.get_nowait())
+
+
 def wheel_at(viewer, x, y, delta=0, num=0, state=0):
     # MouseWheel can be delivered to another widget. Only the screen
     # coordinates locate the pointer relative to the board image.
@@ -1048,6 +1139,7 @@ def run(root, hardware):
     desktop = "W " + b64encode(wide).decode("ascii") + " UI GUI Home Files [HD]"
     check_actions(viewer, desktop, frame)
     check_panel(viewer)
+    check_task_clicks(viewer)
     check_task_wheel(viewer, desktop, frame)
     check_switcher(viewer, desktop)
     check_task_cycle(viewer, desktop, frame)
@@ -1108,6 +1200,16 @@ def dock_key(root, hardware):
     viewer.draw(line)
     if not viewer.view or not viewer.view.dock or viewer.view.page not in ("Home", "System"):
         raise SystemExit("Expected an HD kernel without a switcher on Home or System")
+    # Exercise the active button on the actual legacy frame without
+    # forwarding the probe. It must still select a task, never toggle it.
+    unit = viewer.picture.width() // 320
+    button = 160 if viewer.view.page == "System" else (50 if viewer.view.panel else 110)
+    click = StringIO()
+    with redirect_stdout(click):
+        viewer.click(SimpleNamespace(x=button*unit, y=160*unit))
+    if click.getvalue() != ("F3\n" if viewer.view.page == "System" else "F1\n"):
+        raise SystemExit("Unexpected legacy task button action")
+    viewer.draw(line)
     if viewer.view.page == "System":
         # A placement chord and its repeat after a modifier is released
         # must not send a stale command on the older board.
@@ -1119,7 +1221,6 @@ def dock_key(root, hardware):
                 raise SystemExit("Legacy firmware received a placement command")
         # This verified legacy frame must never advertise a native tile or
         # send a MOVE after a focus change. Only the task key may reach UART.
-        unit = viewer.picture.width() // 320
         title = SimpleNamespace(x=(viewer.view.x+60)*unit, y=(viewer.view.y+8)*unit)
         for x, y in ((160, 0), (0, 90), (319, 90)):
             edge = SimpleNamespace(x=x*unit, y=y*unit)

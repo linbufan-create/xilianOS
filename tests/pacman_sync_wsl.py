@@ -16,6 +16,9 @@ from pacman_dbops_wsl import IMAGE, tree
 from pacman_wsl import package as local_record
 
 
+IN_MODIFY, IN_CREATE, IN_DELETE = 2, 0x100, 0x200
+
+
 class OfflineSync(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory(dir="/tmp")
@@ -237,37 +240,65 @@ class OfflineSync(unittest.TestCase):
         (owner / "desc").write_text("%NAME%\nowner\n\n%VERSION%\n")
         self.sync("app", reject=True)
 
-    def test_late_short_write_unwinds_dependency(self):
-        local_record(self.local, "base", "2-1", ["bin/base"])
-        (self.bin / "base").write_bytes(b"already installed")
-        self.bundle("lib")
-        self.bundle("cli", "lib")
-        self.bundle("app", "cli", "base>=2", files=[("bin/app", b"x" * 8192, 0o755)])
+    def short_write_events(self, *targets):
         # Observe actual Linux file events to distinguish rollback from an
         # early refusal. Only the final payload exceeds RLIMIT_FSIZE (EFBIG).
         libc = ctypes.CDLL(None)
         fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
         self.assertGreaterEqual(fd, 0)
         self.addCleanup(os.close, fd)
-        modify, create, delete = 2, 0x100, 0x200
-        for folder in self.bin, self.local:
-            watch = libc.inotify_add_watch(fd, os.fsencode(folder), modify | create | delete)
+        flags = IN_MODIFY | IN_CREATE | IN_DELETE
+        for folder in self.bin, self.local, self.lock.parent:
+            watch = libc.inotify_add_watch(fd, os.fsencode(folder), flags)
             self.assertGreaterEqual(watch, 0)
-        self.sync("app", reject=True, limit=4096)
-        events = os.read(fd, 65536)
+        self.call("-S", "--noconfirm", *targets, reject=True, limit=4096)
+        try:
+            events = os.read(fd, 65536)
+        except BlockingIOError:
+            self.fail(f"no transaction events for {targets!r}")
         header = struct.Struct("=iIII")
         seen = []
         while events:
             _, mask, _, n = header.unpack_from(events)
             name = events[header.size:header.size + n].rstrip(b"\0")
-            seen.append((mask & (modify | create | delete), name))
+            seen.append((mask & flags, name))
             events = events[header.size + n:]
-        self.assertLess(seen.index((create, b"cli-1-1")), seen.index((modify, b"app")), seen)
+        return seen
+
+    def test_late_short_write_unwinds_dependency(self):
+        local_record(self.local, "base", "2-1", ["bin/base"])
+        (self.bin / "base").write_bytes(b"already installed")
+        self.bundle("lib")
+        self.bundle("cli", "lib")
+        self.bundle("app", "cli", "base>=2", files=[("bin/app", b"x" * 8192, 0o755)])
+        seen = self.short_write_events("app")
+        self.assertLess(seen.index((IN_CREATE, b"cli-1-1")), seen.index((IN_MODIFY, b"app")), seen)
         for name in b"lib", b"lib-1-1", b"cli", b"cli-1-1", b"app":
-            self.assertIn((delete, name), seen)
-        self.assertLess(seen.index((delete, b"cli-1-1")), seen.index((delete, b"lib-1-1")), seen)
+            self.assertIn((IN_DELETE, name), seen)
+        self.assertLess(seen.index((IN_DELETE, b"cli-1-1")), seen.index((IN_DELETE, b"lib-1-1")), seen)
         self.sync("app", "installed lib 1-1\ninstalled cli 1-1\ninstalled app 1-1\n")
         self.call("-Qqk")
+
+    def test_late_short_write_unwinds_explicit_targets(self):
+        self.bundle("base")
+        self.sync("base", "installed base 1-1\n")
+        self.bundle("shared", "base")
+        self.bundle("first", "shared")
+        self.bundle("second", "shared", files=[("bin/second", b"x" * 8192, 0o755)])
+        # call() also checks for empty stdout and an unchanged tree, including
+        # the original base payload, database records, modes and inode numbers.
+        seen = self.short_write_events("first", "second")
+        created = [b"db.lck", b"shared", b"shared-1-1", b"first", b"first-1-1", b"second"]
+        self.assertEqual([name for mask, name in seen if mask == IN_CREATE], created)
+        self.assertEqual([name for mask, name in seen if mask == IN_DELETE], created[::-1])
+        for name in b"shared", b"first":
+            self.assertLess(seen.index((IN_MODIFY, name)), seen.index((IN_CREATE, name + b"-1-1")))
+        write = seen.index((IN_MODIFY, b"second"))
+        self.assertLess(seen.index((IN_CREATE, b"first-1-1")), write)
+        self.assertLess(write, seen.index((IN_DELETE, b"second")))
+        self.call("-S", "--noconfirm", "first", "second",
+                  output="installed shared 1-1\ninstalled first 1-1\ninstalled second 1-1\n")
+        self.call("-Qqkk")
 
 
 if __name__ == "__main__":
