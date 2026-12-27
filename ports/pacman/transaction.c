@@ -39,6 +39,19 @@ const struct pm_archive *pm_loaded_archive(const pmpkg_t *pkg) {
   return set ? &set->payload : NULL;
 }
 
+// A file query streams archives. Drop its sidecar before alpm_pkg_free
+// so reusing the package address cannot select a previous archive.
+void pm_detach_archive(const pmpkg_t *pkg) {
+  for (unsigned i = 0; i < loaded_count; ++i) {
+    if (loaded[i]->pkg != pkg) continue;
+    struct file_set *set = loaded[i];
+    loaded[i] = loaded[--loaded_count];
+    loaded[loaded_count] = NULL;
+    free(set);
+    return;
+  }
+}
+
 // Only an initialized, single-user tree may be modified. The /tmp/<dir>
 // form is used by the same i386 binary in isolated Linux comparison tests.
 static int directory(const char *path) {

@@ -45,6 +45,14 @@ function Test-XosShell([string]$Command, [string[]]$Expected) {
   }
 }
 
+# Compare the guest's size to the actual ELF member, independent of .PKGINFO.
+function Get-XosMotdSize {
+  $readSize = "import sys, tarfile; print(tarfile.open(sys.argv[1]).getmember('bin/motd').size)"
+  $appSize = & python -B -c $readSize "$root/build/motd-1.0-1-i386.pkg.tar.gz"
+  if ($LASTEXITCODE -or $appSize -notmatch '^[1-9][0-9]*$') { throw 'Cannot size motd fixture.' }
+  return $appSize
+}
+
 function Test-XosGuest([string]$File, [string]$Words, [string]$Expected) {
   if ((Get-FileHash -LiteralPath $File).Hash -cne $hashes[$File]) {
     throw "Guest changed: $File"
@@ -115,10 +123,7 @@ function Test-XosSync {
   $other = [guid]::NewGuid().ToString('N').Substring(0,8)
   $second = "/ram/t$other"
   $repo = "$base/repo"
-  # Compare the guest's size to the actual ELF member, independent of .PKGINFO.
-  $readSize = "import sys, tarfile; print(tarfile.open(sys.argv[1]).getmember('bin/motd').size)"
-  $appSize = & python -B -c $readSize "$root/build/motd-1.0-1-i386.pkg.tar.gz"
-  if ($LASTEXITCODE -or $appSize -notmatch '^[1-9][0-9]*$') { throw 'Cannot size motd fixture.' }
+  $appSize = Get-XosMotdSize
   $add = "-S --noconfirm -r $base motd"
   $remove = "-R --noconfirm -r $base"
   $one = $two = $folder = $appCopy = $dataCopy = $installed = $false
@@ -227,6 +232,22 @@ function Test-XosMultiSync {
       Test-XosGuest $inputFile "init $($ids[$ready])" "Archive ready`r`nExit 0"
       ++$ready
     }
+    # The archive queries run on the board before the repository exists.
+    $appSize = Get-XosMotdSize
+    $app = "/ram/t$($ids[1])/a"
+    $machine = "/ram/t$($ids[2])/a"
+    Test-XosGuest $pm "-Qp $base/a $app" "motd-data 1.10-1`r`nmotd 1.0-1`r`nExit 0"
+    Test-XosGuest $pm "--query --file --quiet $machine" "machine`r`nExit 0"
+    Test-XosGuest $pm "-Qpil -r $base $app" ("Name           : motd`r`nVersion        : 1.0-1`r`n" +
+        "Depends On     : motd-data>=1.9`r`nInstalled Size : $appSize bytes`r`n" +
+        "Architecture   : i386`r`nDescription    : Print the message of the day`r`n`r`n" +
+        "motd $base/bin/motd`r`nExit 0")
+    Test-XosGuest $pm "-Qplq -r $base $machine" "$base/bin/machine`r`nExit 0"
+    Test-XosGuest $pm "-Qp $base/db $base/a" (
+        "error: cannot load package archive: $base/db`r`nmotd-data 1.10-1`r`nExit 1")
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosShell "ls $base/db/local" @('(empty)')
+    Test-XosShell "ls $base/bin" @('(empty)')
     Test-XosShell "mkdir $repo" @('OK')
     $folder = $true
     foreach ($name in $names) {

@@ -126,6 +126,35 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
             if output.getvalue() != expected + "\n" or viewer.busy or not viewer.view:
                 raise AssertionError((index, digit, expected, output.getvalue()))
 
+        # Replay only transitions exercised by the i386 launcher. A held
+        # Space must never become Open when the Apps frame arrives.
+        launcher_actions = 0
+        for index, (line, status) in enumerate(cases):
+            if line != "ui apps" and line.split()[:2] != ["ui", "find"]:
+                continue
+            if not (status.startswith("UI GUI Apps ") or
+                    cases[index-1][1].startswith("UI GUI Apps ")):
+                continue  # Modal rejection probes, not launcher transitions.
+            draw(index)
+            search = line != "ui apps"
+            symbol = "f" if search else "space"
+            event = SimpleNamespace(keysym=symbol, state=4)
+            query = line.removeprefix("ui find").strip() if search else ""
+            expected = ("FIND " + query).rstrip() if search else "F9"
+            output = StringIO()
+            with patch.object(window, "focus_displayof", return_value=window), \
+                    patch("mirror.simpledialog.askstring", return_value=query) as dialog, \
+                    redirect_stdout(output):
+                viewer.key(event)
+                if not viewer.busy:
+                    raise AssertionError(f"No shortcut at prompt {index} for {line}")
+                draw(index + 1)
+                viewer.key(SimpleNamespace(keysym=symbol, state=0))
+                viewer.key_release(event)
+            if dialog.call_count != int(search) or output.getvalue() != expected + "\n" or viewer.busy:
+                raise AssertionError((index, line, dialog.call_count, output.getvalue()))
+            launcher_actions += 1
+
         for index, arrow in transitions:
             draw(index)
             if not viewer.view or not viewer.view.can_place:
@@ -179,6 +208,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
                 raise AssertionError((index, x, output.getvalue()))
     finally:
         window.destroy()
+    print(f"XILIANOS I386 LAUNCHER SHORTCUT REPLAY PASS ({launcher_actions} transitions)")
     print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
     print(f"XILIANOS I386 TASK WHEEL REPLAY PASS ({len(scrolls)} transitions)")
     print(f"XILIANOS I386 TASK CLICK REPLAY PASS ({len(clicks)} transitions)")
@@ -328,7 +358,10 @@ def test(kernel, hardware=None):
     gui("ui prev", "Switcher System")
     gui("ui next", "Switcher Files")
     cycle_files = gui("ui files", "Folder 3/9 @left+Notes")
-    gui("ui apps", "Apps 1/3")
+    unfiltered = gui("ui apps", "Apps 1/3")
+    gui("ui find fil", "Apps 1/1")
+    toggle_closed = gui("ui apps", "Folder 3/9 @left+Notes")
+    unfiltered_again = gui("ui apps", "Apps 1/3")
     gui("ui find fil", "Apps 1/1")
     from_launcher = gui("ui open", "Folder 3/9 @left+Notes")
     gui("ui apps", "Apps 1/3")
@@ -453,7 +486,8 @@ def test(kernel, hardware=None):
                  (spread, after_show), (spread, after_cancel), (second, restore_moved),
                  (max_files, max_full), (max_files, max_resumed), (page_two, stale),
                  (floating, displaced), (floating, normal), (split, refocus),
-                 (split, from_launcher), (apps, cancel_run), (apps, no_launch),
+                 (split, toggle_closed), (unfiltered, unfiltered_again), (split, from_launcher),
+                 (apps, cancel_run), (apps, no_launch),
                  (home, close_apps), (review, selected), *[(review, i) for i in reject_run],
                  (home, after_output), (output, reopen), (home, fresh), (error, last_error),
                  (pair, returned), (pair, again), *[(output, i) for i in stale_output],

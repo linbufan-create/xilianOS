@@ -2,6 +2,7 @@
 """Exercise grouped offline install, removal and rollback with two Linux ELFs."""
 from pathlib import Path
 import sys
+import tarfile
 
 from boot_i386 import IMAGE, boot
 from uart_elf import cases, packets, transfer
@@ -28,6 +29,26 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nArchive ready\r\nExit 0", f" init 58cd000{i}")
 root = "/ram/t58cd0000"
 repo = root + "/repo"
+# Inspect the carriers' raw and gzip archives before a repo exists.
+app = "/ram/t58cd0001/a"
+machine = "/ram/t58cd0002/a"
+with tarfile.open(IMAGE.with_name("motd-1.0-1-i386.pkg.tar.gz")) as archive:
+    app_size = archive.getmember("bin/motd").size
+command(f"pacman -Qp {root}/a {app}", "motd-data 1.10-1\nmotd 1.0-1\nExit 0")
+command(f"pacman --query --file --quiet {machine}", "machine\nExit 0")
+command(f"pacman -Qpil -r {root} {app}",
+        "Name           : motd\nVersion        : 1.0-1\n"
+        f"Depends On     : motd-data>=1.9\nInstalled Size : {app_size} bytes\n"
+        "Architecture   : i386\nDescription    : Print the message of the day\n\n"
+        f"motd {root}/bin/motd\nExit 0")
+command(f"pacman -Qplq -r {root} {machine}", f"{root}/bin/machine\nExit 0")
+command(f"pacman -Qp {root}/db {root}/a",
+        f"error: cannot load package archive: {root}/db\nmotd-data 1.10-1\nExit 1")
+command("pacman -Qp", "error: no targets specified (use -h for help)\nExit 1")
+command(f"pacman -Qpk {app}", "error: invalid option: conflicting local query flags\nExit 1")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
 command(f"mkdir {repo}", "OK")
 for i, name in enumerate(names):
     command(f"cp /ram/t58cd000{i}/a {repo}/{name}", "OK")
@@ -100,5 +121,6 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
 command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN PACKAGE FILE QUERY PASS")
 print("XILIANOS PACMAN MULTI-REMOVE ROLLBACK PASS")
 print("XILIANOS PACMAN MULTI-TARGET SYNC PASS")

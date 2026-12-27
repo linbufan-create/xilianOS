@@ -14,5 +14,6 @@ const struct pm_archive *pm_loaded_archive(const pmpkg_t *pkg);
 int pm_root_valid(void);
 int pm_canonical(const char *path);
 pmpkg_t *pm_load_package(const char *filename, int full);
+void pm_detach_archive(const pmpkg_t *pkg);
 int pm_prepare_local(pmtrans_t *trans);
 int pm_commit_local(pmtrans_t *trans);

@@ -64,7 +64,7 @@ def prepare(src: Path, out: Path) -> list[Path]:
            # Keep DB errors out of local info, ownership and full-check output.
            """if(!config) return vfprintf(stream, format, args);
 if(config->op == PM_OP_QUERY && level == PM_LOG_ERROR &&
-        (config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
+        (config->op_q_isfile || config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
          config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade)) stream = stderr;""",
            (1079, 1121))
     select("callback", (1, 25), (32, 37), (690, 695), 703, 705)
@@ -96,13 +96,13 @@ const struct pm_archive *archive = pm_loaded_archive(pkg);
 if(!archive) {
     pm_errno = PM_ERR_PKG_INVALID;
     return;
-}""", 156, (95, 96),
+}""", "if(treename) {", 156, "}", (95, 96),
            r"""display_dependencies(&archive->deps);
 printf("Installed Size : %u bytes\n", archive->size);
 string_display(_("Architecture   :"), archive->arch);
 string_display(_("Description    :"), archive->description);""",
            (142, 143), 159, (232, 251))
-    select("query", (1, 38), '#include "local_query.h"',
+    select("query", (1, 38), '#include "local_query.h"', '#include "transaction.h"',
            # Resolve each target against checked local metadata. Keep
            # upstream owner output, target order and no-owner diagnostics.
            (99, 111), 116, (119, 124), 135,
@@ -155,7 +155,9 @@ if(pm_query_info(pkg, &deps, &requiredby)) return(0);""",
     return(1);
 }""",
            # display: package info, file list, existence check or name/version.
-           (450, 464), "pm_errno = 0;", 469, "if(pm_errno) return(1);",
+           # File and sync info share archive fields. Only sync has a repository.
+           (450, 464), "pm_errno = 0;", 465, "dump_pkg_sync(pkg, NULL, 0);",
+           (468, 470), "if(pm_errno) return(1);",
            (471, 472), "pm_errno = 0;", 473,
            "if(pm_errno == PM_ERR_DB_OPEN) return(1);", 474, (478, 480),
            # Dispatch --owns first, including its missing-target check.
@@ -167,8 +169,8 @@ if(pm_query_info(pkg, &deps, &requiredby)) return(0);""",
            (484, 499), (552, 556), (523, 524),
            # A failed cache load must not turn into "package not found" for
            # each requested name. An empty cache without an error is valid.
-           r"""if(config->op_q_info || config->op_q_check == 2 ||
-        config->op_q_foreign || config->op_q_upgrade || config->op_q_unrequired) {
+           r"""if(!config->op_q_isfile && (config->op_q_info || config->op_q_check == 2 ||
+        config->op_q_foreign || config->op_q_upgrade || config->op_q_unrequired)) {
     pm_errno = 0;
     alpm_list_t *installed = alpm_db_get_pkgcache(db_local);
     if(pm_errno) {
@@ -178,7 +180,15 @@ if(pm_query_info(pkg, &deps, &requiredby)) return(0);""",
     if(pm_query_prepare(installed, config->op_q_upgrade, config->op_q_foreign,
                         config->op_q_unrequired)) return(1);
 }""",
-           528, (534, 548), (560, 562), 566, (568, 582), (587, 594))
+           (528, 548), (560, 563),
+           # Empty filenames fail before libalpm assigns the output pointer.
+           r"""pm_errno = 0;
+if(alpm_pkg_load(strname, 1, &pkg)) {
+    pm_fprintf(stderr, PM_LOG_ERROR, "cannot load package archive: %s\n", strname);
+    ret = 1;
+    continue;
+}""",
+           (565, 583), "pm_detach_archive(pkg);", (584, 594))
 
     # Retain the upstream -T traversal, reporting order and exit status.
     # Invalid syntax, I/O and allocation errors cannot be reported as a
@@ -250,6 +260,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
 {
     (void)op;
     printf("usage: %s -Q [-klq] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
+    printf("       %s -Qp [-ilq] ARCHIVE [...]  --query --file\n", myname);
     printf("       %s -Qi [PACKAGE ...]      --query --info\n"
            "       %s -Qo [-q] FILE [...]    --query --owns\n", myname, myname);
     printf("       %s -Qu [-tq] [PACKAGE ...]  --query --upgrades\n"
@@ -263,7 +274,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "       %s -S --noconfirm [--needed] PACKAGE [...]   (offline install or single upgrade)\n", myname, myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
            "       %s -R --noconfirm PACKAGE [...]\n", myname, myname);
-    printf("  -Q --query    local database only    -T --deptest\n"
+    printf("  -Q --query    local database or archive    -T --deptest\n"
            "  -q --quiet    -l --list    -k --check    -b --dbpath PATH\n"
            "  -r --root ROOT    -h --help    -V --version\n");
 }''',
@@ -291,12 +302,12 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
-           (543, 545), 547, (549, 554),
+           (543, 547), (549, 554),
            (620, 621), (624, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
-           (644, 653), 'const char *optstring = "QRSTUVb:hiklmoqr:stu";',
-           (655, 656), (658, 664), (673, 674), (676, 678), 680, (683, 684), (686, 688), (694, 695), 705,
+           (644, 653), 'const char *optstring = "QRSTUVb:hiklmopqr:stu";',
+           (655, 656), (658, 664), (673, 674), (676, 678), (680, 681), (683, 684), (686, 688), (694, 695), 705,
            (709, 753), (757, 759), (763, 765), (769, 781),
            # Never mix an unsupported operation/option pair into stdout.
            r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),
@@ -307,13 +318,16 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "if(alpm_list_count(pm_targets) != count + 1) { free(target); return(1); }",
            (790, 792),
            r"""if(config->op == PM_OP_QUERY &&
-        ((config->op_q_upgrade && config->op_q_foreign) ||
+        ((config->op_q_isfile && (config->op_q_owns || config->op_q_check ||
+            config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired)) ||
+         (config->op_q_upgrade && config->op_q_foreign) ||
          ((config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired) &&
           (config->op_q_info || config->op_q_owns || config->op_q_check || config->op_q_list)) ||
          config->op_q_info + config->op_q_owns > 1 ||
          (config->op_q_info && config->quiet) || config->op_q_check > 2 ||
          (config->op_q_check == 2 && config->op_q_list) ||
-         ((config->op_q_info || config->op_q_owns) && (config->op_q_list || config->op_q_check)))) {
+         (!config->op_q_isfile && (config->op_q_info || config->op_q_owns) &&
+          (config->op_q_list || config->op_q_check)))) {
     pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: conflicting local query flags\n");
     return(1);
 }""",

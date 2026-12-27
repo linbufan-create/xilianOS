@@ -29,9 +29,12 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 用 [`pacman -Qkk`](docs/pacman.md#checking-installed-files) 核对安装时记录的大小、权限和内容校验值。`pacman -Qqkk` 只列出异常文件。新初始化的会话也能检查 pacman 自身和 `pm.conf`。旧记录缺少校验值时会报错，不会当作检查通过。此功能用于发现改动，不能验证软件包来源。
 
-在板端安装、查询、执行和卸载。程序通过 Linux i386 系统调用读取机器类型，预期输出 `i386`。示例包归档留在 `/ram/local.pkg.tar`，卸载时只移除对应的程序与记录。
+安装前可[直接查看归档](docs/pacman.md#inspecting-an-archive)。`pacman -Qp` 显示包名和版本，加 `i` 查看依赖、架构和大小，加 `l` 查看将要写入的路径。查询支持原始和 gzip 压缩的 ustar 包，不会安装文件或锁定软件包数据库。
+
+在板端查看归档、安装、查询、执行和卸载。程序通过 Linux i386 系统调用读取机器类型，预期输出 `i386`。示例包归档留在 `/ram/local.pkg.tar`，卸载时只移除对应的程序与记录。
 
 ```
+pacman -Qpil /ram/local.pkg.tar
 pacman -U --noconfirm /ram/local.pkg.tar
 pacman -Ql machine
 pacman -Qk machine
@@ -70,7 +73,7 @@ pacman -R --noconfirm machine
 
 在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。
 
-按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
+按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里按 **Ctrl+F** 搜索。提交空白搜索可清除筛选。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 

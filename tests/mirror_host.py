@@ -1122,6 +1122,99 @@ def check_placement_keys(viewer, desktop, legacy):
         expect("RightArrow", "RightArrow", "UpArrow", "LeftArrow")
 
 
+def check_launcher_keys(viewer, desktop, legacy):
+    viewer.wide_scale = 1
+    home = panel("Home Shell", 0)
+    apps = panel("Apps 1/3", 0)
+    out = StringIO()
+
+    def press(key, state=4, stamp=0):
+        assert viewer.key(SimpleNamespace(keysym=key, state=state, time=stamp)) == "break"
+
+    def release(key, stamp=0):
+        viewer.key_release(SimpleNamespace(keysym=key, time=stamp))
+
+    def tap(key, state=4):
+        press(key, state)
+        release(key)
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
+                                            return_value=viewer.root) as focus, \
+            patch.object(simpledialog, "askstring", return_value="test-app") as ask:
+        # Reject legacy, unrecognized and modal frames. A repeat after a
+        # fresh readback must never open the selected Shell item.
+        dock = bytearray(28800)
+        dock[147*160+44:147*160+116] = b"\x11"*72
+        old = "W " + b64encode(dock).decode("ascii") + " UI GUI Home Files [HD]"
+        for line in (desktop, legacy, old, panel("Home Files", 0, tag="W0"),
+                     panel("Desktop Files", 0, tag="W0"), panel("Apps 1/3", 0, tag="W0"),
+                     panel("Switcher Files", 0), panel("Confirm id", 0),
+                     panel("Output id 1/1", 0), panel("Apps 4/3", 0)):
+            viewer.draw(line)
+            assert "Ctrl+Space" not in viewer.hint.cget("text")
+            tap("f")
+            press("space")
+            assert not viewer.busy
+            viewer.draw(home)
+            tap("space", 0)
+            assert not viewer.busy
+
+        viewer.draw(panel("System", 2))
+        viewer.click(SimpleNamespace(x=60*3, y=30*3))
+        assert viewer.drag
+        tap("space")
+        viewer.focus_out(None)
+        viewer.draw(apps)
+        focus.return_value = None
+        tap("f")
+        tap("space")
+        focus.return_value = viewer.root
+        for state in (5, 4 | 8, 4 | 0x20000):
+            tap("f", state)
+            tap("space", state)
+        viewer.inbox.put(home)
+        tap("f")
+        tap("space")
+        viewer.draw(viewer.inbox.get_nowait())
+        tap("f")
+        ask.assert_not_called()
+        assert not viewer.busy and not out.getvalue()
+
+        assert "Ctrl+Space" in viewer.hint.cget("text")
+        viewer.key(SimpleNamespace(keysym="Control_R"))
+        press("space", 0)
+        release("Control_R")
+        assert viewer.busy
+        press("f")  # No search while a new frame is in flight.
+        viewer.draw(apps)
+        assert "Ctrl+F" in viewer.hint.cget("text")
+        tap("f")
+        release("space", 180)
+        press("space", 0, 180)  # X11 synthesized auto-repeat.
+        release("space", 181)
+        ask.assert_not_called()
+        assert not viewer.busy and out.getvalue() == "F9\n"
+
+        press("F", 6)  # Ctrl with Caps Lock on.
+        assert viewer.busy
+        viewer.draw(panel("Apps 1/1", 0))
+        tap("f", 0)
+        ask.assert_called_once()
+        for value in (None, "../id", "id -u", "z"*23):
+            ask.return_value = value
+            tap("f")
+            assert not viewer.busy
+        ask.return_value = ""
+        tap("f")
+        viewer.draw(apps)
+        press("space")  # F9 toggles the launcher closed.
+        viewer.draw(home)
+        tap("space", 0)
+        assert not viewer.busy
+        tap("space", 0)  # A fresh plain press still opens the selection.
+        assert out.getvalue() == "F9\nFIND test-app\nFIND\nF9\nSpacebar\n"
+
+
 def check_apps(viewer, desktop):
     status = "UI GUI Apps 4/6 [HD]"
     confirm = "UI GUI Confirm test-app [HD]"
@@ -1271,6 +1364,7 @@ def run(root, hardware):
     check_snap(viewer)
     check_edge_drag(viewer)
     check_placement_keys(viewer, desktop, frame)
+    check_launcher_keys(viewer, desktop, frame)
     check_apps(viewer, desktop)
     check_output(viewer, desktop)
     out = StringIO()
@@ -1356,6 +1450,14 @@ def dock_key(root, hardware):
             if viewer.drag or viewer.busy or viewer.panel.find_withtag("outline"):
                 raise SystemExit("Cancelled drag left a pending desktop action")
     with patch.object(root, "focus_displayof", return_value=root):
+        # No launcher support on this firmware. Even a repeat without
+        # Ctrl must not open the selected item or reach the bridge.
+        for key in ("space", "f"):
+            viewer.key(SimpleNamespace(keysym=key, state=4))
+            viewer.key(SimpleNamespace(keysym=key, state=0))
+            viewer.key_release(SimpleNamespace(keysym=key))
+            if viewer.busy:
+                raise SystemExit("Legacy firmware received a launcher command")
         # Replay all three shortcuts against this capture, including the
         # active task. Forward the requested chord only after checking
         # that all three ways of switching agree on this exact frame.

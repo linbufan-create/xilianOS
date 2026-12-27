@@ -35,7 +35,10 @@ shows whether the pacman executable is present. The
 [local package walkthrough](docs/pacman.md#local-transactions) installs
 a Linux i386 program with `-U`, invokes its uname syscall and removes it
 with `-R`. Use ustar packages, either raw or gzip-compressed.
-Use `pacman -Qk machine` to find missing files. Run
+Before installation, [inspect the archive](docs/pacman.md#inspecting-an-archive)
+with `pacman -Qpil /ram/local.pkg.tar`. This shows the package name,
+version, requirements and destination paths without touching the database.
+Use `pacman -Qk machine` to find missing files after installation. Run
 [`pacman -Qkk`](docs/pacman.md#checking-installed-files) to check sizes,
 permissions and contents against installation records. `-Qqkk` lists
 changed paths. A fresh bootstrap includes the client and its config in
@@ -130,7 +133,9 @@ press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.
 Only one app accepts input at a time. The other shows its last view.
 
 Press F9 to open the [application launcher](docs/desktop.md#finding-and-launching-applications).
-F11 filters built-in apps and executables in `/ram/bin`. Select `motd`,
+F11 filters built-in apps and executables in `/ram/bin`. In the wide USB
+viewer, **Ctrl+Space** opens or closes the launcher and **Ctrl+F** searches
+the open list. Clear the filter by submitting a blank search. Select `motd`,
 check its path, then press F10 to run it or Esc to cancel. External programs
 run without arguments. The HD desktop shows the program's output and exit
 status. Press Enter to return to your workspace or F12 to review the last

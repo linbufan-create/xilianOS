@@ -410,13 +410,14 @@ class Viewer:
         self.last = ""
         self.view = None
         self.toggle_slot = None
+        self.launcher_keys = False
         self.drag = None
         self.drag_escape = False
         self.drop_key = ""
         self.cycle = None
         self.controls = set()
-        self.held_digits = set()
-        self.digit_release = None
+        self.held_shortcuts = set()
+        self.shortcut_release = None
         self.arrows = {}
         self.arrow_release = None
         self.blurred_arrows = set()
@@ -455,7 +456,8 @@ class Viewer:
         self.hint.pack(side="right")
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<KeyPress>", self.key)
-        root.bind("<KeyRelease>", self.key_release)
+        # Ctrl+F may be released inside the filter dialog's toplevel.
+        root.bind_all("<KeyRelease>", self.key_release, add="+")
         root.bind("<FocusOut>", self.focus_out)
         root.report_callback_exception = self.error
 
@@ -571,8 +573,8 @@ class Viewer:
 
     def focus_out(self, event):
         self.controls.clear()
-        # Keep digit reservations across blur. A held 3 can otherwise exit
-        # to the shell on focus return after Ctrl was released elsewhere.
+        # Keep shortcut reservations across blur. A held 3 or Space could
+        # otherwise exit to the shell after Ctrl was released elsewhere.
         self.blurred_arrows.update(self.arrows)
         self.arrows.clear()
         self.arrow_release = None
@@ -581,10 +583,11 @@ class Viewer:
         self.cancel_cycle()
 
     def key_release(self, event):
-        code = getattr(event, "keycode", SHIFTED_DIGITS.get(event.keysym, event.keysym))
-        if code in self.held_digits:
-            self.held_digits.remove(code)
-            self.digit_release = (code, getattr(event, "time", 0))
+        symbol = SHIFTED_DIGITS.get(event.keysym, event.keysym)
+        code = getattr(event, "keycode", symbol.lower())
+        if code in self.held_shortcuts:
+            self.held_shortcuts.remove(code)
+            self.shortcut_release = (code, getattr(event, "time", 0))
         if event.keysym in ARROWS:
             self.blurred_arrows.discard(event.keysym)
             consumed = self.arrows.pop(event.keysym, None)
@@ -601,27 +604,33 @@ class Viewer:
                 self.advance_cycle()
                 return "break"
 
-    def task_chord(self, event, state):
+    def panel_chord(self, event, state):
         # Track physical keys even when Shift or Num Lock changes the keysym.
         # X11 may synthesize a same-time release/press pair on auto-repeat.
         symbol = SHIFTED_DIGITS.get(event.keysym, event.keysym)
-        code = getattr(event, "keycode", symbol)
+        code = getattr(event, "keycode", symbol.lower())
         stamp = getattr(event, "time", 0)
-        repeat = code in self.held_digits or (stamp and self.digit_release == (code, stamp))
+        repeat = code in self.held_shortcuts or (stamp and self.shortcut_release == (code, stamp))
+        ctrl = state & 4 or self.controls
         digit = key_name(symbol)
-        if not repeat and digit not in TASK_DIGITS:
+        launcher = symbol in ("space", "f", "F")
+        if not repeat and digit not in TASK_DIGITS and not (ctrl and launcher):
             return False
-        self.digit_release = None
-        self.held_digits.add(code)
-        # Reserve rejected chords too. Never reinterpret a repeat as a
-        # renderer switch, even after the board sends a fresh frame.
+        self.shortcut_release = None
+        self.held_shortcuts.add(code)
+        # Never reinterpret a rejected chord or a delayed repeat as a
+        # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
             return True
-        if not (state & 4 or self.controls):
+        if not ctrl:
             return False
-        if (not state & 1 and not self.closing and self.view and self.view.can_cycle
-                and self.view.page != "Switcher" and self.root.focus_displayof() is not None
-                and self.inbox.empty()):
+        if (state & 1 or self.closing or not self.view or self.view.page == "Switcher"
+                or self.root.focus_displayof() is None or not self.inbox.empty()):
+            return True
+        if launcher:
+            if self.launcher_keys and not state & (0x08 | 0x20000):  # X11 / Windows Alt
+                self.send("F9" if symbol == "space" else "F11")
+        elif self.view.can_cycle:
             slot = TASK_DIGITS.index(digit)
             self.send("F4" if self.toggle_slot == slot else APP_KEYS[slot])
         return True
@@ -654,7 +663,7 @@ class Viewer:
             self.controls.add(event.keysym)
             return
         state = getattr(event, "state", 0)
-        if self.task_chord(event, state):
+        if self.panel_chord(event, state):
             return "break"
         if event.keysym in ARROWS and self.placement_chord(event, state):
             return "break"
@@ -890,16 +899,24 @@ class Viewer:
         self.panel.itemconfigure(self.image, image=self.picture)
         self.view = WideView.parse(status, ram) if tag == "W" else None
         self.toggle_slot = self.view.toggle_slot(ram) if self.view and not local_tasks else None
+        self.launcher_keys = bool(self.view and self.view.panel and not local_tasks
+                                  and not self.view.dock
+                                  and self.view.page not in ("Switcher", "Confirm", "Output"))
         if (local_tasks and self.view and self.view.can_cycle and
                 self.view.page not in ("Desktop", "Switcher")):
             self.view = self.view._replace(dock=True)
         hint = "Arrows / WASD"
         if self.view and self.view.can_place:
-            hint = "Ctrl+1/2/3    Ctrl+Tab    Ctrl+Shift+Arrows"
+            hint = "Ctrl+1/2/3  Ctrl+Tab  Ctrl+Shift+Arrows"
         elif self.view and self.view.can_cycle:
-            hint += "    Ctrl+Tab Tasks"
+            hint += "  Ctrl+Tab Tasks"
             if self.view.page != "Switcher":
-                hint += "    Ctrl+1/2/3"
+                hint += "  Ctrl+1/2/3"
+        if self.launcher_keys:
+            if self.view.page == "Apps":
+                hint = "Ctrl+F Filter    Ctrl+Space Close"
+            else:
+                hint += "  Ctrl+Space Apps"
         self.hint.config(text=hint)
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"

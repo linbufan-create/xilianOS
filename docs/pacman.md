@@ -78,9 +78,45 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 ```
 
 For gzip, substitute `build/pm_deliver_gzip.elf` above and
-`/ram/local.pkg.tar.gz` in the install command below. This transport
+`/ram/local.pkg.tar.gz` in the archive queries and install command below. This transport
 carries only compressed package bytes. The i386 pacman executable on the
 board decompresses them and validates the archive before installation.
+
+### Inspecting an archive
+
+With the current client, inspect one or more trusted packages before
+installation. The archive can be outside the offline repository. The
+filename need not match the package name or have a particular extension.
+
+```text
+pacman -Qp /ram/local.pkg.tar
+pacman -Qpil /ram/local.pkg.tar
+pacman -Qplq /ram/local.pkg.tar
+```
+
+For the `machine` example, the first command reports `machine 1.0-1`.
+The second shows the archive's name, version, dependencies, unpacked
+payload size, architecture and description, followed by its file list.
+The third prints just `/ram/bin/machine`, even before that path exists.
+
+- `-Qp` or `--query --file` reads the supplied archive directly. `-Qpq`
+  prints only names. `-Qpi` shows metadata. `-Qpl` lists each payload
+  path prefixed by its package name. `-r ROOT` changes the displayed
+  destination prefix, leaving the input path unchanged.
+- The guest parses and validates the whole archive, including compressed
+  data. It never locks the database, scans the repository, runs a member
+  or writes files. It uses the same archive format limits as `-U`.
+  Inspection does not verify signatures, check installed dependencies or
+  guarantee that a destination is free.
+- Targets are processed in order, including repeated paths. An unreadable
+  or invalid input reports an error on stderr. Remaining inputs still run
+  and the command returns 1. Keep the full board command within 63
+  characters and eight arguments including `pacman`.
+- Combining `-p` with `-k`, `-o`, `-m`, `-t` or `-u` is invalid. Use `-q`
+  with the summary or file list only. Installed-package checks such as
+  `-Qkk` still take package names.
+
+### Installing the inspected package
 
 Use a fresh package name and path at the board prompt. Repeating the
 install with the same version will leave the existing file untouched.
@@ -578,7 +614,7 @@ dependencies first. There is no automatic multi-package upgrade.
 ## Query semantics
 
 - Use options before targets. Short options can be combined. The long forms
-  `--query`, `--quiet`, `--list`, `--check`, `--owns`, `--info`,
+  `--query`, `--file`, `--quiet`, `--list`, `--check`, `--owns`, `--info`,
   `--config`, `--dbpath` and `--root` are
   available. The i386 port accepts exact names and does not permute argv.
 - The default root is `/ram/`, the default database is `/ram/db/` and the
@@ -732,6 +768,13 @@ in name order once per information query. The port retains the upstream
 `query.c` ownership output and `package.c` information labels. A malformed
 package directory or a symlink in place of one fails the cache scan.
 
+For archive queries the port keeps the upstream `query.c` target loop,
+`alpm_pkg_load`, package display and `alpm_pkg_free`. File and repository
+queries share the display code for archive metadata. Only repository
+queries include a repository name. The [loader](../ports/pacman/transaction.c)
+releases the payload before freeing each queried package so an allocator
+can reuse its address without exposing stale metadata.
+
 The [transaction selection](../ports/pacman/trans_port.py) retains the
 upstream lock, initialization, target lists, `alpm_add_pkg` version
 comparison via `_alpm_pkg_compare_versions`, prepare, commit and release.
@@ -780,6 +823,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrad
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_remove_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_archive_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
@@ -902,6 +946,16 @@ unchanged directory metadata, invalid fields and output errors.
 The [WSL tests](../tests/pacman_sync_wsl.py)
 include an eight-level chain, invalid archives, conflicts and a late short
 write. Filesystem events show the order of writes and rollback.
+
+The [archive query tests](../tests/pacman_archive_query_wsl.py) check
+the i386 client on Linux with a locked or damaged local database,
+alternating archive metadata, repeated 64 KiB payloads, a bad gzip CRC,
+short input and failed output. File snapshots and inotify check for
+unintended changes or transient locks. Both `-Sync -Multi` on the board
+and the multi-target kernel test inspect the private archives before
+creating the repository. A directory passed as the first input must
+produce an error without suppressing the next valid package. The local
+database and the binary directory must still be empty before installation.
 
 The [multi-target tests](../tests/pacman_multi_sync_wsl.py) watch the
 lock and archive opens on Linux. They cover shared dependencies, explicit

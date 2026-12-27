@@ -52,6 +52,8 @@ and accepts the shell commands below.
 | Ctrl+Shift+Up / Down | HD USB mirror only | Maximize or restore one level |
 | F6 | `ui maximize` | Maximize the active HD window or restore its original position |
 | F7 / F8 | `ui snap left` / `ui snap right` | Tile the active HD window on the left or right. Repeat to restore it. |
+| Ctrl+Space | HD USB mirror only | Open or close the application list |
+| Ctrl+F | HD USB mirror only | Search the open application list |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
 | F10 | `ui launch` | Run the reviewed program once and display its console output |
 | F11 | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
@@ -142,6 +144,18 @@ WASD or the mouse wheel to move through four results per page. Press
 **F11** or click the search field to filter by part of a name. Matching
 ignores ASCII letter case. Submit a blank search or click **Clear** to
 see all results again. **R** refreshes the list.
+
+In the HD USB viewer, **Ctrl+Space** opens the launcher over the current
+workspace. Press it again to dismiss the list. Your previous layout
+returns, including a pair of tiled windows. Each new search session starts
+with the full list. Use **Ctrl+F** in the list to open the filter dialog.
+Cancel to keep the previous filter or submit an empty string to clear it.
+If an input method intercepts Ctrl+Space, use F9 or the top bar instead.
+
+These shortcuts use the desktop's existing `ui apps` and `ui find` commands.
+The viewer suppresses them on legacy docks, while awaiting a new frame and
+during task selection, program confirmation or output. Keep using F10 to
+run a reviewed program. A held Space cannot confirm a launch.
 
 | Applications | Review before running |
 | --- | --- |
