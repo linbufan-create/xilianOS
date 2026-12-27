@@ -254,6 +254,24 @@ function Test-XosMultiSync {
       Test-XosShell "cp /ram/t$($ids[$copied])/a $repo/$name" @('OK')
       ++$copied
     }
+    # A marker inside this test's private database stands in for a writer.
+    # Never touch the resident lock or another session's package tree.
+    Test-XosShell "write $base/db/db.lck held" @('OK')
+    try {
+      Test-XosGuest $pm "-Sp -r $base motd missing" "error: target not found: missing`r`nExit 1"
+      Test-XosGuest $pm "--sync --print -r $base motd machine" (
+          "$repo/data.pkg.tar`r`n$repo/app.pkg.tar.gz`r`n$repo/arch.pkg.tar.gz`r`nExit 0")
+    } finally {
+      Test-XosShell "cat $base/db/db.lck" @('held')
+      Test-XosShell "rm $base/db/db.lck" @('OK')
+    }
+    $dataBytes = (Get-Item -LiteralPath "$root/build/motd-data-1.10-1-i386.pkg.tar").Length
+    $appBytes = (Get-Item -LiteralPath "$root/build/motd-1.0-1-i386.pkg.tar.gz").Length
+    Test-XosGuest $pm "-Spr$base --print-format=%n:%v:%s motd" (
+        "motd-data:1.10-1:$dataBytes`r`nmotd:1.0-1:$appBytes`r`nExit 0")
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosShell "ls $base/db/local" @('(empty)')
+    Test-XosShell "ls $base/bin" @('(empty)')
     Test-XosGuest $pm "$add missing" "error: target not found: missing`r`nExit 1"
     Test-XosGuest $pm "$add motd" "error: duplicate target: motd`r`nExit 1"
     Test-XosShell "ls $base/db/db.lck" @('Not found')
@@ -262,6 +280,7 @@ function Test-XosMultiSync {
     Test-XosGuest $pm "$add machine" ("installed motd-data 1.10-1`r`n" +
         "installed motd 1.0-1`r`ninstalled machine 1.0-1`r`nExit 0")
     $installed = $true
+    Test-XosGuest $pm "-Sp --needed -r $base motd machine" 'Exit 0'
     # Cluster -S and -r to fit the complete 63-character UART command.
     Test-XosGuest $pm "-Sr$base --noconfirm --needed motd machine" (
         "warning: motd-1.0-1 is up to date -- skipping`r`n" +

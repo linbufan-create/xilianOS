@@ -54,6 +54,11 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (441, 448), 'printf("%s", string);', (452, 454),
            (456, 458), 461, (463, 468), (471, 472),
            (474, 475), (486, 487), 490, (492, 495),
+           # Use upstream print_packages iteration with the single-pass
+           # offline formatter. No downloader, URL rewriting or shell.
+           '#include "transaction.h"', (620, 622),
+           'const char *format = config->print_format ? config->print_format : "%l";',
+           (626, 627), "pm_print_archive(pkg, format);", (671, 672),
            # Keep sync diagnostics out of the package list and install log,
            # including errors from the upstream option and config parsers.
            (997, 1003),
@@ -63,6 +68,7 @@ def prepare(src: Path, out: Path) -> list[Path]:
            # The library log callback also enters here, bypassing pm_printf.
            # Keep DB errors out of local info, ownership and full-check output.
            """if(!config) return vfprintf(stream, format, args);
+if(config->op == PM_OP_SYNC && level == PM_LOG_ERROR) stream = stderr;
 if(config->op == PM_OP_QUERY && level == PM_LOG_ERROR &&
         (config->op_q_isfile || config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
          config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade)) stream = stderr;""",
@@ -245,16 +251,25 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "for(alpm_list_t *j = packages; j; j = alpm_list_next(j)) {",
            (559, 561), 'printf("%s %s %s", "offline", alpm_pkg_get_name(pkg),',
            (563, 569), (576, 578),
-           (736, 741), (743, 749),
+           (736, 741),
+           # NOLOCK skips make_lock and its usual root check.
+           r"""if(config->print && !pm_root_valid()) {
+    pm_fprintf(stderr, PM_LOG_ERROR, "invalid transaction root\n");
+    return(1);
+}""", (743, 749),
            # Pass only the needed bit. Testing a flags word on the i386
            # adapter stack otherwise produces BT on the compact target.
            "if(pm_repo_add(targets, config->flags & PM_TRANS_FLAG_NEEDED)) {",
-           (753, 755), (768, 771), (807, 817),
+           (753, 755), (768, 771), (807, 813),
+           "if(!config->print) {", 814, "}", (815, 822),
            (838, 840), (873, 890),
            (928, 929), "return(sync_search(targets));", 931,
            (938, 939), "return(sync_info(targets));", (941, 944), "return(sync_list());", 946,
            "return(sync_trans(targets));", 993)
     select("pacman", (1, 31), (34, 35), (49, 62), '#include "archive_port.h"',
+           '#include "transaction.h"',
+           # Disambiguate -Qp --file and -Sp --print even in mixed argv.
+           "enum { XOS_OPT_FILE = OP_PRINTFORMAT + 1, XOS_OPT_PRINT };",
            # Restrict help to options actually compiled into this binary.
            r'''static void usage(int op, const char * const myname)
 {
@@ -270,6 +285,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -T [DEPENDENCY ...]\n", myname);
     printf("       %s -Ss [-q] [TERM ...]    --sync --search\n"
            "       %s -Si PACKAGE [...]      --sync --info\n", myname, myname);
+    printf("       %s -Sp [--needed] [--print-format FORMAT] PACKAGE [...]  --sync --print\n", myname);
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
            "       %s -S --noconfirm [--needed] PACKAGE [...]   (offline install or single upgrade)\n", myname, myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
@@ -302,13 +318,18 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
-           (543, 547), (549, 554),
-           (620, 621), (624, 625),
+           (543, 545), "case XOS_OPT_FILE:", (546, 547), (549, 554),
+           (620, 621), (624, 625), "case XOS_OPT_PRINT:", (570, 572),
+           "if(config->print_format || !pm_valid_print_format(optarg)) return(1);",
+           573, "if(!config->print_format) return(1);", 574,
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
            (644, 653), 'const char *optstring = "QRSTUVb:hiklmopqr:stu";',
-           (655, 656), (658, 664), (673, 674), (676, 678), (680, 681), (683, 684), (686, 688), (694, 695), 705,
-           (709, 753), (757, 759), (763, 765), (769, 781),
+           (655, 656), (658, 664), (673, 674), (676, 678), 680,
+           '{"file", no_argument, 0, XOS_OPT_FILE},',
+           '{"print", no_argument, 0, XOS_OPT_PRINT},',
+           (683, 684), (686, 688), (694, 695), 705,
+           (708, 753), (757, 759), (763, 765), (769, 781),
            # Never mix an unsupported operation/option pair into stdout.
            r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),
            "char *target = strdup(argv[optind]);",
@@ -340,6 +361,12 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
         }
     }
     if(config->op == PM_OP_SYNC) {
+        if((config->print_format && !config->print) ||
+                (config->print && (!pm_targets || config->noconfirm || config->quiet ||
+                 config->op_q_list || config->op_s_search || config->op_s_info))) {
+            pm_fprintf(stderr, PM_LOG_ERROR, "invalid option\n");
+            return(1);
+        }
         if((config->flags & PM_TRANS_FLAG_NEEDED) &&
                 (config->op_q_list || config->op_s_search || config->op_s_info)) {
             pm_printf(PM_LOG_ERROR, "invalid option: --needed requires an offline install or upgrade\n");
@@ -360,7 +387,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
             return(1);
         }
     }
-    if(!config->op_s_info && (!config->noconfirm || !pm_targets ||
+    if(!config->op_s_info && !config->print && (!config->noconfirm || !pm_targets ||
             (config->op == PM_OP_UPGRADE && pm_targets->next) || !*(char *)pm_targets->data)) {
         pm_fprintf(stderr, PM_LOG_ERROR, "%s\n", config->op == PM_OP_UPGRADE ?
                 "invalid option: specify --noconfirm and one local target" :
@@ -402,9 +429,12 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     pm_printf(PM_LOG_ERROR, "cannot set root: %s\n", alpm_strerrorlast());
     cleanup(EXIT_FAILURE);
 }''',
-           (1403, 1407), (1456, 1457), (1461, 1468),
+           # Keep NOLOCK and warning suppression for print. Retain file
+           # conflict checks so preview uses the normal prepare path.
+           (1403, 1407), (1419, 1420), (1423, 1426), (1456, 1457), (1461, 1468),
            "if(ferror(stdout)) ret = EXIT_FAILURE;", (1469, 1471),
-           "if((config->op_q_list || config->op_s_search || config->op_s_info) && ferror(stdout)) ret = EXIT_FAILURE;",
+           "if((config->print || config->op_q_list || config->op_s_search || config->op_s_info)"
+           " && ferror(stdout)) ret = EXIT_FAILURE;",
            (1472, 1474),
            "if(ferror(stdout)) ret = EXIT_FAILURE;", (1475, 1484))
     return units

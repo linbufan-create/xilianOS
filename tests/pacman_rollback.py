@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run python -B tests/pacman_rollback.py for late single and grouped -R failures."""
+"""Exercise transaction allocation and late single and grouped -R failures."""
 from contextlib import ExitStack
 from functools import partial
 from hashlib import sha256
@@ -39,6 +39,38 @@ int __wrap_unlink(const char *path) {
 }
 """
 
+# Fail only a transaction object allocation inside the real libalpm init.
+# A NOLOCK preview and a writer have opposite lock cleanup obligations.
+ALLOC_FAULT = r"""
+#include <errno.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include "trans.h"
+
+static int armed;
+__typeof__(alpm_trans_init) __real_alpm_trans_init;
+__typeof__(calloc) __real_calloc;
+
+int __wrap_alpm_trans_init(pmtransflag_t flags, alpm_trans_cb_event event,
+                           alpm_trans_cb_conv conv, alpm_trans_cb_progress progress) {
+  armed = 1;
+  int result = __real_alpm_trans_init(flags, event, conv, progress);
+  armed = 0;
+  return result;
+}
+
+void *__wrap_calloc(size_t count, size_t size) {
+  if (armed && count == 1 && size == sizeof(pmtrans_t)) {
+    const char marker[] = "injected ENOMEM pmtrans_t\n";
+    armed = 0;
+    write(2, marker, sizeof marker - 1);
+    errno = ENOMEM;
+    return NULL;
+  }
+  return __real_calloc(count, size);
+}
+"""
+
 FILES = [("bin/rb1", bytes(range(256)) * 17, 0o755), ("bin/rb2", b"two\0\n", 0o644),
          ("bin/rb3", b"three", 0o755), ("bin/rb4", b"four", 0o644)]
 CONSUMERS = [("reader", "star-tool>=1.2-3", 0o755), ("panel", "reader=1-1", 0o644)]
@@ -65,14 +97,19 @@ def build(out):
     print("pacman.elf SHA256", sha256((out / "pacman.elf").read_bytes()).hexdigest(), flush=True)
     objects, = out.glob("obj_pacman_*")
     units = sorted(objects.glob("*.o"), key=lambda p: int(p.name.split("_")[0]))
-    wrapper = out / "unlink.o"
-    subprocess.run(["clang", "--target=i386-linux-gnu", "-march=i386", "-Oz",
-                    "-ffreestanding", "-nostdlibinc", "-fno-pic", "-fno-stack-protector",
-                    "-Wall", "-Wextra", "-Werror", "-I", ROOT / "libc/include",
-                    "-x", "c", "-c", "-", "-o", wrapper], input=WRAPPER, text=True, check=True)
-    subprocess.run([*pm.link_command(), "-m", "elf_i386", "-static", "--gc-sections",
-                    "--fatal-warnings", "--image-base=0x100000", "-e", "_start",
-                    "--wrap=unlink", "-o", out / "fault.elf", *units, wrapper], check=True)
+    for name, source, wraps in (("fault", WRAPPER, ["unlink"]),
+                                ("alloc", ALLOC_FAULT, ["alpm_trans_init", "calloc"])):
+        wrapper = out / (name + ".o")
+        subprocess.run(["clang", "--target=i386-linux-gnu", "-march=i386", "-Oz",
+                        "-ffreestanding", "-nostdlibinc", "-fno-pic", "-fno-stack-protector",
+                        "-Wall", "-Wextra", "-Werror", "-I", ROOT / "ports/pacman/include",
+                        "-I", ROOT / "libc/include",
+                        "-I", out / prepare_pacman.RELEASE / "lib/libalpm",
+                        "-x", "c", "-c", "-", "-o", wrapper], input=source, text=True, check=True)
+        subprocess.run([*pm.link_command(), "-m", "elf_i386", "-static", "--gc-sections",
+                        "--fatal-warnings", "--image-base=0x100000", "-e", "_start",
+                        *["--wrap=" + sym for sym in wraps], "-o", out / (name + ".elf"),
+                        *units, wrapper], check=True)
 
 
 def snapshot(root):
@@ -86,7 +123,40 @@ def snapshot(root):
     return result
 
 
+def check_allocation(out):
+    with TemporaryDirectory(dir="/tmp") as temp:
+        root = Path(temp)
+        for directory in "bin", "db/local", "repo":
+            (root / directory).mkdir(parents=True)
+        conf = root / "conf"
+        conf.write_text("[options]\n")
+        (root / "repo/test.pkg.tar").write_bytes((out / "test.pkg.tar").read_bytes())
+        binary = root / "alloc"
+        binary.write_bytes((out / "alloc.elf").read_bytes())
+        binary.chmod(0o700)
+        lock = root / "db/db.lck"
+        for preview in True, False:
+            if preview:
+                lock.write_bytes(b"other writer")
+                inode = lock.stat().st_ino
+            before = snapshot(root)
+            flags = ["-Sp"] if preview else ["-S", "--noconfirm"]
+            p = subprocess.run([binary, *flags, "-r", root, "--config", conf, "star-tool"],
+                               cwd=root, capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
+            if (p.returncode != 1 or p.stdout or p.stderr.count(b"injected ENOMEM pmtrans_t\n") != 1
+                    or b"failed to init transaction (out of memory!)" not in p.stderr):
+                raise AssertionError(p)
+            if snapshot(root) != before:
+                raise AssertionError("unexpected lock or file change after transaction allocation failure")
+            if preview:
+                if lock.stat().st_ino != inode:
+                    raise AssertionError("preview replaced the existing lock")
+                lock.unlink()
+
+
 def exercise(out):
+    check_allocation(out)
+    print("XILIANOS PACMAN NOLOCK AND WRITER ENOMEM I386 PASS")
     check_removal(out, [])
     print("XILIANOS PACMAN LATE UNLINK ROLLBACK I386 PASS")
     check_removal(out, CONSUMERS)

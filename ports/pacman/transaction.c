@@ -404,7 +404,12 @@ int pm_prepare_local(pmtrans_t *trans) {
           if (!strcmp(batch[i]->targets[j], set->targets[k])) return fail(PM_ERR_FILE_CONFLICTS);
     batch[batch_count++] = set;
   }
-  return check_dependencies(batch_count == 1 ? trans->add : NULL);
+  if (check_dependencies(batch_count == 1 ? trans->add : NULL)) return -1;
+  // A preview never reaches remove_files(). Check the old fingerprints
+  // here, after loading its dependency records, without probing write modes.
+  if ((trans->flags & PM_TRANS_FLAG_NOLOCK) && previous.pkg &&
+      pm_db_verify(db, previous.pkg, &previous.payload)) return fail(PM_ERR_PKG_INVALID);
+  return 0;
 }
 
 // Verify from the same exclusive descriptor before publishing the metadata.

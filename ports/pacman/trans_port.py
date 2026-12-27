@@ -37,7 +37,10 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (61, 61), "if(!pm_root_valid()) return(-1);", (76, 76),
            "if(fd < 0) return(-1);",
            "if(close(fd)) { unlink(handle->lockfile); return(-1); }",
-           (84, 85), (89, 91), (96, 125), "remove_lock(handle);", (126, 143),
+           # The NOLOCK print path owns no lock on any error exit.
+           (84, 85), (89, 91), (96, 125),
+           "if(!(flags & PM_TRANS_FLAG_NOLOCK)) remove_lock(handle);", (126, 141),
+           "if(!(flags & PM_TRANS_FLAG_NOLOCK)) remove_lock(handle);", (143, 143),
            "handle->trans = NULL;", (144, 148),
            # The local adapter preflights both versions under the lock
            # before the transaction enters the commit state.

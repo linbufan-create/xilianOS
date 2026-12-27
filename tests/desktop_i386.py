@@ -88,7 +88,7 @@ def save_previews(switcher, files, split, apps, review, output, hardware):
                         ("Program output", "program-output.png", output)], hardware)
 
 
-def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
+def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags):
     # Replay the checked i386 responses and the packed frame read at each
     # prompt. No synthetic panel bytes or hard-coded window positions.
     from base64 import b64encode
@@ -155,6 +155,39 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
                 raise AssertionError((index, line, dialog.call_count, output.getvalue()))
             launcher_actions += 1
 
+        # Press over the window body, then release Alt before the button.
+        # A delayed second press must neither select a row nor undo the drop.
+        edges = {"F6": (160, 0), "F7": (0, 90), "F8": (319, 90)}
+        for index in drags:
+            draw(index)
+            command = cases[index][0]
+            unit = viewer.picture.width() // 320
+            start = SimpleNamespace(x=(viewer.view.x+60)*unit, y=(viewer.view.y+26)*unit,
+                                    state=0x20000)
+            if command.startswith("ui move "):
+                x, y = map(int, command.split()[2:])
+                expected = f"MOVE {x} {y}"
+                x, y = x+60, y+26
+            else:
+                expected = keys[command]
+                x, y = edges[expected]
+            end = SimpleNamespace(x=x*unit, y=y*unit, state=0)
+            output = StringIO()
+            with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
+                viewer.click(start)
+                if viewer.drag != (60, 26):
+                    raise AssertionError((index, viewer.drag))
+                viewer.hover(end)
+                if viewer.drop_key != (expected if expected in edges else "") or output.getvalue():
+                    raise AssertionError((index, viewer.drop_key, output.getvalue()))
+                viewer.release(end)
+                if not viewer.busy or viewer.drag or viewer.panel.find_withtag("outline"):
+                    raise AssertionError(f"Invalid Alt drop at prompt {index}")
+                draw(index + 1)
+                viewer.double_click(end)
+            if output.getvalue() != expected + "\n" or viewer.busy:
+                raise AssertionError((index, command, output.getvalue()))
+
         for index, arrow in transitions:
             draw(index)
             if not viewer.view or not viewer.view.can_place:
@@ -209,6 +242,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
     finally:
         window.destroy()
     print(f"XILIANOS I386 LAUNCHER SHORTCUT REPLAY PASS ({launcher_actions} transitions)")
+    print(f"XILIANOS I386 ALT DRAG REPLAY PASS ({len(drags)} transitions)")
     print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
     print(f"XILIANOS I386 TASK WHEEL REPLAY PASS ({len(scrolls)} transitions)")
     print(f"XILIANOS I386 TASK CLICK REPLAY PASS ({len(clicks)} transitions)")
@@ -261,7 +295,7 @@ def test(kernel, hardware=None):
     restored_folder = gui("ui files", "Folder 2/2")
     gui("ui back", "Volumes /dev")
     gui("ui next", "Volumes /ram")
-    gui("ui open", "Folder 1/1")
+    drag_folder = gui("ui open", "Folder 1/1")
     gui("ui move 9 28", "Folder 1/1 @9,28")
     first = gui("ui open", "Preview 1/2 @9,28")
     second = gui("ui next", "Preview 2/2 @9,28")
@@ -316,7 +350,7 @@ def test(kernel, hardware=None):
     step("mkdir /ram/Documents", "OK")
     gui("gui", "Home Files")
     gui("ui files", "Volumes /ram")
-    gui("ui open", "Folder 1/9")
+    drag_many = gui("ui open", "Folder 1/9")
     gui("ui move 61 15", "Folder 1/9 @61,15")
     gui("ui maximize", "Folder 1/9 @max")
     gui("ui next", "Folder 2/9 @max")
@@ -427,7 +461,7 @@ def test(kernel, hardware=None):
     step("xpm -S wc", "Installed /ram/bin/wc")
     gui("gui", "Home Files")
     fresh = gui("ui output", "Home Files")
-    gui("ui files", "Volumes /ram")
+    drag_volumes = gui("ui files", "Volumes /ram")
     gui("ui move 85 27", "Volumes /ram @85,27")
     gui("ui snap left", "Volumes /ram @left")
     gui("ui notes", "Notes")
@@ -533,6 +567,8 @@ def test(kernel, hardware=None):
             (folder, 50), (show_folder-1, 50), (after_show-3, 50),
             (after_show-1, 50), (restore_moved, 50), (recall_note, 108),
             (restored-2, 166), (show_pair-3, 50), (show_pair-1, 50),
+        ], [
+            drag_folder, drag_many, drag_volumes, second, notes_max-1, floating, displaced,
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], hardware)

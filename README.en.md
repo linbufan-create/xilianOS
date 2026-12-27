@@ -66,6 +66,12 @@ The i386 guest resolves versions, checks all paths and rolls back earlier
 members if a later install fails. The repository holds up to eight archives,
 one per package name.
 
+To [preview an installation](docs/pacman.md#previewing-an-installation),
+run `pacman -Sp motd machine`. It lists the local archives in installation
+order, including missing dependencies. Add `--print-format=%n-%v` to see
+names and versions instead. The preview leaves the database unlocked and
+does not install anything.
+
 To [install several programs together](docs/pacman.md#installing-several-targets),
 use `pacman -S --noconfirm motd machine` with both programs and their
 dependencies in the repository. The client holds one database lock,
@@ -118,9 +124,10 @@ You can also scroll over the Files, Notes or System task buttons
 in the USB viewer. Scroll down to advance or up to go back. The wheel
 skips Shell so it will not end the desktop session.
 F6 or a double-click on the title bar maximizes or restores a window.
-In the wide USB viewer, drag a floating title bar to the top to maximize
-or to either side to tile it. Check the shaded target before releasing.
-Press Esc to cancel.
+In the wide USB viewer, hold **Alt** and drag with the left mouse
+button anywhere inside a floating window, or drag its title bar.
+Move to the top to maximize or to either side to tile it. Check the
+shaded target before releasing. Press Esc to cancel.
 On the wide desktop, use [Ctrl+Shift and the arrow keys](docs/desktop.md#placing-windows-with-the-keyboard)
 in the USB viewer. Left and Right tile, Up maximizes and Down restores one level.
 Maximized Files shows eight rows with sizes and previews two pages side by side.

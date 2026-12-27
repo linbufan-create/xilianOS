@@ -291,6 +291,48 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
   for the archives, installed files, lock and database records. There is
   no remote index, `-Sy`, system upgrade or signature verification.
 
+### Previewing an installation
+
+Use `-Sp` or `--sync --print` to see what the offline resolver would
+install. With the three archives from the next example in `/ram/repo`,
+start with none of them installed.
+
+```text
+pacman -Sp motd machine
+pacman -Sp --print-format=%n-%v motd machine
+```
+
+The first command lists actual archive paths in installation order.
+The second prints `motd-data-1.10-1`, `motd-1.0-1` and `machine-1.0-1`
+on separate lines. The data package precedes its first consumer. Existing
+providers that satisfy a dependency stay out of the plan. Add `--needed`
+to omit explicitly requested packages with equal versions. An empty
+plan produces no package lines and exits successfully.
+
+| Format field | Output |
+| --- | --- |
+| `%l` | Full local archive path, the default |
+| `%n` | Package name from the archive |
+| `%v` | Version and release |
+| `%r` | `offline` |
+| `%s` | Archive size in bytes, compressed for gzip archives |
+| `%%` | A literal percent sign |
+
+Use a format of 1 to 127 printable ASCII bytes. For example,
+`pacman -Sp --print-format "%n %v %s" motd` puts spaces between fields.
+The board command must still fit in 63 characters. Use `-Si` for
+unpacked payload sizes. The client rejects unknown fields, a trailing
+percent sign and repeated formats. `--print-format` requires `-Sp`.
+Keep `--noconfirm` for actual installs. Mixing it with preview is an error.
+
+Preview runs dependency resolution and transaction preparation before
+printing any package. A missing target, an incompatible version or
+conflicting paths fail the entire plan. A single named upgrade also
+checks the old payload against its records. Preview takes no database
+lock and leaves any existing lock alone. A concurrent writer can change
+what the preview observes. The plan neither reserves space nor tests
+write permissions. A later install repeats validation under its own lock.
+
 ### Installing several targets
 
 With a fresh client and the `motd`, `motd-data` and `machine` archives in
@@ -775,6 +817,13 @@ queries include a repository name. The [loader](../ports/pacman/transaction.c)
 releases the payload before freeing each queried package so an allocator
 can reuse its address without exposing stale metadata.
 
+For `-Sp` the port retains the upstream `sync_trans` print branch,
+`print_packages` iteration and `PM_TRANS_FLAG_NOLOCK`. The port
+substitutes local archive paths and a single-pass format renderer for
+download URLs and repeated string replacement. The transaction cannot
+enter commit with this flag. Its initialization failure paths and release
+only remove locks acquired by the same transaction.
+
 The [transaction selection](../ports/pacman/trans_port.py) retains the
 upstream lock, initialization, target lists, `alpm_add_pkg` version
 comparison via `_alpm_pkg_compare_versions`, prepare, commit and release.
@@ -824,6 +873,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_w
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_remove_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_archive_query_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_print_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
@@ -887,6 +937,10 @@ confirm which files disappeared. The test compares restored contents and
 permissions and uses the regular client to remove the recovered package.
 The grouped variant first unlinks two dependent packages. It requires
 their payloads and both sets of records to be restored too.
+A second test client fails the transaction allocation inside libalpm.
+On this path a preview must leave the existing lock inode and its contents
+intact, while an installer must release its own lock. Both commands must
+exit with an out-of-memory error on standard error and no standard output.
 
 `-Dependencies` uses two exclusive temporary RAMFS directories on the board.
 It verifies missing, satisfied and too-new requirements, the two refusal
@@ -946,6 +1000,15 @@ unchanged directory metadata, invalid fields and output errors.
 The [WSL tests](../tests/pacman_sync_wsl.py)
 include an eight-level chain, invalid archives, conflicts and a late short
 write. Filesystem events show the order of writes and rollback.
+
+The [print tests](../tests/pacman_print_wsl.py) watch filesystem events
+during previews with and without a lock. They cover an obsolete database
+that fails during initialization, equal-length changes to installed files,
+invalid options, repeated dependencies and output errors. In the
+multi-target kernel and live tests a private lock marker must survive a
+failed lookup and a valid preview. Both then compare formatted sizes to
+the input files, check for empty directories, install the same programs
+and verify that `-Sp --needed` returns an empty plan.
 
 The [archive query tests](../tests/pacman_archive_query_wsl.py) check
 the i386 client on Linux with a locked or damaged local database,

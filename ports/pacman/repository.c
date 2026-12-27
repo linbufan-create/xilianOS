@@ -58,6 +58,10 @@ int pm_repo_scan(alpm_list_t **packages) {
     pmpkg_t *pkg;
     if (lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
         alpm_pkg_load(path, 1, &pkg) || _alpm_pkg_find(list, pkg->name)) break;
+    // Keep the actual location, not a name reconstructed from .PKGINFO.
+    pkg->filename = strdup(path);
+    if (!pkg->filename) break;
+    pkg->size = st.st_size;
     list = alpm_list_add(list, pkg);
     if (!list || alpm_list_last(list)->data != pkg) break;
     ++count;
@@ -68,6 +72,36 @@ int pm_repo_scan(alpm_list_t **packages) {
   return 0;
 invalid:
   return offline_error();
+}
+
+// Validate the complete format before opening a print transaction.
+int pm_valid_print_format(const char *format) {
+  if (!pm_valid_text(format)) return 0;
+  for (const char *p = format; *p; ++p) {
+    if (*p != '%') continue;
+    ++p;
+    if (!*p || !strchr("nvrls%", *p)) return 0;
+  }
+  return 1;
+}
+
+// Stream exactly one pass. Expanded paths can contain percent signs;
+// never feed them back through the format parser or use them as formats.
+void pm_print_archive(pmpkg_t *pkg, const char *format) {
+  for (const char *p = format; *p; ++p) {
+    if (*p != '%') {
+      putchar(*p);
+      continue;
+    }
+    ++p;
+    if (*p == 'n') fputs(alpm_pkg_get_name(pkg), stdout);
+    else if (*p == 'v') fputs(alpm_pkg_get_version(pkg), stdout);
+    else if (*p == 'r') fputs("offline", stdout);
+    else if (*p == 'l') fputs(pkg->filename, stdout);
+    else if (*p == 's') printf("%u", (unsigned)pkg->size);
+    else putchar('%');
+  }
+  putchar('\n');
 }
 
 // Build a real libalpm cache without registering a downloader. The scan
@@ -222,8 +256,8 @@ invalid:
   return -1;
 }
 
-// All explicit targets share a scan and a dependency graph under the
-// upstream sync lock. A repeated command-line name is a usage error.
+// All explicit targets share a scan and a dependency graph. Only writes
+// hold the sync lock. A repeated command-line name is a usage error.
 // Dependencies that are also explicit targets are resolved only once.
 int pm_repo_add(alpm_list_t *targets, int needed) {
   if (!targets || alpm_list_count(targets) > PM_REPO_LIMIT) {

@@ -52,6 +52,25 @@ command(f"ls {root}/bin", "(empty)")
 command(f"mkdir {repo}", "OK")
 for i, name in enumerate(names):
     command(f"cp /ram/t58cd000{i}/a {repo}/{name}", "OK")
+# Check the prepared transaction before installation. A foreign lock must
+# survive a successful plan and a target resolution failure.
+plan = f"pacman -Sp -r {root}"
+command(f"write {root}/db/db.lck held", "OK")
+command(f"{plan} motd missing", "error: target not found: missing\nExit 1")
+command(f"pacman --sync --print -r {root} motd machine",
+        f"{repo}/data.pkg.tar\n{repo}/app.pkg.tar.gz\n{repo}/arch.pkg.tar.gz\nExit 0")
+command(f"cat {root}/db/db.lck", "held")
+command(f"rm {root}/db/db.lck", "OK")
+data_bytes = IMAGE.with_name("motd-data-1.10-1-i386.pkg.tar").stat().st_size
+app_bytes = IMAGE.with_name("motd-1.0-1-i386.pkg.tar.gz").stat().st_size
+command(f"{plan} --print-format=%n:%v:%s motd",
+        f"motd-data:1.10-1:{data_bytes}\nmotd:1.0-1:{app_bytes}\nExit 0")
+command(f'{plan} --print-format "%n %v %s" motd',
+        f"motd-data 1.10-1 {data_bytes}\nmotd 1.0-1 {app_bytes}\nExit 0")
+command(f"{plan} --noconfirm motd", "error: invalid option\nExit 1")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
 install = f"pacman -S --noconfirm -r {root} motd "
 command(install + "missing", "error: target not found: missing\nExit 1")
 command(install + "motd", "error: duplicate target: motd\nExit 1")
@@ -73,6 +92,7 @@ for i in range(24):
     command(f"rmdir /ram/fill{i}", "OK")
 command(install + "machine",
         "installed motd-data 1.10-1\ninstalled motd 1.0-1\ninstalled machine 1.0-1\nExit 0")
+command(f"{plan} --needed motd machine", "Exit 0")
 command(f"pacman -Sr{root} --noconfirm --needed motd machine",
         "warning: motd-1.0-1 is up to date -- skipping\n"
         "warning: machine-1.0-1 is up to date -- skipping\n there is nothing to do\nExit 0")
@@ -121,6 +141,7 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
 command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN OFFLINE PRINT PASS")
 print("XILIANOS PACMAN PACKAGE FILE QUERY PASS")
 print("XILIANOS PACMAN MULTI-REMOVE ROLLBACK PASS")
 print("XILIANOS PACMAN MULTI-TARGET SYNC PASS")

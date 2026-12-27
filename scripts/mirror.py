@@ -24,6 +24,7 @@ SHIFTED_DIGITS = {"exclam": "1", "at": "2", "numbersign": "3",
                   "KP_End": "KP_1", "KP_Down": "KP_2", "KP_Next": "KP_3"}
 ARROWS = ("Left", "Right", "Up", "Down")
 CTRL_SHIFT = 0x04 | 0x01
+ALT = 0x08 | 0x20000  # Mod1 on X11, Alt on Windows.
 
 
 def channel(n):
@@ -210,6 +211,16 @@ class WideView(NamedTuple):
             return 0 <= x < 220 and 14 <= y < 30
         return (self.page not in ("Home", "Desktop", "Switcher", "Apps", "Confirm", "Output") and
                 2 <= x-self.x < 180 and 4 <= y-self.y < 17)
+
+    def floating_at(self, x, y):
+        # The 209 x 110 panel in wide.c has clipped corners. Exclude both
+        # those pixels and the shadow drawn three pixels down and right.
+        if not self.can_place or self.maximized or self.tile:
+            return False
+        dx, dy = x-self.x, y-self.y
+        inset = min(dx, 208-dx)
+        return (3 <= dy < 107 and inset >= 0 or 1 <= dy < 109 and inset >= 1 or
+                0 <= dy < 110 and inset >= 3)
 
     def task_slot(self, x, y):
         # A W0 fixed panel still uses fixed coordinates. Only the original
@@ -628,7 +639,7 @@ class Viewer:
                 or self.root.focus_displayof() is None or not self.inbox.empty()):
             return True
         if launcher:
-            if self.launcher_keys and not state & (0x08 | 0x20000):  # X11 / Windows Alt
+            if self.launcher_keys and not state & ALT:
                 self.send("F9" if symbol == "space" else "F11")
         elif self.view.can_cycle:
             slot = TASK_DIGITS.index(digit)
@@ -739,6 +750,9 @@ class Viewer:
             self.preview_drop(self.destination(event))
             return
         x, y = self.position(event)
+        if getattr(event, "state", 0) & ALT:
+            self.panel.configure(cursor="fleur" if self.can_alt_drag(event, x, y) else "")
+            return
         can_drag = not (self.view.maximized or self.view.tile) and self.view.title_bar(x, y)
         key = self.view.key(x, y)
         clickable = key and (not self.cycle or key == "Escape")
@@ -748,7 +762,7 @@ class Viewer:
     def double_click(self, event):
         # Tk routes the second press here even if Ctrl was released
         # since the first press dismissed the local task picker.
-        if self.cancel_click:
+        if self.cancel_click or getattr(event, "state", 0) & ALT:
             return
         if self.cycle and self.cycle.dock_view:
             self.cancel_cycle()
@@ -765,8 +779,17 @@ class Viewer:
         else:
             self.click(event)
 
+    def can_alt_drag(self, event, x, y):
+        return (not (event.state & CTRL_SHIFT or self.controls or self.cycle) and
+                self.view.floating_at(x, y) and self.root.focus_displayof() is not None)
+
     def click(self, event):
-        self.cancel_click = False
+        # Reserve the whole Alt gesture, including the second press of a
+        # double-click after Alt is released. Never activate a row or Run.
+        alt = bool(getattr(event, "state", 0) & ALT)
+        self.cancel_click = alt
+        if alt and self.cycle:
+            return
         if self.cycle and self.cycle.dock_view:
             self.cancel_click = True
             self.cancel_cycle()
@@ -774,12 +797,15 @@ class Viewer:
         if self.busy or self.drag or self.closing or not self.view or not self.inbox.empty():
             return
         x, y = self.position(event)
-        if self.toggle_slot is not None and self.view.task_slot(x, y) == self.toggle_slot:
+        if alt:
+            if not self.can_alt_drag(event, x, y):
+                return
+        elif self.toggle_slot is not None and self.view.task_slot(x, y) == self.toggle_slot:
             # Use F4 so an older untagged panel that rejects ui desktop
             # keeps the current window. The edge button falls back to Home.
             self.send("F4")
             return
-        if not (self.view.maximized or self.view.tile) and self.view.title_bar(x, y):
+        if alt or (not (self.view.maximized or self.view.tile) and self.view.title_bar(x, y)):
             self.drag = (x-self.view.x, y-self.view.y)
             self.panel.configure(cursor="fleur")
             self.panel.create_rectangle(0, 0, 0, 0, outline="#ffd3fb", width=3, tags="outline")
@@ -791,9 +817,12 @@ class Viewer:
 
     def release(self, event):
         if self.drag:
+            if not self.inbox.empty():
+                self.cancel_drag()
+                return
             drop = self.destination(event)
             moved = (drop.x, drop.y) != (self.view.x, self.view.y)
-            self.cancel_drag(suppress_double=bool(drop.key or self.drop_key or moved))
+            self.cancel_drag(suppress_double=bool(self.cancel_click or drop.key or self.drop_key or moved))
             if drop.key:
                 self.send(drop.key)
             elif moved:
@@ -920,6 +949,8 @@ class Viewer:
         self.hint.config(text=hint)
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"
+        if self.view and self.view.can_place and not (self.view.maximized or self.view.tile):
+            self.last += "   /   Alt+Drag window"
         self.status.configure(text=self.last)
         self.busy = False
         if self.check:

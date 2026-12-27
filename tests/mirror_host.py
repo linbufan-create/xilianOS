@@ -997,6 +997,127 @@ def check_edge_drag(viewer):
             assert out.getvalue() == "MOVE 21 14\nMOVE 0 33\nMOVE 108 33\n" * 2
 
 
+def check_alt_drag(viewer):
+    frame = panel("Folder 3/9 @31,23", 0)
+    legacy = bytearray(28800)
+    legacy[147*160+44:147*160+116] = b"\x11"*72
+    dock = "W " + b64encode(legacy).decode("ascii") + " UI GUI System [HD]"
+    out = StringIO()
+
+    def expect(command=""):
+        assert out.getvalue() == command and viewer.busy == bool(command), out.getvalue()
+        assert not viewer.drag and not viewer.panel.find_withtag("outline")
+        assert not viewer.panel.find_withtag("drop-label")
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
+                                            return_value=viewer.root) as focus:
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            unit = 3*scale
+
+            def point(x, y, state=0):
+                return SimpleNamespace(x=x*unit, y=y*unit, state=state)
+
+            for state in (0x08, 0x20000):
+                # Begin on an actual directory row, not the title. Releasing
+                # Alt first must never turn the mouse release into Open.
+                row = point(91, 49, state)
+                viewer.draw(frame)
+                assert viewer.view.key(91, 49) == "ROW 1"
+                assert "Alt+Drag" in viewer.last
+                viewer.hover(row)
+                assert viewer.panel.cget("cursor") == "fleur"
+                viewer.click(row)
+                assert viewer.drag == (60, 26)
+                viewer.hover(point(0, 90))
+                assert viewer.drop_key == "F7"
+                viewer.hover(point(103, 55))
+                assert not out.getvalue() and not viewer.drop_key
+                viewer.release(point(103, 55))
+                expect("MOVE 43 29\n")
+                viewer.draw(frame)
+                viewer.click(row)
+                viewer.release(point(91, 49))
+                viewer.double_click(point(91, 49))
+                expect()
+                viewer.click(point(91, 49))
+                expect("ROW 1\n")
+
+            for page, x, y, key in (("Notes", 0, 80, "F7"), ("System", 319, 90, "F8"),
+                                   ("Preview 1/3", 150, 3, "F6")):
+                viewer.draw(panel(page, 0))
+                viewer.click(point(100, 90, 8))
+                edge = point(x, y)
+                viewer.hover(edge)
+                assert viewer.drop_key == key and viewer.panel.find_withtag("drop-caption")
+                assert not out.getvalue()
+                viewer.release(edge)
+                viewer.release(edge)
+                expect(key + "\n")
+
+        viewer.draw(frame)
+        # Match the rounded body exactly, without the corners or shadow.
+        for x, y in ((34, 23), (31, 26), (32, 24), (238, 131), (239, 129), (236, 132)):
+            viewer.click(point(x, y, 8))
+            assert viewer.drag == (x-31, y-23)
+            viewer.release(point(x, y))
+            expect()
+        for x, y in ((31, 23), (33, 23), (239, 130), (239, 132), (31, 133),
+                     (240, 90), (30, 49), (45, 160), (10, 3)):
+            viewer.click(point(x, y, 8))
+            assert not viewer.drag
+            viewer.release(point(319, 90))
+            expect()
+
+        # Block mixed modifiers, focus loss, pending frames and repeats
+        # following cancellation. A later ordinary title drag still works.
+        for state in (8 | 4, 8 | 1, 0x20000 | 4):
+            viewer.click(point(91, 49, state))
+            expect()
+        focus.return_value = None
+        viewer.click(row)
+        expect()
+        focus.return_value = viewer.root
+        for cancel in (lambda: viewer.focus_out(None), lambda: viewer.draw(frame),
+                       lambda: viewer.inbox.put(frame)):
+            viewer.click(row)
+            assert viewer.drag
+            viewer.hover(point(0, 90))
+            cancel()
+            viewer.release(point(0, 90))
+            viewer.double_click(point(91, 49))
+            expect()
+        viewer.draw(viewer.inbox.get_nowait())
+        viewer.click(row)
+        esc = SimpleNamespace(keysym="Escape")
+        viewer.key(esc)
+        viewer.key_release(esc)
+        viewer.release(point(319, 90))
+        expect()
+        viewer.click(point(90, 30))
+        viewer.release(point(100, 30))
+        expect("MOVE 41 23\n")
+
+        for line, x, y in ((dock, 91, 49), ("W0 " + frame[2:], 91, 49),
+                           (panel("Home Files", 0), 45, 58),
+                           (panel("Folder 3/9 @max", 0), 70, 34),
+                           (panel("Folder 3/9 @left+Notes", 0), 250, 55),
+                           (panel("Desktop Files", 0), 49, 160),
+                           (panel("Apps 1/2", 0), 44, 62),
+                           (panel("Switcher Files", 0), 55, 66),
+                           (panel("Confirm id", 0), 220, 105),
+                           (panel("Output id 1/1", 0), 220, 122)):
+            viewer.draw(line)
+            assert "Alt+Drag" not in viewer.last
+            viewer.click(point(x, y, 8))
+            assert not viewer.drag
+            viewer.release(point(0, 90))
+            viewer.double_click(point(x, y))
+            expect()
+
+
 def check_placement_keys(viewer, desktop, legacy):
     ram = bytearray(28800)
     ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
@@ -1363,6 +1484,7 @@ def run(root, hardware):
     check_maximized(viewer, desktop)
     check_snap(viewer)
     check_edge_drag(viewer)
+    check_alt_drag(viewer)
     check_placement_keys(viewer, desktop, frame)
     check_launcher_keys(viewer, desktop, frame)
     check_apps(viewer, desktop)
@@ -1450,6 +1572,12 @@ def dock_key(root, hardware):
             if viewer.drag or viewer.busy or viewer.panel.find_withtag("outline"):
                 raise SystemExit("Cancelled drag left a pending desktop action")
     with patch.object(root, "focus_displayof", return_value=root):
+        # No modifier drag or fallback clicks on the old desktop.
+        for x, y in ((100, 90), (button, 160)):
+            viewer.click(SimpleNamespace(x=x*unit, y=y*unit, state=0x20000))
+            if viewer.drag or viewer.busy:
+                raise SystemExit("Legacy firmware accepted an Alt gesture")
+            viewer.release(SimpleNamespace(x=0, y=90*unit))
         # No launcher support on this firmware. Even a repeat without
         # Ctrl must not open the selected item or reach the bridge.
         for key in ("space", "f"):

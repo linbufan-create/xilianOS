@@ -51,6 +51,8 @@ pacman -R --noconfirm machine
 
 [离线软件仓库](docs/pacman.md#offline-repository)使用 `/ram/repo` 下的受信任归档。`pacman -Sl` 列出仓库内的包和已安装状态。用 `pacman -Ss message` 搜索包名和描述，安装前可用 `pacman -Si motd` 查看依赖和解包后的文件总大小。首次安装时，只需执行 `pacman -S --noconfirm motd`，板上的 i386 客户端就会在同一事务中先安装缺少的 `motd-data`，再安装程序。后续安装失败时会尝试逆序回滚。仓库最多容纳 8 个归档，同名包只保留一个版本。
 
+用 `pacman -Sp motd machine` [预览安装计划](docs/pacman.md#previewing-an-installation)。板上的客户端会按安装顺序列出本地归档，包括缺少的依赖。也可以执行 `pacman -Sp --print-format=%n-%v motd machine` 查看包名和版本。预览不获取数据库锁，也不安装文件。
+
 要[一次安装多个程序](docs/pacman.md#installing-several-targets)，先将 `motd`、`motd-data` 和 `machine` 的归档放进离线仓库，再执行 `pacman -S --noconfirm motd machine`。客户端只获取一次数据库锁，每个归档读取一次，共享依赖只安装一次。加 `--needed` 可跳过同版本的包。已有包需要升级时，仍须逐个操作。
 
 用 [`pacman -Qu`](docs/pacman.md#finding-offline-updates) 对比已安装版本和离线仓库中的新版本。`pacman -Qm` 列出仓库里没有同名归档的已安装包。`pacman -Qt` 列出没有其他已安装包依赖的包，手动安装的程序也会入选。可以组合使用 `-Qut`，加 `-q` 只显示名称。查询不会安装或卸载软件。
@@ -69,7 +71,7 @@ pacman -R --noconfirm machine
 
 把指针移到任务栏的 Files、Notes 或 System 按钮上，向下滚动即可从当前窗口切到下一个，向上滚动可反向切换。滚轮会跳过 Shell，避免误退出桌面。文件列表和预览区域仍可正常滚动。
 
-新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。在新版宽屏 USB 镜像中拖动浮窗标题栏，靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
+新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。拖动浮窗标题栏，或按住 **Alt** 用鼠标左键从浮窗内部拖动。靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
 
 在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。
 

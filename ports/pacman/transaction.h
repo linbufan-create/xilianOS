@@ -9,6 +9,8 @@ int pm_repo_scan(alpm_list_t **packages);
 int pm_repo_open_view(alpm_list_t **dbs);
 int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages);
 int pm_repo_add(alpm_list_t *targets, int needed);
+int pm_valid_print_format(const char *format);
+void pm_print_archive(pmpkg_t *pkg, const char *format);
 const struct pm_archive *pm_loaded_archive(const pmpkg_t *pkg);
 
 int pm_root_valid(void);

@@ -384,6 +384,14 @@ The USB mirror accepts clicks on the panel, Tab and Esc.
 Click a visible volume or file to open it. Scroll over a list or preview to
 change the selection or page. Drag a title bar to move the foreground
 window. The outline, shaded target and label exist only in the viewer.
+On a current HD panel, hold **Alt** and press the left mouse button
+inside a floating Files, Notes or System window to move it from the
+point you grabbed. You can release Alt once the drag begins. The same
+top and side targets work as for a title bar drag. Pressing a file row
+this way leaves it unopened. Tiled and maximized windows, launch cards
+and older docks ignore the gesture. If the host intercepts Alt and
+the mouse button, use the title bar.
+
 Press Escape or switch away from the viewer to cancel the drag. A new
 frame also cancels a pending drag. No action reaches the board until
 release. Files, Notes and System keep their own positions until you exit to
@@ -527,7 +535,10 @@ mirror tests cover repeated keys across slow frames, reverse cycling,
 early release, focus loss, cancellation and stale or unsupported replies.
 They also check the three drop targets at both viewer scales, switching
 between targets, cancelling a drag and suppressing an accidental second
-click on a control behind the preview. Keyboard tests cover each layout,
+click on a control behind the preview. The i386 replay starts seven
+Alt drags inside real guest frames, then checks three moves, two
+maximizations and both side targets against the guest's next command
+and frame. Keyboard tests cover each layout,
 one-level restore, repeated keys across frame changes, disabled shortcuts
 on older panels and ordinary arrow navigation.
 The maximize tests cover restoring a moved window, paired preview
