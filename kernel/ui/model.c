@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // One selection model. Keep no file descriptors live across commands.
 #include "ui.h"
+#include "../app.h"
 #include "../console.h"
 #include "../video.h"
 #include <string.h>
@@ -161,6 +162,7 @@ static void move(int forward) {
 
 static void leave(void) {
   if (!active) return;
+  d.apps.mode = APPS_CLOSED;
   d.switching = 0;
   active = 0;
   console_overlay(0);
@@ -248,6 +250,22 @@ unsigned ui_companion(const struct desktop *d) {
 static void status(void) {
   static const char *const pages[] = {"Home", "Volumes", "Folder", "Preview", "Notes", "System"};
   if (!active) { con_puts("UI Shell\r\n"); return; }
+  if (d.apps.mode) {
+    if (d.apps.mode == APPS_CONFIRM) {
+      con_puts("UI GUI Confirm ");
+      con_puts(d.apps.items[d.apps.index].name);
+    } else {
+      char number[11];
+      con_puts("UI GUI Apps ");
+      ui_number(number,d.apps.count ? d.apps.index+1 : 0);
+      con_puts(number);
+      con_putc('/');
+      ui_number(number,d.apps.count);
+      con_puts(number);
+    }
+    con_puts(" [HD]\r\n");
+    return;
+  }
   if (d.switching || d.hidden) {
     con_puts(d.switching ? "UI GUI Switcher " : "UI GUI Desktop ");
     con_puts(ui_apps[d.switching ? d.focus : d.home]);
@@ -363,6 +381,113 @@ static int wide_desktop(void) {
   return active && d.graphical && d.page != CHOOSE && video_wide_showing();
 }
 
+// The query and launch target are independent. No arguments, path separators
+// or shell syntax are accepted from either filenames or search text.
+static unsigned word_length(const char *s) {
+  unsigned n = 0;
+  while (*s) {
+    unsigned ch = *s++;
+    if (++n > UI_APP_NAME || !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.' || ch == '+'))
+      return 0;
+  }
+  return n;
+}
+
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? c+32 : c; }
+
+static int contains(const char *name, const char *query) {
+  for (; *name; ++name) {
+    unsigned i = 0;
+    while (query[i] && lower(query[i]) == lower(name[i])) ++i;
+    if (!query[i]) return 1;
+  }
+  return 0;
+}
+
+static void add_result(const char *name, unsigned app) {
+  unsigned n = word_length(name);
+  if (!n || d.apps.count >= UI_APP_LIMIT || !contains(name,d.apps.query)) return;
+  struct ui_result *r = &d.apps.items[d.apps.count++];
+  r->app = app;
+  memcpy(r->name,name,n+1);
+}
+
+#define PROGRAMS "/ram/bin"
+static int executable(char *path, const char *name) {
+  unsigned n = word_length(name);
+  if (!n) return 0;
+  memcpy(path,PROGRAMS "/",sizeof PROGRAMS);
+  memcpy(path+sizeof PROGRAMS,name,n+1);
+  return ram_executable(path);
+}
+
+static void search_apps(void) {
+  d.apps.mode = APPS_LIST;
+  d.apps.count = d.apps.index = 0;
+  for (unsigned i = 0; i < UI_TASKS; ++i) add_result(ui_apps[i],i);
+  int fd = fs_open(PROGRAMS,XOS_O_DIRECTORY);
+  if (fd < 0) return;
+  struct xos_dirent entry;
+  char path[sizeof PROGRAMS + UI_APP_NAME+1];
+  while (fs_getdents(fd,&entry) > 0) {
+    if (entry.type == XOS_DT_REG && executable(path,entry.name))
+      add_result(entry.name,UI_TASKS);
+  }
+  fs_close(fd);
+}
+
+// Modal input never falls through to the window behind the overlay. A result
+// click only opens a review card. Enter and repeated clicks cannot run an ELF.
+static int app_action(const char *a) {
+  struct ui_launcher *p = &d.apps;
+  if (same(a,"apps")) {
+    if (p->mode) p->mode = APPS_CLOSED;
+    else if (wide_desktop() && !d.switching) {
+      p->query[0] = 0;
+      search_apps();
+    } else return 0;
+  } else if (!p->mode) return 0;
+  else if (same(a,"back")) p->mode = p->mode == APPS_CONFIRM ? APPS_LIST : APPS_CLOSED;
+  else if (p->mode == APPS_CONFIRM) {
+    if (!same(a,"launch")) return 0;
+    const struct ui_result *r = &p->items[p->index];
+    char path[sizeof PROGRAMS + UI_APP_NAME+1];
+    if (r->app != UI_TASKS || !executable(path,r->name)) search_apps();
+    else {
+      leave();
+      run_app(path,1,0);
+    }
+  } else if (verb(a,"find") || same(a,"refresh")) {
+    if (*a == 'f') {
+      const char *query = a[4] ? a+5 : "";
+      unsigned n = word_length(query);
+      if (*query && !n) return 0;
+      memcpy(p->query,query,n+1);
+    }
+    search_apps();
+  } else if (same(a,"next") || same(a,"prev")) {
+    if (p->count < 2) return 0;
+    p->index = cycle(p->index,p->count,*a == 'n');
+  } else if (same(a,"open") || verb(a,"pick")) {
+    if (!p->count) return 0;
+    if (*a == 'p') {
+      if (a[4] != ' ' || a[5] < '1' || a[5] > '0'+UI_APP_ROWS || a[6]) return 0;
+      unsigned i = p->index/UI_APP_ROWS*UI_APP_ROWS + (a[5]-'1');
+      if (i >= p->count) return 0;
+      p->index = i;
+    }
+    unsigned app = p->items[p->index].app;
+    if (app == UI_TASKS) p->mode = APPS_CONFIRM;
+    else {
+      p->mode = APPS_CLOSED;
+      if (d.page != HOME && app == d.home) d.hidden = 0;
+      else activate(app);
+    }
+  } else return 0;
+  return 1;
+}
+
 // Only focus changes while browsing the switcher. Cancel can redraw the
 // exact previous view, including Show Desktop, without holding a second frame.
 static void switch_task(int forward) {
@@ -440,6 +565,17 @@ int ui_command(const char *line, char *note) {
   const char *a = line + 2;
   while (*a == ' ') ++a;
   if (same(a, "status")) { status(); return 1; }
+  if (same(a, "dump")) {
+    if (active && d.graphical && video_wide_showing()) ui_wide_dump();
+    else con_puts("HD desktop inactive\r\n");
+    return 1;
+  }
+  if (same(a, "exit")) { leave(); status(); return 1; }
+  if (d.apps.mode || same(a,"apps") || verb(a,"pick") || verb(a,"find") || verb(a,"launch")) {
+    if (a == line+3 && app_action(a)) draw();
+    status();
+    return 1;
+  }
   if (same(a, "switch") || (d.switching && (same(a,"next") || same(a,"prev")))) {
     switch_task(*a != 'p');
     status();
@@ -460,12 +596,6 @@ int ui_command(const char *line, char *note) {
     status();
     return 1;
   }
-  if (same(a, "dump")) {
-    if (active && d.graphical && video_wide_showing()) ui_wide_dump();
-    else con_puts("HD desktop inactive\r\n");
-    return 1;
-  }
-  if (same(a, "exit")) { leave(); status(); return 1; }
   if (video_type() != VIDEO_DIRECT) { con_puts("UI requires video C2\r\n"); return 1; }
   if (!*a || same(a, "menu")) {
     begin(note);
@@ -509,7 +639,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|pick N|launch|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

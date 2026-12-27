@@ -58,7 +58,7 @@ class Wide:
         self.count = 0
 
 
-def save_previews(switcher, files, split, hardware):
+def save_frames(items, hardware):
     # Use the same palette and pixel scaling as the USB mirror. Keep Tk
     # optional so headless runs can always perform the frame comparisons.
     import tkinter as tk
@@ -69,15 +69,22 @@ def save_previews(switcher, files, split, hardware):
     window = tk.Tk()
     window.withdraw()
     try:
-        for name, filename, pixels in [("Task switcher", "task-switcher.png", switcher),
-                                       ("Maximized Files", "maximized-files.png", files),
-                                       ("Snapped windows", "snapped-windows.png", split)]:
+        for name, filename, pixels in items:
             path = directory / filename
             photo = tk.PhotoImage(master=window, data=scan.render("W", pixels), format="PPM")
             photo.write(str(path), format="png")
             print(name, "preview", path)
     finally:
         window.destroy()
+    return directory
+
+
+def save_previews(switcher, files, split, apps, review, hardware):
+    return save_frames([("Task switcher", "task-switcher.png", switcher),
+                        ("Maximized Files", "maximized-files.png", files),
+                        ("Snapped windows", "snapped-windows.png", split),
+                        ("Applications", "applications.png", apps),
+                        ("Confirm launch", "confirm-launch.png", review)], hardware)
 
 
 def test(kernel, hardware=None):
@@ -208,6 +215,13 @@ def test(kernel, hardware=None):
     refocus = gui("ui files", "Folder 3/9 @left+Notes")
     gui("ui maximize", "Folder 3/9 @max")
     tile_restore = gui("ui maximize", "Folder 3/9 @left+Notes")
+    gui("ui apps", "Apps 1/3")
+    gui("ui find fil", "Apps 1/1")
+    from_launcher = gui("ui open", "Folder 3/9 @left+Notes")
+    gui("ui apps", "Apps 1/3")
+    gui("ui find TeS", "Apps 1/1")
+    gui("ui pick 1", "Notes @right+Files")
+    gui("ui files", "Folder 3/9 @left+Notes")
     gui("ui desktop", "Desktop Files")
     gui("ui snap right", "Desktop Files")
     show_pair = gui("ui desktop", "Folder 3/9 @left+Notes")
@@ -228,6 +242,35 @@ def test(kernel, hardware=None):
     gui("ui snap right", "Folder 9/9 @right+System")
     normal = gui("ui snap right", "Folder 9/9 @61,15")
     step("ui exit", "UI Shell")
+    # The guest installs i386 ELF fixtures into its own volatile /ram/bin.
+    # A regular file without the owner execute bit must never be offered.
+    for name in ("uname", "echo", "id"):
+        step("xpm -S " + name, "Installed /ram/bin/" + name)
+    step("write /ram/bin/plain text", "OK")
+    gui("gui", "Home Files")
+    gui("ui apps", "Apps 1/6")
+    gui("ui prev", "Apps 6/6")
+    gui("ui pick 3", "Apps 6/6")
+    gui("ui next", "Apps 1/6")
+    gui("ui find plain", "Apps 0/0")
+    gui("ui open", "Apps 0/0")
+    gui("ui find", "Apps 1/6")
+    gui("ui next", "Apps 2/6")
+    gui("ui next", "Apps 3/6")
+    apps = gui("ui next", "Apps 4/6")
+    review = gui("ui pick 4", "Confirm id")
+    reject_run = [gui(s, "Confirm id") for s in
+                  ("ui open", "ui pick 4", "ui launch id", "ui  launch", "ui find uname",
+                   "ui move 8 18", "ui row 1", "ui next", "ui note Overwritten")]
+    cancel_run = gui("ui back", "Apps 4/6")
+    no_launch = gui("ui launch", "Apps 4/6")
+    close_apps = gui("ui back", "Home Files")
+    gui("ui launch", "Home Files")
+    gui("ui apps", "Apps 1/6")
+    gui("ui find ID", "Apps 1/1")
+    selected = gui("ui open", "Confirm id")
+    step("ui launch", "uid=1000 gid=1000\r\nExit 0\r\nUI Shell")
+    step("get", "Review the board notes.Confirm the boot path.")
     gui("gui", "Home Files")
     gui("ui files", "Volumes /ram")
     step("ui exit", "UI Shell")
@@ -241,7 +284,8 @@ def test(kernel, hardware=None):
             raise AssertionError(f"Unexpected visibility at prompt {i}")
     if not 0 < frames[folder][1] < 28800 or frames[restored_folder][1] != 28800:
         raise AssertionError("Expected a partial redraw followed by a full restoration")
-    if any(frames[i][1] for i in [no_window, prevent_move, stale, *unchanged, *blocked, *locked]):
+    if any(frames[i][1] for i in [no_window, prevent_move, stale, no_launch,
+                                  *unchanged, *blocked, *locked, *reject_run]):
         raise AssertionError("An ignored command repainted the desktop")
     if any(not 0 < frames[i][1] < 3600 for i in (wrap_left, wrap_right, cycle)):
         raise AssertionError("Task focus should repaint just two cards")
@@ -268,6 +312,8 @@ def test(kernel, hardware=None):
                  (spread, after_show), (spread, after_cancel), (second, restore_moved),
                  (max_files, max_full), (max_files, max_resumed), (page_two, stale),
                  (floating, displaced), (floating, normal), (split, refocus),
+                 (split, from_launcher), (apps, cancel_run), (apps, no_launch),
+                 (home, close_apps), (review, selected), *[(review, i) for i in reject_run],
                  *[(lone, i) for i in locked],
                  (split, tile_restore), (split, show_pair), (split, cancel_pair),
                  (last, resumed_page),
@@ -293,8 +339,11 @@ def test(kernel, hardware=None):
     print("Task switcher SHA256", sha256(frames[cards][0]).hexdigest())
     print("Maximized Files SHA256", sha256(frames[max_files][0]).hexdigest())
     print("Snapped windows SHA256", sha256(frames[split][0]).hexdigest())
+    print("Applications SHA256", sha256(frames[apps][0]).hexdigest())
+    print("Confirm launch SHA256", sha256(frames[review][0]).hexdigest())
     if hardware is not None:
-        save_previews(frames[cards][0], frames[max_files][0], frames[split][0], hardware)
+        save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
+                      frames[apps][0], frames[review][0], hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 

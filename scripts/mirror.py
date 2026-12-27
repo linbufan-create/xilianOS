@@ -90,7 +90,7 @@ KEYS = {
     "BackSpace": "Backspace", "Tab": "Tab", "Home": "Home",
     "KP_1": "1", "KP_2": "2", "KP_3": "3",
     "F1": "F1", "F2": "F2", "F3": "F3", "F4": "F4", "F5": "F5", "F6": "F6",
-    "F7": "F7", "F8": "F8",
+    "F7": "F7", "F8": "F8", "F9": "F9", "F10": "F10", "F11": "F11",
 }
 
 
@@ -114,6 +114,15 @@ class WideView(NamedTuple):
 
     @classmethod
     def parse(cls, status, ram=None):
+        apps = re.fullmatch(r"UI GUI Apps ([0-9]{1,2})/([0-9]{1,2}) \[HD\]", status)
+        if apps:
+            i, count = int(apps[1]), int(apps[2])
+            if i > count or count > 67 or (count and not i):
+                return None
+            rows = min(4, count - (i-1)//4*4) if count else 0
+            return cls("Apps", "", 0, 0, rows, True)
+        if re.fullmatch(r"UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]", status):
+            return cls("Confirm", "", 0, 0, 0, True)
         overlay = re.fullmatch(r"UI GUI (Desktop|Switcher) (Files|Notes|System) \[HD\]", status)
         if overlay:
             return cls(overlay[1], overlay[2], 0, 0, 0, True)
@@ -154,10 +163,33 @@ class WideView(NamedTuple):
             return 0 <= x-self.x < 103 and 14 <= y < 30
         if self.maximized:
             return 0 <= x < 220 and 14 <= y < 30
-        return (self.page not in ("Home", "Desktop", "Switcher") and
+        return (self.page not in ("Home", "Desktop", "Switcher", "Apps", "Confirm") and
                 2 <= x-self.x < 180 and 4 <= y-self.y < 17)
 
     def key(self, x, y):
+        if self.page in ("Apps", "Confirm"):
+            if 213 <= x <= 261 and 0 <= y <= 13:
+                return "Escape"
+            if self.page == "Confirm":
+                if 99 <= y < 117:
+                    if 48 <= x < 132:
+                        return "Escape"
+                    if 201 <= x < 272:
+                        return "F10"
+                return None
+            if 230 <= x < 289 and 21 <= y < 38:
+                return "Escape"
+            if 40 <= y < 56:
+                if 31 <= x < 195:
+                    return "F11"
+                if 202 <= x < 288:
+                    return "FIND"
+            row, dy = divmod(y-61, 18)
+            if 31 <= x < 195 and 0 <= row < self.rows and dy < 17:
+                return f"PICK {row+1}"
+            return None
+        if self.panel and self.page != "Switcher" and 0 <= x < 68 and 0 <= y <= 13:
+            return "F9"
         if 213 <= x <= 261 and 0 <= y <= 13:
             return "Tab"
         if self.page == "Desktop" and 142 <= x < 202 and 0 <= y <= 13:
@@ -375,7 +407,12 @@ class Viewer:
         scale = self.picture.width() // 320
         x = (event.x_root - self.panel.winfo_rootx()) // scale - self.view.x
         y = (event.y_root - self.panel.winfo_rooty()) // scale - self.view.y
-        if self.view.page == "Switcher":
+        if self.view.page == "Apps":
+            if not (31 <= x < 195 and 61 <= y < 132 and self.view.rows):
+                return
+        elif self.view.page == "Confirm":
+            return
+        elif self.view.page == "Switcher":
             if not (53 <= x < 267 and 57 <= y < 107):
                 return
         elif self.view.maximized or self.view.tile:
@@ -392,9 +429,23 @@ class Viewer:
         # Do not queue stale actions while a frame is still arriving.
         if self.busy or self.drag:
             return
+        if key == "F10" and (not self.view or self.view.page != "Confirm"):
+            return
+        if key == "F11" and (not self.view or self.view.page != "Apps"):
+            return
+        if key == "E" and self.view and self.view.page in ("Apps", "Confirm"):
+            return
         self.busy = True
         self.panel.configure(cursor="")
-        if key == "E":
+        if key == "F11":
+            value = simpledialog.askstring("Applications", "Filter by name (blank clears)",
+                                           parent=self.root)
+            if value is None or not re.fullmatch(r"[A-Za-z0-9._+-]{0,22}", value):
+                self.busy = False
+                self.status.config(text="Filter unchanged   /   " + self.last)
+                return
+            key = "FIND " + value if value else "FIND"
+        elif key == "E":
             value = simpledialog.askstring("Cyrene", "RAM note (1-55 printable ASCII characters)",
                                            parent=self.root)
             if not value or len(value) > 55 or not value.isascii() or not value.isprintable():

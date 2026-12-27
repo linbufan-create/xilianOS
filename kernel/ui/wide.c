@@ -296,6 +296,66 @@ static void switcher(const struct desktop *d) {
   text(193,113,JADE,"Enter Select",12);
 }
 
+// The review button is outside all result rows. A repeated row click
+// therefore cannot accept a launch when the next frame arrives.
+static void applications(const struct ui_launcher *p) {
+  const struct ui_result *item = &p->items[p->index];
+  if (p->mode == APPS_CONFIRM) {
+    panel(35,34,256,96,DARK);
+    panel(32,31,256,96,HILL);
+    panel(33,32,254,94,PANEL);
+    app_icon(46,40,3);
+    text(68,43,SNOW,"Run Linux i386 program?",23);
+    text(47,61,JADE,"/ram/bin/",9);
+    text(101,61,JADE,item->name,UI_APP_NAME);
+    text(47,75,PAPER,"Leaves desktop. No arguments.",29);
+    text(47,86,PEACH,"Only run programs you trust.",28);
+    panel(48,99,84,18,RIM);
+    text(60,105,PAPER,"Esc Cancel",10);
+    panel(201,99,71,18,JADE);
+    text(216,105,DARK,"F10 Run",7);
+    return;
+  }
+  panel(23,22,280,120,DARK);
+  panel(20,19,280,120,HILL);
+  panel(21,20,278,118,PANEL);
+  butterfly(40,24,PINK,CORAL);
+  text(57,26,SNOW,"Applications",12);
+  text(233,26,PINK,"Esc Close",9);
+  panel(31,40,164,16,RIM);
+  text(37,44,JADE,">",1);
+  text(50,44,*p->query ? SNOW : ICE,*p->query ? p->query : "F11 Search by name",UI_APP_NAME);
+  panel(202,40,86,16,RIM);
+  text(230,44,ICE,"Clear",5);
+  if (!p->count) {
+    text(48,82,PEACH,"No matching apps",16);
+    text(48,98,ICE,"Try another search",18);
+    return;
+  }
+  unsigned first = p->index/UI_APP_ROWS*UI_APP_ROWS;
+  for (unsigned i = first; i < p->count && i < first+UI_APP_ROWS; ++i) {
+    const struct ui_result *r = &p->items[i];
+    int y = 61+(i-first)*18;
+    if (i == p->index) {
+      panel(31,y,164,17,HILL);
+      box(31,y+3,2,11,PINK);
+    }
+    app_icon(38,y+2,r->app);
+    text(57,y+5,i == p->index ? SNOW : PAPER,r->name,UI_APP_NAME);
+  }
+  int binary = item->app == UI_TASKS;
+  panel(202,61,86,71,RIM);
+  char number[11];
+  ui_number(number,p->index+1);
+  text(220,69,PINK,number,2);
+  text(240,69,ICE,"/",1);
+  ui_number(number,p->count);
+  text(257,69,PINK,number,2);
+  text(215,86,PAPER,binary ? "Linux i386" : "Desktop app",11);
+  text(215,99,ICE,binary ? "/ram/bin" : "Built in",8);
+  text(209,117,JADE,binary ? "Enter Review" : "Enter Open",12);
+}
+
 // Only called for a real window. Home can have the Shell favorite selected.
 static int maximized(const struct desktop *d) { return d->windows[d->home].maximized; }
 
@@ -600,18 +660,19 @@ int ui_wide_move(const struct desktop *d, unsigned old) {
 }
 
 int ui_wide(const struct desktop *d) {
-  if (d->switching || d->hidden || d->page == HOME || !maximized(d)) landscape();
+  if (d->apps.mode || d->switching || d->hidden || d->page == HOME || !maximized(d)) landscape();
   box(0,0,WIDTH,14,DARK);
   star(9,7,PINK);
   text(18,4,SNOW,"XilianOS",8);
-  text(78,4,ICE,d->switching ? "Tasks" :
+  text(78,4,ICE,d->apps.mode ? "F9 Apps" : d->switching ? "Tasks" :
        d->page == HOME || d->hidden ? "Desktop" : ui_apps[d->home],7);
-  if (d->hidden && !d->switching) text(142,4,JADE,"F4 Restore",10);
+  if (d->hidden && !d->switching && !d->apps.mode) text(142,4,JADE,"F4 Restore",10);
   else text(142,4,PINK,"Cyrene",6);
-  text(213,4,PAPER,"Tab  TUI",8);
+  text(213,4,PAPER,d->apps.mode ? "Esc Back" : "Tab  TUI",8);
   text(274,4,JADE,"1080p",5);
   star(310,7,JADE);
-  if (d->switching) switcher(d);
+  if (d->apps.mode) applications(&d->apps);
+  else if (d->switching) switcher(d);
   else if (d->page == HOME) launcher(d);
   else if (!d->hidden) window(d);
   taskbar(d);

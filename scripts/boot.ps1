@@ -31,7 +31,7 @@ function Read-XosLine([string]$Label) {
 }
 function Invoke-XosCommand([string]$Line) {
   # Large static executables and SD boot both include sector reads and SDRAM copies.
-  $uart.ReadTimeout = if ($Line -ceq 'sdboot' -or $Line -cmatch '^(run|linux) ') { 120000 } else { 15000 }
+  $uart.ReadTimeout = if ($Line -cin @('sdboot','ui launch') -or $Line -cmatch '^(run|linux|pacman) ') { 120000 } else { 15000 }
   # The XL33 loader enables a 16-byte FIFO. Fit one key command plus
   # its terminator in one burst. Longer lines keep the conservative pacing.
   if ($Line.StartsWith('ui ') -and $Line.Length -lt 16) {

@@ -3,7 +3,8 @@
 # Use a fresh isolated -r root on an idle, already staged XilianOS session.
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
-      [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade)
+      [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync)
+if ($Sync -and ($Dependencies -or $Tools -or $Gzip -or $Upgrade)) { throw 'Use -Sync on its own.' }
 if ($Upgrade -and ($Dependencies -or $Tools -or $Gzip)) { throw 'Use -Upgrade on its own.' }
 if ($Dependencies -and ($Tools -or $Gzip)) { throw 'Use -Dependencies on its own.' }
 $ErrorActionPreference = 'Stop'
@@ -101,6 +102,59 @@ function Test-XosDependencies {
   Test-XosShell "ls $base" @('Not found')
 }
 
+# The two archive carriers provide input bytes only. The Linux i386 pacman
+# ELF discovers the package names and computes the complete installation.
+function Test-XosSync {
+  $other = [guid]::NewGuid().ToString('N').Substring(0,8)
+  $second = "/ram/t$other"
+  $repo = "$base/repo"
+  $add = "-S --noconfirm -r $base motd"
+  $remove = "-R --noconfirm -r $base"
+  $one = $two = $folder = $appCopy = $dataCopy = $installed = $false
+  try {
+    Test-XosGuest $provider "init $token" "Archive ready`r`nExit 0"
+    $one = $true
+    Test-XosGuest $consumer "init $other" "Archive ready`r`nExit 0"
+    $two = $true
+    Test-XosShell "mkdir $repo" @('OK')
+    $folder = $true
+    Test-XosShell "cp $second/a $repo/app.pkg.tar.gz" @('OK')
+    $appCopy = $true
+    Test-XosGuest $pm "-Sl -r $base" "offline motd 1.0-1`r`nExit 0"
+    Test-XosGuest $pm $add "error: motd requires motd-data>=1.9`r`nExit 1"
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosShell "ls $base/db/local" @('(empty)')
+    Test-XosShell "ls $base/bin" @('(empty)')
+    Test-XosShell "cp $base/a $repo/data.pkg.tar" @('OK')
+    $dataCopy = $true
+    Test-XosGuest $pm "-Slq -r $base" "motd`r`nmotd-data`r`nExit 0"
+    Test-XosGuest $pm $add "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0"
+    $installed = $true
+    $listing = "offline motd 1.0-1 [installed]`r`noffline motd-data 1.10-1 [installed]`r`nExit 0"
+    Test-XosGuest $pm "-Sl -r $base" $listing
+    Test-XosGuest $pm "-Q -r $base" "motd 1.0-1`r`nmotd-data 1.10-1`r`nExit 0"
+    Test-XosGuest $pm $add "error: already installed: motd`r`nExit 1"
+    Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
+  } finally {
+    if ($installed) {
+      Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $provider "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $pm "$remove motd" "removed motd 1.0-1`r`nExit 0"
+      Test-XosGuest $pm "$remove motd-data" "removed motd-data 1.10-1`r`nExit 0"
+      Test-XosShell "ls $base/db/local" @('(empty)')
+      Test-XosShell "ls $base/bin" @('(empty)')
+    }
+    # Only remove exclusive copies positively acknowledged in this run.
+    if ($dataCopy) { Test-XosShell "rm $repo/data.pkg.tar" @('OK') }
+    if ($appCopy) { Test-XosShell "rm $repo/app.pkg.tar.gz" @('OK') }
+    if ($folder) { Test-XosShell "rmdir $repo" @('OK') }
+    if ($two) { Test-XosGuest $consumer "clean $other" "Fixture removed`r`nExit 0" }
+    if ($one) { Test-XosGuest $provider "clean $token" "Fixture removed`r`nExit 0" }
+  }
+  Test-XosShell "ls $second" @('Not found')
+  Test-XosShell "ls $base" @('Not found')
+}
+
 # Five unrelated, exclusive roots keep the input archives intact. Only
 # root 0 receives packages. Confirm exact bytes before removing either one.
 function Test-XosUpgrade {
@@ -164,7 +218,7 @@ function Test-XosUpgrade {
 
 $options = @()
 $guests = @($pm, $carrier, $verifier)
-if ($Dependencies) {
+if ($Dependencies -or $Sync) {
   $options += '--motd'
   $provider = "$root/build/pm_motd_data.elf"
   $consumer = "$root/build/pm_motd_gzip.elf"
@@ -194,15 +248,18 @@ foreach ($file in $guests | Select-Object -Unique) {
 $status = @(Invoke-XosShell @('ui status'))
 if ($status.Count -ne 2 -or $status[0] -cne 'ui status' -or
     $status[1] -cnotin @('UI Shell', $homeView)) { throw 'Expected idle shell or HD Files home' }
-if ($Dependencies -or $Upgrade) {
+if ($Dependencies -or $Upgrade -or $Sync) {
   try {
     Test-XosShell 'cat /ram/pm.conf' @('[options]')
-    if ($Upgrade) { Test-XosUpgrade } else { Test-XosDependencies }
+    if ($Sync) { Test-XosSync }
+    elseif ($Upgrade) { Test-XosUpgrade }
+    else { Test-XosDependencies }
   } finally {
     if ($status[1] -ceq $homeView) { Test-XosShell 'gui' @($homeView) }
     Test-XosShell 'ui status' @($status[1])
   }
-  if ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }
+  if ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
+  elseif ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }
   else { Write-Output 'XILIANOS LIVE PACMAN DEPENDENCIES PASS' }
   return
 }

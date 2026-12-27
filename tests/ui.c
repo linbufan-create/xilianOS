@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include "../kernel/app.h"
 #include "../kernel/ui/ui.h"
 #include "../kernel/video.h"
 #include "../kernel/console.h"
@@ -14,6 +15,15 @@ extern uint8_t wide_frame[28800];
 extern int stalled;
 static char note[UI_NOTE];
 static unsigned sd_opens;
+static unsigned launches;
+
+// Only the dispatch boundary is mocked here. The i386 desktop regression
+// runs an actual Linux ELF from the guest's volatile executable directory.
+void run_app(char *args, int linux_abi, const char *executable) {
+  assert(!ui_active() && linux_abi == 1 && !executable);
+  assert(!strcmp(args,"/ram/bin/test-app"));
+  ++launches;
+}
 
 static int no_card(struct file *f, const char *path) {
   assert(f->flags == XOS_O_DIRECTORY && !strcmp(path,"/"));
@@ -93,6 +103,7 @@ static void graphics(void) {
   ignored("ui switch");
   ignored("ui maximize");
   ignored("ui snap right");
+  ignored("ui apps");
   ignored("ui move 0 14");
   ignored("ui row 3");
   for (unsigned i = 0; i < 3; ++i) compare_move("ui prev",1);
@@ -535,6 +546,63 @@ static void snap_windows(void) {
   assert(!memcmp(before,wide_frame,sizeof before));
 }
 
+static void program(const char *path) {
+  int fd = fs_open(path,XOS_O_RDWR | XOS_O_CREAT | XOS_O_EXCL);
+  assert(fd >= 3);
+  ram_set_mode(fs_file(fd),0755);
+  assert(!fs_close(fd));
+}
+
+static void applications(void) {
+  static uint8_t previous[sizeof wide_frame], review[sizeof wide_frame];
+  assert(!fs_mkdir("/ram/bin"));
+  program("/ram/bin/test-app");
+  program("/ram/bin/unsafe name");
+  program("/ram/bin/12345678901234567890123");
+  file("/ram/bin/unmarked","data");
+  key("ui files");
+  key("ui row 1");
+  key("ui snap left");
+  memcpy(previous,wide_frame,sizeof previous);
+  key("ui apps");
+  key("ui prev");
+  assert(color_at(wide_frame,31,119) == 7);  // Exactly one eligible ELF.
+  key("ui open");
+  memcpy(review,wide_frame,sizeof review);
+  const char *invalid[] = {"ui launch test-app","ui  launch","ui open","ui pick 1",
+                           "ui find Files","ui switch","ui next","ui note wrong"};
+  for (unsigned i = 0; i < sizeof invalid / sizeof *invalid; ++i) ignored(invalid[i]);
+  assert(!memcmp(review,wide_frame,sizeof review) && !launches);
+  key("ui back");
+  ignored("ui launch");
+  key("ui back");
+  assert(!memcmp(previous,wide_frame,sizeof previous));
+  key("ui apps");
+  key("ui find FILE");
+  key("ui pick 1");
+  assert(!memcmp(previous,wide_frame,sizeof previous));
+  key("ui apps");
+  key("ui find missing");
+  ignored("ui open");
+  ignored("ui find ../");
+  ignored("ui find test-app x");
+  ignored("ui find 12345678901234567890123");
+  key("ui find St-a");
+  key("ui open");
+  assert(!memcmp(review,wide_frame,sizeof review));
+  assert(!fs_remove("/ram/bin/test-app",0));
+  key("ui launch");  // Recheck before leaving the desktop.
+  assert(!launches && ui_active());
+  ignored("ui open");
+  program("/ram/bin/test-app");
+  key("ui refresh");
+  key("ui open");
+  key("ui launch");
+  assert(launches == 1 && !ui_active());
+  ignored("ui launch");
+  assert(launches == 1);
+}
+
 static void wide_graphics(const char *dir) {
   set_board(3);
   console_init();
@@ -636,6 +704,7 @@ static void wide_graphics(const char *dir) {
   wide_windows();
   switch_tasks();
   snap_windows();
+  applications();
   key("ui exit");
   assert(!ui_active() && !video_showing() && cursor_on);
 }

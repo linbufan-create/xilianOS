@@ -13,6 +13,7 @@ from pathlib import Path
 HASHES = {
     "deptest": "6cdfc53d92cf7a77daa21e94579d19539b7d742413a1a2e11a2afbbd46cd4832",
     "upgrade": "937a5de9569823fe74383b0d66d63f6c2407c53dda3fcd761f0f79ece7a1606a",
+    "sync": "205fb842476bb4398c2198823d90fbdfce23c26ae3ed5ad65e64e01d9a77e643",
     "remove": "57d770125fcff3ccecb419348e88103f5ecc14328afe51c4551e8288373af39f",
     "pacman": "2619e0ad682d1c28d6f02a5443fa9c84e9bab93af7199d0502125f97cbe43ed6",
     "query": "c231bbecc7a7a131db049086d28805ad9fad7b72e9fd004edd488cb012a36230",
@@ -49,7 +50,12 @@ def prepare(src: Path, out: Path) -> list[Path]:
     # mbasename, strtrim and the normal (non-progress-bar) log path.
     select("util", (1, 23), (28, 32), 35, (44, 50),
            (53, 55), 57, (63, 65), (73, 87), (184, 191), (298, 326),
-           (997, 1021), (1075, 1121))
+           # Keep sync diagnostics out of the package list and install log,
+           # including errors from the upstream option and config parsers.
+           (997, 1003),
+           "FILE *out = (config->op == PM_OP_SYNC && level == PM_LOG_ERROR) ? stderr : stdout;",
+           "ret = pm_vfprintf(out, level, format, args);",
+           (1005, 1021), (1075, 1121))
     select("callback", (1, 25), (32, 37), (690, 695), 703, 705)
     select("package", (1, 25), (31, 36), (232, 251))  # dump_pkg_files
     select("query", (1, 38),
@@ -112,18 +118,33 @@ pm_errno = 0;""",
     return(1);
 }""", (47, 60))
 
-    # Single target only. No downloads, dependency solver or interactive
-    # prompts. Require explicit --noconfirm before taking a database lock.
+    # Single explicit target only. No downloads or interactive prompts.
+    # Require explicit --noconfirm before taking a database lock.
     select("upgrade", (1, 51), (68, 97), (136, 142), (165, 167), (198, 207))
     select("remove", (1, 37), (40, 47), (51, 52), 62,
            (64, 88), "char *targ = target;", (95, 104), (126, 129), (165, 177))
-    select("pacman", (1, 31), (34, 35), (49, 62),
+    # A single offline directory replaces the remote sync database loop.
+    # Retain sync_list's output and installed-version check. For installs,
+    # resolve the target only after sync_trans acquires the transaction lock.
+    select("sync", (1, 39), '#include "transaction.h"', (301, 315),
+           "static int sync_list(void)", 524, "alpm_list_t *packages = NULL;", 526,
+           "if(pm_repo_scan(&packages)) return(1);",
+           "for(alpm_list_t *j = packages; j; j = alpm_list_next(j)) {",
+           (559, 561), 'printf("%s %s %s", "offline", alpm_pkg_get_name(pkg),',
+           (563, 569), (576, 578),
+           (702, 704), "return pm_repo_add(target) ? 1 : 0;",
+           (735, 740), (742, 757), (768, 771), (807, 810),
+           (838, 840), (873, 890), (943, 944), "return(sync_list());", 946,
+           "return(sync_trans(targets));", 993)
+    select("pacman", (1, 31), (34, 35), (49, 62), '#include "archive_port.h"',
            # Restrict help to options actually compiled into this binary.
            r'''static void usage(int op, const char * const myname)
 {
     (void)op;
     printf("usage: %s -Q [-klq] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
     printf("       %s -T [DEPENDENCY ...]\n", myname);
+    printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
+           "       %s -S --noconfirm PACKAGE    (offline)\n", myname, myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
            "       %s -R --noconfirm PACKAGE\n", myname, myname);
     printf("  -Q --query    local database only    -T --deptest\n"
@@ -138,8 +159,8 @@ pm_errno = 0;""",
            (365, 366), "} else if(!config->dbpath) config->dbpath = strdup(DBPATH);",
            "if(!config->dbpath) cleanup(EXIT_FAILURE);",
            (376, 383), (397, 401),
-           # parsearg_op, parsearg_global, parsearg_query and parseargs.
-           (423, 426), (430, 435), (439, 463), (478, 479),
+           # Operation, global, query and offline sync options.
+           (423, 426), (430, 463), (478, 479),
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);", (480, 483),
            "if(!config->configfile) return(1);", 484, (512, 514),
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);",
@@ -149,16 +170,17 @@ pm_errno = 0;""",
            "free(config->rootdir); config->rootdir = strdup(optarg);",
            "if(!config->rootdir) return(1);", "break;",
            (519, 522), (534, 536), (542, 543), 547, (551, 554),
-           (644, 653), 'const char *optstring = "QRTUVb:hklqr:";',
-           (655, 656), (658, 659), (661, 664), 673, (676, 677), (683, 684), (694, 695),
-           (709, 753), (757, 759), (769, 788),
+           (620, 621), 624, (629, 630), (639, 642),
+           (644, 653), 'const char *optstring = "QRSTUVb:hklqr:";',
+           (655, 656), (658, 664), 673, (676, 677), (683, 684), (694, 695),
+           (709, 753), (757, 759), (763, 765), (769, 788),
            "char *target = strdup(argv[optind]);",
            "size_t count = alpm_list_count(pm_targets);",
            "if(!target) return(1);",
            "pm_targets = alpm_list_add(pm_targets, target);",
            "if(alpm_list_count(pm_targets) != count + 1) { free(target); return(1); }",
            (790, 792),
-           r"""if(config->op == PM_OP_REMOVE || config->op == PM_OP_UPGRADE) {
+           r"""if(config->op == PM_OP_REMOVE || config->op == PM_OP_UPGRADE || config->op == PM_OP_SYNC) {
     /* Reject parent traversal before the guest's lexical normalization. */
     for(const char *p = config->rootdir; p && (p = strchr(p, '/')); ++p) {
         if(p[1] == '.' && p[2] == '.' && (!p[3] || p[3] == '/')) {
@@ -166,9 +188,25 @@ pm_errno = 0;""",
             return(1);
         }
     }
+    if(config->op == PM_OP_SYNC && config->op_q_list) {
+        if(!pm_targets) return(0);
+        pm_printf(PM_LOG_ERROR, "invalid option: offline list takes no targets\n");
+        return(1);
+    }
     if(!config->noconfirm || !pm_targets || pm_targets->next || !*(char *)pm_targets->data) {
         pm_printf(PM_LOG_ERROR, "invalid option: specify --noconfirm and one local target\n");
         return(1);
+    }
+    if(config->op == PM_OP_SYNC) {
+        const char *name = pm_targets->data;
+        if(config->quiet) {
+            pm_printf(PM_LOG_ERROR, "invalid option: --quiet requires --list for offline sync\n");
+            return(1);
+        }
+        if(strlen(name) >= sizeof(((struct pm_archive *)0)->name) || !pm_valid_name(name)) {
+            pm_printf(PM_LOG_ERROR, "invalid package name: %s\n", name);
+            return(1);
+        }
     }
 }""", (793, 794),
            # [options] DBPath is the only directive relevant to this port.
@@ -193,6 +231,7 @@ pm_errno = 0;""",
     cleanup(EXIT_FAILURE);
 }''',
            (1403, 1407), (1456, 1457), (1461, 1468),
-           "if(ferror(stdout)) ret = EXIT_FAILURE;", 1469, (1473, 1474),
+           "if(ferror(stdout)) ret = EXIT_FAILURE;", (1469, 1471),
+           "if(config->op_q_list && ferror(stdout)) ret = EXIT_FAILURE;", (1472, 1474),
            "if(ferror(stdout)) ret = EXIT_FAILURE;", (1475, 1484))
     return units

@@ -222,7 +222,8 @@ def boot(image, cases, packets=None, *, video=None):
     for i, ((cmd, expected), reply, seen) in enumerate(zip(cases, replies, vectors)):
         if reply != b"\r\n" + expected.encode("ascii") + b"\r\n":
             raise AssertionError(f"{cmd!r} expected {expected!r}, got {reply!r}")
-        tool = cmd.split()[0] in ("uname", "echo", "id", "wc", "pacman") and "Exit " in expected
+        tool = (cmd.split()[0] in ("uname", "echo", "id", "wc", "pacman") or
+                cmd == "ui launch") and "Exit " in expected
         if i in packets and "Exit " not in expected:
             if seen:
                 raise AssertionError(f"Rejected ELF used interrupts {seen}")

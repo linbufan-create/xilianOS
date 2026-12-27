@@ -12,6 +12,20 @@ enum { UI_WIN_X = 21, UI_WIN_Y = 24, UI_MAX_X = 320-212, UI_MIN_Y = 14, UI_MAX_Y
 enum ui_side { FLOATING, SNAP_LEFT, SNAP_RIGHT };
 struct ui_origin { unsigned x, y, maximized; enum ui_side side; };
 
+// Display the complete program basename, including on the confirmation card.
+enum { UI_APP_ROWS = 4, UI_APP_NAME = 22, UI_APP_LIMIT = UI_TASKS + UI_ENTRIES };
+enum ui_picker { APPS_CLOSED, APPS_LIST, APPS_CONFIRM };
+struct ui_result {
+  unsigned app;  // Built-in index or UI_TASKS for an executable in /ram/bin.
+  char name[UI_APP_NAME+1];
+};
+struct ui_launcher {
+  enum ui_picker mode;
+  unsigned index, count;
+  char query[UI_APP_NAME+1];
+  struct ui_result items[UI_APP_LIMIT];
+};
+
 struct desktop {
   enum ui_page page;
   // HOME means no suspended file view. Files already owns the listing and bytes.
@@ -22,6 +36,7 @@ struct desktop {
   unsigned switching, focus, previous;  // previous == UI_TASKS until a direct switch.
   unsigned home, volume, index, count, scroll, lines, cropped;
   struct ui_origin windows[UI_TASKS];
+  struct ui_launcher apps;
   char path[272];
   struct xos_dirent files[UI_ENTRIES];
   unsigned sizes[UI_ENTRIES];

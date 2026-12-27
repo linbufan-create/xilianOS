@@ -1,14 +1,15 @@
 # pacman on XilianOS
 
 XilianOS runs a **local port of pacman 3.5.4** as a static i386 Linux
-executable. It uses the upstream query, upgrade and removal frontends and
+executable. It uses the upstream query, sync, upgrade and removal frontends and
 libalpm's local database and transaction state machine. The source comes from the
 [Arch release archive](https://sources.archlinux.org/other/pacman/pacman-3.5.4.tar.gz).
 Use trusted ustar packages (raw or gzip) and a small private database.
-Install required packages locally before their dependents. There is no
+Install by name with `-S` from a local [offline repository](#offline-repository)
+or give `-U` one archive with dependencies already installed. There is no
 network sync, signature check, xz or zstd support, or compatibility with
-current Arch repository binaries. The guest and kernel
-share privileges. A package can contain executable code.
+current Arch repository binaries. The guest and kernel share privileges.
+A package can contain executable code.
 
 ## Start a session
 
@@ -143,6 +144,81 @@ and no missing members before removal. The `wc` result should match the
 size of `build/xostools-1.0-1-i386.pkg.tar.gz` in bytes. Removing the package
 leaves the transferred archive in place.
 
+### Offline repository
+
+Use `pacman -Sl` to see the packages under `/ram/repo`. `-Slq` prints
+only names. The full listing marks an exact local version as `[installed]`
+and another installed version as `[installed: VERSION]`. The equivalent
+long options are `--sync --list` and `--sync --list --quiet`.
+
+For a reproducible example, start with the current resident pacman and
+unused inbox names. Close the serial terminal before sending the archives.
+The first contains a text file. The second contains a static Linux i386
+executable that needs the text file.
+
+```powershell
+python -B scripts/pacman_demo.py --motd
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_motd_data.elf -Arguments put
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_motd_gzip.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+On the board, create a fresh directory and copy both inputs into it.
+The shell's `cp` refuses to overwrite an existing destination. Package
+names come from `.PKGINFO`, independent of the archive's filename.
+
+```text
+mkdir /ram/repo
+cp /ram/local.pkg.tar.gz /ram/repo/app.pkg.tar.gz
+cp /ram/local.pkg.tar /ram/repo/data.pkg.tar
+pacman -Sl
+pacman -S --noconfirm motd
+pacman -Sl
+pacman -T motd motd-data>=1.9
+linux /ram/bin/motd
+```
+
+The first install prints `installed motd-data 1.10-1` and then
+`installed motd 1.0-1`. The program prints `Welcome to XilianOS, Cyrene!`.
+On the HD kernel, you can also launch it from the
+[Apps menu](desktop.md#finding-and-launching-applications). Open `gui`,
+press F9 and then F11, search for `motd` and check the path before F10.
+
+```text
+pacman -R --noconfirm motd
+pacman -R --noconfirm motd-data
+```
+
+Removal leaves the input archives in place. To run an isolated test
+without using the inbox names or replacing an old resident client, run this command from PowerShell.
+
+```powershell
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
+```
+
+#### What the offline client accepts
+
+- The repository is a single directory named `repo` under the selected
+  root. The client recognizes `.pkg.tar` and `.pkg.tar.gz`. Other suffixes
+  are ignored. Archive names must start with an ASCII letter or digit
+  and use letters, digits, `_`, `.`, `+` or `-`, up to 63 bytes including
+  the suffix. Links and nested repositories are unsupported.
+- The client scans at most eight archives and requires one version per
+  package name. All candidates must pass archive validation before the
+  client lists or installs any of them. The guest keeps the checked
+  payloads in memory. It never runs a host package manager.
+- `-S --noconfirm NAME` requests one new package. The client prefers
+  installed packages that satisfy a requirement, then follows missing
+  requirements in the directory. It rejects cycles, version conflicts
+  and duplicate file ownership before writing. Shared dependencies are
+  installed once. Use `-U` separately for upgrades.
+- The client acquires one local database lock for the entire install.
+  It publishes success messages only after every package commits. If a
+  write fails, it attempts to undo fresh installs in reverse order.
+  Previously installed providers are left alone. RAMFS must have space
+  for the archives, installed files, lock and database records. There is
+  no remote index, `-Sy`, system upgrade or signature verification.
+
 ### Checking local dependencies
 
 This example packages the welcome text separately from the [Linux i386
@@ -184,8 +260,8 @@ or `>=`, with no spaces. Examples include `depend = libfoo` and
 compared only when both versions specify it. Use up to eight distinct
 names. Each name and version is limited to 23 bytes. Self dependencies,
 duplicate names, epochs, library sonames, virtual providers and optional
-dependencies are unsupported. There is no repository solver or automatic
-download. Each `-U` still installs one package.
+dependencies are unsupported. Each `-U` handles one package. Only `-S`
+automatically adds missing packages from the offline directory.
 
 The local database stores the dependency list in `%DEPENDS%`. A mutation
 validates the installed descriptions before changing package files.
@@ -264,8 +340,8 @@ dependencies first. There is no automatic multi-package upgrade.
   digit and can also contain `_`, `.`, `+` and `-`. The version has one
   hyphen before a numeric release. Name and version are each limited to
   23 bytes, and the relative payload path to 31 bytes.
-- Both operations require `--noconfirm` and exactly one target. `-U` accepts
-  fresh installs and strictly newer versions. A reinstall or downgrade
+- Install, upgrade and removal require `--noconfirm` and one explicit
+  target. `-U` accepts fresh installs and strictly newer versions. A reinstall or downgrade
   reports `duplicate target`. Install scripts, links and unmanaged file
   collisions are refused. The `pacman` package and
   `bin/pacman` path are reserved. Running an installed program requires a
@@ -368,9 +444,14 @@ dependency strings. Existing dependency-free records keep their format.
 The [transaction selection](../ports/pacman/trans_port.py) retains the
 upstream lock, initialization, target lists, `alpm_add_pkg` version
 comparison via `_alpm_pkg_compare_versions`, prepare, commit and release.
-The [local adapter](../ports/pacman/transaction.c) handles one archive and
-its install, upgrade and removal checks in place of the full repository
-solver and libarchive. The [database adapter](../ports/pacman/dbops_port.py)
+The [frontend selection](../ports/pacman/frontend_port.py) keeps the
+`sync.c` listing, installed markers and `sync_trans` control flow. The
+[offline resolver](../ports/pacman/repository.c) uses `alpm_pkg_load`,
+`alpm_find_satisfier` and `alpm_add_pkg` to build a dependency-first target
+list from the directory. The [local adapter](../ports/pacman/transaction.c)
+checks all target paths and implements installation, upgrade, removal
+and rollback. This build omits remote sync databases and libarchive.
+The [database adapter](../ports/pacman/dbops_port.py)
 selects the 3.5.4 database directory and record writers. The
 [record checks](../ports/pacman/dbops.h) restrict deletion to the two
 verified records. The host never runs an installation on behalf of the FPGA.
@@ -396,6 +477,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_dbops_
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_max_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrade_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
@@ -403,6 +485,7 @@ python -B tests/pacman_transaction.py
 python -B tests/pacman_tools.py
 python -B tests/pacman_deps.py
 python -B tests/pacman_upgrade.py
+python -B tests/pacman_sync.py
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
@@ -411,6 +494,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Tools -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Dependencies
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
 ```
 
 The `-Resident` check uses the shell command and absolute ELF path with
@@ -462,6 +546,16 @@ injects a short write and ENOSPC in either the last payload or the new
 database file list. It compares restored bytes, modes and link counts,
 checks that the lock is gone, then upgrades and removes the same package
 with the unmodified client.
+
+`-Sync` tests the missing-provider case, installs a two-package set by name,
+verifies the installed markers and payloads, runs the installed i386
+program and removes both temporary trees. The [kernel test](../tests/pacman_sync.py)
+also exhausts RAMFS nodes during the second package's database write and
+checks rollback, successful retry and reuse of an installed dependency.
+Pass a current HD kernel path and `--desktop` to test launching the newly
+installed ELF from Apps through `int 0x80`. The [WSL tests](../tests/pacman_sync_wsl.py)
+include an eight-level chain, invalid archives, conflicts and a late short
+write. Filesystem events show the order of writes and rollback.
 
 ## Version comparison utility
 

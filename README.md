@@ -33,7 +33,7 @@ prompt. System shows whether the executable is present. The
 a Linux i386 program with `-U`, invokes its uname syscall and removes it
 with `-R`. Use ustar packages, either raw or gzip-compressed.
 Run `pacman -Qk machine` before removal to check for missing files. The
-database is separate from XPM. There is no repository sync, signature
+database is separate from XPM. There is no network sync, signature
 verification or support for current Arch Linux binary packages.
 
 To install four Linux programs in one transaction, build the
@@ -45,8 +45,16 @@ installed files before removing any of them.
 The [dependency example](docs/pacman.md#checking-local-dependencies) pairs a
 Linux i386 `motd` program with its welcome text. Use `pacman -T motd-data>=1.9`
 at the XilianOS prompt to check the installed version. Each package can
-declare up to eight direct dependencies. Install them locally first.
+declare up to eight direct dependencies. Install them before using `-U`.
 Pacman refuses to remove a package that another installed one needs.
+
+For a fresh installation by name, place trusted packages in the
+[offline repository](docs/pacman.md#offline-repository) at `/ram/repo`.
+`pacman -Sl` lists its contents. `pacman -S --noconfirm motd` installs
+the missing `motd-data` dependency and the program in one transaction.
+The i386 guest resolves versions, checks all paths and rolls back earlier
+members if a later install fails. The repository holds up to eight archives,
+one per package name.
 
 To [upgrade a local package](docs/pacman.md#upgrading-a-local-package),
 use `pacman -U --noconfirm` with a newer archive of the same name. The
@@ -73,6 +81,12 @@ Maximized Files shows eight rows with sizes and previews two pages side by side.
 To [read and take notes side by side](docs/desktop.md#working-side-by-side),
 press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.
 Only one app accepts input at a time. The other shows its last view.
+
+Press F9 to open the [application launcher](docs/desktop.md#finding-and-launching-applications).
+F11 filters built-in apps and executables in `/ram/bin`. Select `motd`,
+check its path, then press F10 to run it or Esc to cancel. External programs
+run without arguments and return to the shell. Type `gui` to reopen the desktop.
+
 In the wide USB viewer, drag a title bar, click a file or scroll the preview.
 For a board already running the desktop, run the following in an interactive
 PowerShell terminal to see C2 video RAM or the wide desktop's drawing buffer on the computer.

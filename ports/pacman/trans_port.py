@@ -54,7 +54,10 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (84, 84), "pm_errno = 0;", (87, 87),
            "if(pm_errno) return(-1);",
            "if(cmp <= 0) RET_ERR(PM_ERR_TRANS_DUP_TARGET, -1);", "}",
-           (106, 110), "if(!trans->add) RET_ERR(PM_ERR_MEMORY, -1);", (112, 113))
+           (106, 110),
+           # A failed later append leaves the original non-empty list intact.
+           "if(!trans->add || alpm_list_last(trans->add)->data != pkg) RET_ERR(PM_ERR_MEMORY, -1);",
+           (112, 113))
     select("remove", (1, 70), "trans->remove = alpm_list_add(trans->remove, pkg);",
            "if(!trans->remove) RET_ERR(PM_ERR_MEMORY, -1);", (72, 73))
     select("be_package", (1, 27), (32, 37),

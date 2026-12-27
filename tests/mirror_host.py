@@ -15,9 +15,9 @@ from mirror import Viewer, key_name, simpledialog, wide_key
 
 
 def check_actions(viewer, desktop, legacy):
-    for key in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"):
+    for key in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11"):
         assert key_name(key) == key
-    assert key_name("F9") is None
+    assert key_name("F12") is None
     for page, edges in (
         ("Home Files", (90, 158, 182, 206, 230)),
         ("Home Notes", (90, 114, 182, 206, 230)),
@@ -376,6 +376,64 @@ def check_snap(viewer):
         assert out.getvalue() == "F7\nF8\nF6\nUpArrow\nROW 8\nF2\nF1\nF8\n"
 
 
+def check_apps(viewer, desktop):
+    status = "UI GUI Apps 4/6 [HD]"
+    confirm = "UI GUI Confirm test-app [HD]"
+    assert wide_key("UI GUI System @max [HD]", 18, 6) == "F9"
+    for i in range(4):
+        y = 61+18*i
+        assert wide_key(status, 31, y) == wide_key(status, 194, y+16) == f"PICK {i+1}"
+        assert wide_key(status, 31, y+17) is None
+        assert wide_key(status.replace("4/6", "6/6"), 40, y) == (f"PICK {i+1}" if i < 2 else None)
+        assert wide_key(status.replace("4/6", "0/0"), 40, y) is None
+    assert wide_key(status, 31, 40) == wide_key(status, 194, 55) == "F11"
+    assert wide_key(status, 202, 40) == wide_key(status, 287, 55) == "FIND"
+    assert wide_key(status, 235, 27) == wide_key(confirm, 48, 99) == "Escape"
+    assert wide_key(confirm, 201, 99) == wide_key(confirm, 271, 116) == "F10"
+    for x, y in ((200, 99), (272, 99), (201, 98), (201, 117), (310, 165), (65, 65)):
+        assert wide_key(confirm, x, y) is None
+    for page in ("Apps 0/1", "Apps 5/4", "Apps 4/68", "Confirm ../id", "Confirm id -u"):
+        assert wide_key(f"UI GUI {page} [HD]", 220, 7) is None
+    original = simpledialog.askstring
+    try:
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            unit = 3*scale
+            line = desktop.replace("Home Files", "Apps 4/6")
+            review = desktop.replace("Home Files", "Confirm test-app")
+
+            def point(x, y):
+                return SimpleNamespace(x=x*unit, y=y*unit, x_root=viewer.panel.winfo_rootx()+x*unit,
+                                       y_root=viewer.panel.winfo_rooty()+y*unit, num=0, delta=-120)
+
+            out = StringIO()
+            with redirect_stdout(out):
+                viewer.draw(desktop)
+                viewer.send("F10")
+                viewer.send("F11")
+                viewer.key(SimpleNamespace(keysym="F9"))
+                viewer.draw(line)
+                for invalid in (None, "bad name", "x\ny", "x"*23, "../id"):
+                    simpledialog.askstring = lambda *a, **kw: invalid
+                    viewer.click(point(45, 48))
+                    assert not viewer.busy
+                simpledialog.askstring = lambda *a, **kw: "test-app"
+                viewer.send("F11")
+                viewer.draw(line)
+                viewer.wheel(point(120, 78))
+                viewer.draw(line)
+                viewer.click(point(49, 123))
+                viewer.draw(review)
+                viewer.double_click(point(49, 123))
+                viewer.wheel(point(120, 80))
+                assert not viewer.busy and not viewer.drag
+                viewer.click(point(250, 105))
+                viewer.click(point(250, 105))
+            assert out.getvalue() == "F9\nFIND test-app\nDownArrow\nPICK 4\nF10\n"
+    finally:
+        simpledialog.askstring = original
+
+
 def run(root, hardware):
     viewer = Viewer(root, hardware)
     scan = viewer.scan
@@ -420,6 +478,7 @@ def run(root, hardware):
     check_windows(viewer, desktop, frame)
     check_maximized(viewer, desktop)
     check_snap(viewer)
+    check_apps(viewer, desktop)
     out = StringIO()
     with redirect_stdout(out):
         viewer.scale = 1

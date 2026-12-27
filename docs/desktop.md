@@ -48,6 +48,9 @@ and accepts the shell commands below.
 | F5 | `ui switch` | Open the wide task switcher or advance to the next card |
 | F6 | `ui maximize` | Maximize the active HD window or restore its original position |
 | F7 / F8 | `ui snap left` / `ui snap right` | Tile the active HD window on the left or right. Repeat to restore it. |
+| F9 | `ui apps` | Open or dismiss the HD application launcher |
+| F11 | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
+| F10 | `ui launch` | Run the program shown on the confirmation card and return to the shell |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
@@ -113,6 +116,43 @@ for Files, with the corresponding name for Notes or System. Row clicks,
 drag commands, refresh and navigation keys cannot change the hidden view.
 Tab restores the window in text mode. Selecting a different app switches
 tasks directly. F4 leaves the launcher, TUI and smaller GUI unchanged.
+
+### Finding and launching applications
+
+Press **F9** or click **XilianOS** in the top bar. The HD launcher lists
+Files, Notes, System and eligible programs in `/ram/bin`. Use the arrows,
+WASD or the mouse wheel to move through four results per page. Press
+**F11** or click the search field to filter by part of a name. Matching
+ignores ASCII letter case. Submit a blank search or click **Clear** to
+see all results again. **R** refreshes the list.
+
+| Applications | Review before running |
+| --- | --- |
+| ![HD launcher showing motd installed by pacman](display/applications.png) | ![Confirmation card showing /ram/bin/motd](display/confirm-launch.png) |
+
+Press Enter or click a row to open a built-in app or review an executable.
+The confirmation card shows the absolute path. **Escape** returns to the
+list. Press Escape again to restore the previous desktop. Repeated Enter
+presses or row clicks cannot run a binary.
+
+Only choose **F10** or **Run** for a program you trust. The kernel leaves
+the desktop, uses its Linux i386 ELF loader and returns program output to
+the console. Type `gui` at the shell to start a new desktop session. The
+launcher passes no arguments. Use the shell for commands such as
+`linux /ram/bin/pacman -Q`.
+
+To reproduce the review in line mode with `motd` already installed, enter
+`ui apps`, `ui find motd` and `ui open`. Check for `UI GUI Confirm motd [HD]`
+before entering `ui launch`. Use `ui back` to cancel. The pointer command
+`ui pick N` selects a visible row from 1 to 4 on the current page.
+
+The launcher reads only the top level of `/ram/bin`. It includes regular
+files with the owner execute bit and names of 1 to 22 ASCII letters,
+digits or characters from `._+-`. Search text uses the same limits.
+The kernel rechecks eligibility on confirmation. The loader checks the
+ELF itself. No package is installed by opening or refreshing this list.
+The launcher requires an updated HD kernel. Other views keep their usual
+shortcuts.
 
 ### Switching tasks
 
@@ -300,10 +340,10 @@ pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/desktop_i386.py build/XilianOS.bin
 ```
 
-To export the task switcher, maximized Files and split view at USB viewer size,
-supply the path of the hardware checkout. This optional step uses Python
-with Tk and saves `task-switcher.png`, `maximized-files.png` and
-`snapped-windows.png` in a new directory under `build/`.
+To export the desktop previews at USB viewer size, supply the path of the
+hardware checkout. This optional step uses Python with Tk and saves
+`task-switcher.png`, `maximized-files.png`, `snapped-windows.png`,
+`applications.png` and `confirm-launch.png` in a new directory under `build/`.
 
 ```powershell
 python -B tests/desktop_i386.py build/XilianOS.bin --preview C:/Tools/x86_cpu_from_scratch
@@ -320,6 +360,18 @@ recall. The maximize tests cover restoring a moved window, paired preview
 pages, opening the eighth entry and crossing into a short final page.
 The split view tests compare the two halves across focus changes and
 check swapping, selection updates and restoration after displacement.
+The launcher test stages three Linux ELF fixtures with XPM in the emulated
+guest. It verifies filtering, cancellation and an explicit launch of
+`/ram/bin/id` through `int 0x80`, including its output and exit status.
+The launcher screenshots on this page come from a separate Unicorn test
+with `motd` installed by [pacman](pacman.md). To regenerate them, build
+the pacman bootstrap and both `motd` package fixtures, then run the
+[offline sync test](../tests/pacman_sync.py) with the desktop enabled.
+
+```powershell
+python -B tests/pacman_sync.py build/XilianOS.bin --desktop --preview C:/Tools/x86_cpu_from_scratch
+```
+
 The model covers software-visible port behavior only.
 
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual
