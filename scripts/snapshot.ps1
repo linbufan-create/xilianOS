@@ -1,6 +1,7 @@
 # Decode exactly one checksum-protected XOSRAM1 reply from the C2 kernel.
-function ConvertFrom-XosSnapshot([string[]]$Lines, [ValidateSet('P','T')][string]$Tag) {
-  $rows = if ($Tag -ceq 'P') { 120 } else { 30 }
+function ConvertFrom-XosSnapshot([string[]]$Lines, [ValidateSet('P','T','W',IgnoreCase=$false)][string]$Tag) {
+  # Each plane has 160 bytes per row, including two 4-bit pixels per byte for W.
+  $rows = @{ T = 30; P = 120; W = 180 }[$Tag]
   if ($Lines.Count -ne $rows + 2 -or $Lines[0] -cne "XOSRAM1 $Tag") {
     throw 'Missing or incomplete C2 readback. Check screen info and initialize the selected plane.'
   }

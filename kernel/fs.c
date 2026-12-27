@@ -133,10 +133,11 @@ void fat_probe(void) { mount_card(1); }
 
 #if !defined(XOS_HOST_SD) && !defined(XOS_UART_ONLY)
 #include "video.h"
+#define XOS_HD_BOOT
 #include "../boot/load_sd.h"
 void fs_sdboot(void) {
   // Only called at an idle prompt. Preserve the shell on read or CRC failure.
-  if (!load_sd()) return;
+  if (!(video_wide() ? load_sd_hd() : load_sd())) return;
   video_shutdown();
   start_sd();
 }

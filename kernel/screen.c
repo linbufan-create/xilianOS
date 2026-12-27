@@ -102,14 +102,6 @@ static int draw(int check) {
   return ok;
 }
 
-// Emit only sampled RAM bytes, never the software shadow. ASCII hex keeps
-// both frame types clear of the USB protocol's record separator.
-static void send_byte(uint8_t value) {
-  static const char digits[] = "0123456789ABCDEF";
-  tn20_putc(digits[value >> 4]);
-  tn20_putc(digits[value & 15]);
-}
-
 static void snapshot(int pixels) {
   if (video_type() != VIDEO_DIRECT) {
     con_puts("Readback requires video C2\r\n");
@@ -135,19 +127,7 @@ static void snapshot(int pixels) {
       }
     }
   }
-  tn20_puts(pixels ? "XOSRAM1 P\r\n" : "XOSRAM1 T\r\n");
-  uint32_t sum = 0;
-  for (unsigned i = 0; i < n; ++i) {
-    sum = sum * 33u + buf[i];
-    send_byte(buf[i]);
-    if (i % 160 == 159) tn20_puts("\r\n");
-  }
-  tn20_puts("END ");
-  send_byte(sum >> 24);
-  send_byte(sum >> 16);
-  send_byte(sum >> 8);
-  send_byte(sum);
-  tn20_puts("\r\n");
+  video_snapshot(pixels ? 'P' : 'T', buf, n);
 }
 
 int screen_command(const char *line) {

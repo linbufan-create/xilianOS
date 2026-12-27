@@ -1,14 +1,16 @@
-# Read a plane of C2 video RAM through a running XilianOS shell.
+# Read C2 video RAM or the packed wide desktop shadow from a running kernel.
 # Optional replay uses the hardware repository's own RTL scanout.
 param([Parameter(Mandatory)][string]$Port,
-      [ValidateSet('Text','Pixels')][string]$Plane = 'Text',
+      [ValidateSet('Text','Pixels','Wide')][string]$Plane = 'Text',
       [switch]$Demo, [switch]$Render,
       [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pixels = $Plane -eq 'Pixels'
-$tag = if ($pixels) { 'P' } else { 'T' }
-$cmd = if ($pixels) { 'fb dump' } else { 'screen dump' }
+$wide = $Plane -eq 'Wide'
+if ($Demo -and $wide) { throw 'Select the wide GUI before capturing it without -Demo' }
+$tag = if ($wide) { 'W' } elseif ($pixels) { 'P' } else { 'T' }
+$cmd = if ($wide) { 'ui dump' } elseif ($pixels) { 'fb dump' } else { 'screen dump' }
 $commands = @()
 if ($Demo) {
   if ($pixels) { $commands += 'run :fb' } else { $commands += 'screen demo' }
@@ -29,10 +31,12 @@ $bin = Join-Path $out "$Plane.bin"
 [IO.File]::WriteAllBytes($bin, $bytes)
 Write-Output $bin
 if ($Render) {
-  $run = Join-Path $Hardware 'scripts/run_video.ps1'
+  $script = if ($wide) { 'scripts/run_video_wide.ps1' } else { 'scripts/run_video.ps1' }
+  $expected = if ($wide) { '*scanout-wide.ppm' } else { '*scanout.ppm' }
+  $run = Join-Path $Hardware $script
   $result = @(& pwsh -NoProfile -File $run -Snapshot $bin)
   $result | Set-Content -Encoding utf8 -LiteralPath "$out/replay.log"
-  if ($LASTEXITCODE -or $result[-1] -notlike '*scanout.ppm') {
+  if ($LASTEXITCODE -or $result[-1] -notlike $expected) {
     throw "RTL replay failed. See $out/replay.log"
   }
   $png = Join-Path $out "$Plane.png"

@@ -21,7 +21,7 @@ if ($Idt) { $Int80 = $true }
 $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
              "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
-             "$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c",
+             "$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/wide.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c",
              "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/tests/fixture.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources

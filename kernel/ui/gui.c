@@ -125,6 +125,7 @@ static int item(const struct desktop *d, unsigned i) {
 }
 
 int ui_gui_move(const struct desktop *d, unsigned old) {
+  if (video_wide_showing()) return ui_wide_move(d, old);
   if (!video_showing()) return 0;
   if (d->page == HOME || d->page == VOLUMES)
     return item(d,old) && item(d,d->page == HOME ? d->home : d->volume);
@@ -168,6 +169,7 @@ static void document(const struct desktop *d) {
 
 int ui_gui(const struct desktop *d) {
   video_cursor(0);
+  if (video_wide()) return ui_wide(d);
   px_sky();
   top();
   if (d->page == HOME) dock(d);

@@ -2,7 +2,7 @@
 # Reconfiguration discards the live SDRAM session. This script never programs Flash.
 param(
   [Parameter(Mandatory)][string]$Port,
-  [ValidateSet('Auto','Recovery','SD','UART')][string]$Source = 'Auto',
+  [ValidateSet('Auto','Recovery','DesktopB','SD','UART')][string]$Source = 'Auto',
   [switch]$Reconfigure,
   [string]$Programmer,
   [ValidateRange(5,600)][int]$TimeoutSeconds = 60
@@ -19,7 +19,7 @@ if ($Reconfigure -and !$Programmer) {
     }
   }
 }
-$key = @{Auto=''; Recovery='A'; SD='S'; UART='U'}[$Source]
+$key = @{Auto=''; Recovery='A'; DesktopB='B'; SD='S'; UART='U'}[$Source]
 $uart = [IO.Ports.SerialPort]::new($Port,562500,'None',8,'One')
 try {
   $uart.Open()
@@ -51,6 +51,7 @@ try {
   Write-Output $reply
   if (!$seen) { throw 'Did not see the paired boot banner' }
   $success = switch ($Source) {
+    'DesktopB' { $reply.Contains('SPI B XOS1 CRC OK') -and $reply.Contains('xos> ') }
     'Recovery' { $reply.Contains('SPI A XOS1 CRC OK') -and $reply.Contains('xos> ') }
     'SD'       { $reply.Contains('XOS SD BOOT') -and $reply.Contains('xos> ') }
     'UART'     { $reply.Contains('XL32 READY') }

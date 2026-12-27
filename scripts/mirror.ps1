@@ -34,17 +34,25 @@ function Start-XosMirror([string]$HardwareRoot) {
   }
 }
 
-function Read-XosMirror([Diagnostics.Process]$Viewer, [string]$Status) {
+function Get-XosMirrorFrame([string]$Status) {
   # Refresh outside a directory can return the usage message. Query the
   # actual mode before deciding which video plane to fetch.
   if ($Status -cnotmatch '^UI (Menu|TUI|GUI) ') { $Status = Invoke-XosCommand 'ui status' }
-  if ($Status -cnotmatch '^UI (Menu|TUI|GUI) [ -~]+$') { throw "Unexpected view: $Status" }
-  $pixels = $Status.StartsWith('UI GUI ')
-  $tag = if ($pixels) { 'P' } else { 'T' }
-  $cmd = if ($pixels) { 'fb dump' } else { 'screen dump' }
+  if ($Status -cnotmatch '^UI (Menu|TUI|GUI) [ -~]+\z') { throw "Unexpected view: $Status" }
+  if ($Status -cmatch '^UI GUI .+ \[HD\]\z') {
+    $tag, $cmd = 'W', 'ui dump'
+  } elseif ($Status.StartsWith('UI GUI ')) {
+    $tag, $cmd = 'P', 'fb dump'
+  } else {
+    $tag, $cmd = 'T', 'screen dump'
+  }
   $dump = Invoke-XosCommand $cmd
   $bytes = ConvertFrom-XosSnapshot ($dump -split "\r\n") $tag
-  $Viewer.StandardInput.WriteLine("$tag $([Convert]::ToBase64String($bytes)) $Status")
+  return "$tag $([Convert]::ToBase64String($bytes)) $Status"
+}
+
+function Read-XosMirror([Diagnostics.Process]$Viewer, [string]$Status) {
+  $Viewer.StandardInput.WriteLine((Get-XosMirrorFrame $Status))
   $Viewer.StandardInput.Flush()
   $key = $Viewer.StandardOutput.ReadLine()
   if (!$key) { throw 'The mirror closed before sending a response.' }

@@ -21,7 +21,7 @@ void px_dot(int x, int y, unsigned c) {
   if ((unsigned)x < FB_WIDTH && (unsigned)y < FB_HEIGHT) canvas[y * FB_WIDTH + x] = c;
 }
 
-static const uint8_t glyphs[95][5] = {
+const uint8_t px_glyphs[95][5] = {
   {0,0,0,0,0},{0,0,95,0,0},{0,7,0,7,0},{20,127,20,127,20},
   {36,42,127,42,18},{35,19,8,100,98},{54,73,85,34,80},{0,0,7,0,0},
   {0,28,34,65,0},{0,65,34,28,0},{20,8,62,8,20},{8,8,62,8,8},
@@ -57,7 +57,7 @@ void px_text(int x, int y, unsigned c, const char *s, unsigned limit) {
   while (*s && limit-- && x < FB_WIDTH) {
     unsigned ch = (unsigned char)*s++;
     if (ch < 32 || ch > 126) ch = '?';
-    const uint8_t *g = glyphs[ch-32];
+    const uint8_t *g = px_glyphs[ch-32];
     for (int i = 0; i < 5; ++i) {
       unsigned bits = g[i];
       for (int j = 0; bits; ++j, bits >>= 1)

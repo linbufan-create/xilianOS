@@ -30,6 +30,8 @@ function Read-XosLine([string]$Label) {
   return $text
 }
 function Invoke-XosCommand([string]$Line) {
+  # Reading and checking a full SD image can take longer than an interactive command.
+  $uart.ReadTimeout = if ($Line -ceq 'sdboot') { 120000 } else { 15000 }
   # The XL33 loader enables a 16-byte FIFO. Fit one key command plus
   # its terminator in one burst. Longer lines keep the conservative pacing.
   if ($Line.StartsWith('ui ') -and $Line.Length -lt 16) {

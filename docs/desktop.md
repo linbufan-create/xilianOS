@@ -69,6 +69,48 @@ compressed kernel and loader in the C2 pROM. Use `-ShellOnly` when testing
 that kernel with `boot.ps1 -Attach -Test`. Its existing console and framebuffer
 commands work independently of the desktop.
 
+## Wide desktop
+
+Select GUI as usual. If [Xilian-32](https://github.com/linbufan-create/xilian32/blob/feat/hd-scanout/docs/video.md)
+reports both 1080p30 and the optional wide plane, the
+[renderer](../kernel/ui/wide.c) shows a top bar, a launcher, and a single
+foreground window over the sunset landscape. The status ends in `[HD]`.
+The dock selects Files, Notes, System or Shell. Tab preserves the current
+selection across graphical and text modes. F1, F2 and F3 open Files, Notes
+and System directly. The equivalent commands are `ui files`, `ui notes`
+and `ui system`. The USB mirror accepts clicks on the dock, Tab and Esc.
+The FPGA does not need a mouse controller. There is no window compositor,
+concurrent application execution or Linux kernel.
+
+| Welcome | Files with host test entries |
+| --- | --- |
+| ![Welcome screen](display/cyrene-wide.png) | ![Files](display/cyrene-wide-files.png) |
+
+The desktop uses 28,800 bytes for 320x180 pixels with a fixed 16-color
+palette. Each byte holds the left index in the high nibble. The hardware
+repeats each logical pixel 6x6 for 1920x1080 output at 30 Hz. Applications
+retain the original 160x120 RGB332 `/dev/fb0` ABI. Moving within a list or
+the dock transfers just the changed rectangles. The single video buffer
+can tear on live updates.
+
+The pictures above use [RTL replay](https://github.com/linbufan-create/xilian32/blob/feat/hd-scanout/scripts/run_video_wide.ps1)
+of the packed bytes captured by the host's simulated I/O ports. The same
+Home frame was compared byte for byte with the board kernel's drawing
+buffer. These checks cannot detect a bad cable, physical link or display.
+The wide plane has no FPGA RAM read port. `ui dump` returns this software
+buffer only while the HD desktop is active. T and P still sample C2 RAM.
+
+See [HD boot](hd_boot.md) for the required builds and recovery keys.
+To reproduce the offline previews, choose a new output directory and use
+the adjacent hardware checkout. To capture a live wide desktop use the
+last command with the actual UART port.
+
+```powershell
+pwsh -NoProfile -File tests/ui.ps1 -WideOut build/preview
+pwsh -NoProfile -File ../x86_cpu_from_scratch/scripts/run_video_wide.ps1 -Snapshot build/preview/home.bin
+pwsh -NoProfile -File scripts/capture.ps1 -Plane Wide -Render -Port COM4
+```
+
 ## USB display without a monitor
 
 In an interactive PowerShell 7 terminal at the OS checkout, attach to a
@@ -83,8 +125,8 @@ same [snapshot checksum](../scripts/snapshot.ps1) as the capture tool.
 The [viewer](../scripts/mirror.py) needs local Python 3 with Tk and the
 matching Xilian-32 checkout for the C2 font and palette. Set `-Hardware`
 if the checkout is outside `C:\Tools\x86_cpu_from_scratch`. No network
-listener or extra Python packages are used. The window displays a single
-720x480 scanout with the cursor hidden. It reads the active plane on entry
+listener or extra Python packages are used. The window displays C2 at 720x480 with the cursor hidden or the wide
+plane at 960x540, with optional 2x enlargement on larger desktops. It reads the active plane on entry
 and after each action. The board draws every frame.
 
 Click inside the window to use the keyboard. Use the on-screen shortcuts or
@@ -104,6 +146,9 @@ pwsh -NoProfile -File tests/ui.ps1
 pwsh -NoProfile -File tests/ui_board.ps1 -Port COM4 -CheckSD -CheckPixels
 pwsh -NoProfile -File tests/mirror.ps1
 pwsh -NoProfile -File tests/mirror.ps1 -Port COM4
+# On a board running the HD desktop kernel and wide bitstream
+pwsh -NoProfile -File tests/ui_board.ps1 -Port COM4 -Wide -CheckPixels
+pwsh -NoProfile -File tests/mirror.ps1 -Port COM4 -Wide
 ```
 
 The host test uses simulated ports. The second command expects a running

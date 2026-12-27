@@ -1,12 +1,12 @@
 # Test snapshot validation and Tk locally. A supplied port also runs the real desktop.
-param([string]$Port, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
+param([string]$Port, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [switch]$Wide)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-. "$root/scripts/snapshot.ps1"
+. "$root/scripts/mirror.ps1"
 
-function Assert-RejectedSnapshot([string[]]$Lines) {
+function Assert-RejectedSnapshot([string[]]$Lines, [string]$Tag = 'T') {
   try {
-    $null = ConvertFrom-XosSnapshot $Lines T
+    $null = ConvertFrom-XosSnapshot $Lines $Tag
   } catch {
     if ($_.Exception.Message -match '^(Missing|Malformed|Snapshot checksum)') { return }
     throw
@@ -22,7 +22,42 @@ foreach ($pair in @(@(0,'XOSRAM1 P'),@(3,''),@(4,'F'*319),@(5,'Z'*320),@(31,'END
   $bad[$pair[0]] = $pair[1]
   Assert-RejectedSnapshot $bad
 }
-$ref = @(& python -B "$PSScriptRoot/mirror_host.py" $Hardware)
+$packed = @('XOSRAM1 W') + (@('0' * 320) * 179) + @('0' * 316 + '1234') + @('END 00000286')
+$decoded = ConvertFrom-XosSnapshot $packed W
+if ($decoded.Length -ne 28800 -or $decoded[-2] -ne 18 -or $decoded[-1] -ne 52) {
+  throw 'Invalid W buffer'
+}
+Assert-RejectedSnapshot $packed[0..180] W
+Assert-RejectedSnapshot ($packed + @('END 00000286')) W
+Assert-RejectedSnapshot $packed P
+foreach ($pair in @(@(0,'XOSRAM1 P'),@(1,'0'*319),@(180,'0'*320),@(181,'END 00000000'))) {
+  $bad = $packed.Clone()
+  $bad[$pair[0]] = $pair[1]
+  Assert-RejectedSnapshot $bad W
+}
+
+# Stand in for the shell, exercising the bridge without opening a serial port.
+function Invoke-XosCommand([string]$Line) {
+  if ($Line -ceq 'ui status') { return 'UI GUI Home Files [HD]' }
+  if ($Line -ceq 'ui dump') { return $packed -join "`r`n" }
+  if ($Line -ceq 'fb dump') {
+    return (@('XOSRAM1 P') + (@('0' * 320) * 120) + @('END 00000000')) -join "`r`n"
+  }
+  if ($Line -ceq 'screen dump') { return $blank -join "`r`n" }
+  throw "Unexpected command $Line"
+}
+foreach ($case in @(@('UI GUI Home Files','P',19200),@('UI GUI Home Files [HD]','W',28800),
+                    @('UI GUI Home Files [HD] other','P',19200),@('UI Menu GUI','T',4800),
+                    @('UI TUI Home Files','T',4800),@('Usage','W',28800))) {
+  $tag, $encoded, $status = (Get-XosMirrorFrame $case[0]) -split ' ',3
+  $view = if ($case[0] -ceq 'Usage') { 'UI GUI Home Files [HD]' } else { $case[0] }
+  if ($tag -cne $case[1] -or [Convert]::FromBase64String($encoded).Length -ne $case[2] -or
+      $status -cne $view) {
+    throw "Invalid mirror response for $($case[0])"
+  }
+}
+$opts = @(if ($Wide) { '--wide' })
+$ref = @(& python -B "$PSScriptRoot/mirror_host.py" $Hardware @opts)
 if ($LASTEXITCODE -or $ref.Count -ne 3 -or @($ref -cnotmatch '^[0-9a-f]{64}$').Count) {
   throw 'Mirror host checks failed'
 }
@@ -34,7 +69,8 @@ $off = @('ui exit' | & pwsh -NoProfile -File $boot -Port $Port -Attach)
 if ($LASTEXITCODE -or $off -cnotcontains 'UI Shell') { throw 'Cannot reach shell' }
 $lines = @('1','Tab','Tab','Q','ui status' | & pwsh -NoProfile -File $boot -Port $Port -Attach -Mirror -Hardware $Hardware)
 $states = @($lines -cmatch '^UI ')
-if ($LASTEXITCODE -or ($states -join ',') -cne 'UI Menu TUI,UI TUI Home Files,UI GUI Home Files,UI TUI Home Files,UI Shell,UI Shell') {
+$gui = if ($Wide) { 'UI GUI Home Files [HD]' } else { 'UI GUI Home Files' }
+if ($LASTEXITCODE -or ($states -join ',') -cne "UI Menu TUI,UI TUI Home Files,$gui,UI TUI Home Files,UI Shell,UI Shell") {
   throw "Unexpected mirror navigation: $lines"
 }
 $actual = @($lines -cmatch '^C2 ')

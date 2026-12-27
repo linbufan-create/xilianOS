@@ -1,5 +1,5 @@
 # Check the live desktop without creating or reading regular files.
-param([Parameter(Mandatory)][string]$Port, [switch]$CheckSD, [switch]$CheckPixels)
+param([Parameter(Mandatory)][string]$Port, [switch]$CheckSD, [switch]$CheckPixels, [switch]$Wide)
 $ErrorActionPreference = 'Stop'
 $boot = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/boot.ps1'
 function Test-DesktopKeys([string]$Mode, [string[]]$Keys, [string[]]$Expected) {
@@ -10,7 +10,8 @@ function Test-DesktopKeys([string]$Mode, [string[]]$Keys, [string[]]$Expected) {
   $status = @($lines -cmatch '^UI ')
   if ($status.Count -ne $Expected.Count) { throw "Unexpected sequence: $status" }
   for ($i = 0; $i -lt $status.Count; $i++) {
-    if ($status[$i] -cnotmatch ('^' + $Expected[$i] + '$')) {
+    $suffix = if ($Wide -and $Expected[$i].StartsWith('UI GUI ')) { ' \[HD\]' } else { '' }
+    if ($status[$i] -cnotmatch ('^' + $Expected[$i] + $suffix + '$')) {
       throw "Step $i expected $($Expected[$i]), got $($status[$i])"
     }
     Write-Output $status[$i]
@@ -50,15 +51,18 @@ if ($CheckPixels) {
   $capture = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/capture.ps1'
   function Get-FrameHash([string[]]$Commands) {
     $reply = @($Commands | & pwsh -NoProfile -File $boot -Port $Port -Attach)
-    if ($LASTEXITCODE -or $reply[-1] -cne 'UI GUI Home Files') { throw "Unexpected view: $reply" }
-    $frame = & pwsh -NoProfile -File $capture -Port $Port -Plane Pixels
-    if ($LASTEXITCODE -or (Get-Item $frame).Length -ne 19200) { throw 'Invalid frame' }
+    $expected = if ($Wide) { 'UI GUI Home Files [HD]' } else { 'UI GUI Home Files' }
+    $plane = if ($Wide) { 'Wide' } else { 'Pixels' }
+    $size = if ($Wide) { 28800 } else { 19200 }
+    if ($LASTEXITCODE -or $reply[-1] -cne $expected) { throw "Unexpected view: $reply" }
+    $frame = & pwsh -NoProfile -File $capture -Port $Port -Plane $plane
+    if ($LASTEXITCODE -or (Get-Item $frame).Length -ne $size) { throw 'Invalid frame' }
     return (Get-FileHash -LiteralPath $frame).Hash
   }
   $full = Get-FrameHash @('gui')
   $partial = Get-FrameHash @('ui next','ui prev')
   if ($full -ne $partial) { throw "Pixel mismatch: $full $partial" }
-  Write-Output "Full and incremental C2 frames match $full"
+  Write-Output "Full and incremental frames match $full"
   $off = @('ui exit' | & pwsh -NoProfile -File $boot -Port $Port -Attach)
   if ($LASTEXITCODE -or $off -cnotcontains 'UI Shell') { throw 'UI exit failed' }
 }

@@ -15,12 +15,13 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     DownArrow='next'; RightArrow='next'; S='next'; D='next'
     Enter='open'; Spacebar='open'; Backspace='back'; Escape='back'
     Home='home'; R='refresh'; Q='exit'; Tab='toggle'; T='tui'; G='gui'; M='menu'
+    F1='files'; F2='notes'; F3='system'
     '1'='tui'; '2'='gui'; '3'='exit'
     D1='tui'; D2='gui'; D3='exit'; NumPad1='tui'; NumPad2='gui'; NumPad3='exit'
   }
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host '1 TUI, 2 GUI, 3 or Q shell. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
+  Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
     if ($response -ceq 'UI Shell') { break }

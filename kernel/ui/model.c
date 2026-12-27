@@ -215,6 +215,7 @@ static void status(void) {
     con_puts(number);
   }
   if (d.message) { con_puts(" - "); con_puts(d.message); }
+  if (d.graphical && video_wide_showing()) con_puts(" [HD]");
   con_puts("\r\n");
 }
 
@@ -268,6 +269,11 @@ int ui_command(const char *line, char *note) {
   const char *a = line + 2;
   while (*a == ' ') ++a;
   if (same(a, "status")) { status(); return 1; }
+  if (same(a, "dump")) {
+    if (active && d.graphical && video_wide_showing()) ui_wide_dump();
+    else con_puts("HD desktop inactive\r\n");
+    return 1;
+  }
   if (same(a, "exit")) { leave(); status(); return 1; }
   if (video_type() != VIDEO_DIRECT) { con_puts("UI requires video C2\r\n"); return 1; }
   if (!*a || same(a, "menu")) {
@@ -277,6 +283,11 @@ int ui_command(const char *line, char *note) {
     begin(note);
     if (d.page == CHOOSE) { d.page = HOME; d.graphical = 0; }
     d.graphical = same(a, "toggle") ? !d.graphical : *a == 'g';
+  } else if (same(a, "files") || same(a, "notes") || same(a, "system")) {
+    begin(note);
+    d.page = HOME;
+    d.home = *a == 'f' ? 0 : *a == 'n' ? 1 : 2;
+    open_selection();
   } else if (same(a, "home")) {
     begin(note);
     d.page = HOME;
@@ -303,7 +314,7 @@ int ui_command(const char *line, char *note) {
     d.home = 1;
     notes();
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|prev|next|open|back|refresh|note TEXT|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|files|notes|system|prev|next|open|back|refresh|note TEXT|status|dump|exit\r\n");
     return 1;
   }
   draw();

@@ -13,5 +13,6 @@ void px_dot(int x, int y, unsigned c);
 void px_text(int x, int y, unsigned c, const char *s, unsigned limit);
 void px_icon(int x, int y, unsigned c, unsigned id);
 void px_sky(void);
+extern const uint8_t px_glyphs[95][5];
 extern uint8_t canvas[FB_SIZE];
 #endif

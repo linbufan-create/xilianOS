@@ -6,9 +6,13 @@
 
 [内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
 
-[昔涟主题桌面](docs/desktop.md)在 C2 版开发板上提供 80×30 文字界面、160×120 图形界面和命令行。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。
+[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。
 
-已经启动桌面内核、暂时没接显示器时，在交互式 PowerShell 中运行以下命令，就能用电脑窗口查看实板显存。
+[三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
+
+![昔涟宽屏桌面，内核绘制缓存经 FPGA RTL 回放](docs/display/cyrene-wide.png)
+
+在已运行桌面内核的板子上，可以通过交互式 PowerShell 查看 C2 显存或宽屏桌面的内核绘制缓存。
 
 ```powershell
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Mirror
