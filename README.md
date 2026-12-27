@@ -560,6 +560,15 @@ upload a temporary kernel, then open the console.
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 ```
 
+## Separate SPI NOR kernel slot
+
+The [SPI boot build](docs/spi_boot.md) keeps only the first stage and ROM
+in the FPGA configuration. It reads a raw XOS1 image from 0x400000 in
+external Flash, validates the header and CRC32, then starts the kernel in
+SDRAM. An invalid or missing image falls back to SD and then USB serial.
+Use `sdboot` for a manual SD boot or `halt` for serial recovery. The
+temporary installer accepts a blank slot only.
+
 ## Embedded Flash boot
 
 This build starts the C2 console and the complete kernel directly from the

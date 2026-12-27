@@ -341,6 +341,10 @@ pwsh -NoProfile -File scripts/build.ps1
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 ```
 
+## SPI Flash 独立内核区
+
+[独立内核启动方案](docs/spi_boot.md)将引导程序和串口 ROM 保留在 FPGA 配置中，从外部 Flash 的 `0x400000` 读取 XOS1 镜像。内核上限为 192 KiB，加载前检查地址、长度和 CRC32。读取或校验失败会尝试 SD 卡根目录的 `XOSBOOT.BIN`，两者均失败则返回串口。进入系统后可用 `sdboot` 手动切换到 SD 卡，或用 `halt` 回到串口加载器。临时安装器仅允许写入全空的内核区，不支持擦除或原地更新。
+
 ## 内置内核的 Flash 启动
 
 此配置把 C2 显示控制器、启动程序和压缩内核一起放入 FPGA 配置。上电直接启动内置系统，无需从串口上传，也不依赖 SD 上的启动文件。以下命令只构建文件。写外部 Flash 会替换启动配置，应先保留已核验的旧配置，再用 SRAM 测试同一份新位流。
