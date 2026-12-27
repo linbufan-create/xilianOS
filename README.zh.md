@@ -8,6 +8,15 @@
 
 [离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。没有连接 Arch 软件源，也不读取其软件包格式。
 
+[上游 pacman 移植](docs/pacman.md)独立于 XPM。现在可将 Arch 发布的 `vercmp` 和 libalpm 版本比较代码编译为静态 Linux i386 程序，在运行完整版内核的板子上测试。完整的 `pacman` 命令、软件包安装事务和软件源同步尚不可用。
+
+```powershell
+pwsh -NoProfile -File scripts/build_vercmp.ps1 -Test
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/vercmp.elf -Arguments '1.5-1 1.5-2'
+```
+
+第一条命令需要支持 i386 的 WSL Ubuntu，第二条通过空闲串口运行同一份程序，预期输出 `-1` 并返回 `Exit 0`。
+
 [昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。宽屏界面借鉴 KDE Plasma 的布局，左下角可打开启动菜单，底栏有固定应用按钮和 RAMFS 状态区。串口镜像支持拖动标题栏、点击文件和滚轮翻页。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。

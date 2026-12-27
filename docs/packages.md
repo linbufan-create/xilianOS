@@ -7,6 +7,9 @@ SD write, host upload or FPGA reconfiguration is needed during installation.
 Everything installed this way disappears on a kernel restart. The compressed
 `-ShellOnly` image omits XPM and the catalog.
 
+The [upstream pacman port](pacman.md) builds separate Linux i386 binaries
+from Arch sources. XPM uses its own catalog and does not read Arch databases.
+
 ## Try it
 
 Start in the shell on a fresh kernel. On the desktop press Q.

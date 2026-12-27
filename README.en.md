@@ -13,6 +13,10 @@ The [offline package manager](docs/packages.md) installs standalone i386
 programs into RAMFS. Try `xpm -Ss`, `xpm -S uname` and `uname -a`.
 Installed commands last for the current kernel session.
 
+A separate [pacman port](docs/pacman.md) builds the upstream `vercmp`
+utility with libalpm's version comparator as a static Linux i386 program.
+The pacman frontend, package transactions and repository sync are still unavailable.
+
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#wide-desktop)
 fills the screen with a 320x180 indexed desktop. The Plasma-inspired layout
