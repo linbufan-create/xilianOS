@@ -17,7 +17,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在板端输入 `pacman -Q` 查看包名和版本，`pacman -Qq` 只列名称，`pacman -Ql pacman` 列出文件。桌面 System 页面显示可执行文件是否就绪。本地包数据库与 XPM 分开。每次内核重启后需重新装入。已有 `/ram/db`、`/ram/pm.conf` 或 `/ram/bin/pacman` 时，初始化程序会拒绝覆盖。
 
-[本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 64 KiB。支持检查已安装的直接依赖，暂不支持自动下载依赖、升级、签名验证或软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
+[本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 64 KiB。支持检查已安装的直接依赖，暂不支持自动下载依赖、签名验证或软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
 
 ```
 python -B scripts/pacman_demo.py
@@ -41,9 +41,13 @@ pacman -R --noconfirm machine
 
 [版本依赖示例](docs/pacman.md#checking-local-dependencies)把欢迎文字和读取它的 Linux i386 程序分成 `motd-data`、`motd` 两个包。板端执行 `pacman -T motd-data>=1.9`，版本满足时返回 0，缺少依赖时列出未满足的条件并返回 127。每个包可声明最多 8 项直接依赖。先安装所需的包，再安装使用它的程序。只要仍有程序依赖 `motd-data`，pacman 就会拒绝卸载它。
 
+[本地升级](docs/pacman.md#upgrading-a-local-package)使用 `pacman -U --noconfirm` 加同名高版本归档。客户端会先检查旧文件是否被修改、新版的依赖是否满足，以及升级会不会破坏依赖它的其他包。若写入失败，会尝试从内存恢复旧文件和数据库记录。运行 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade` 可在已准备好默认配置的空闲板卡上，用独立的临时目录验证两次升级。
+
 [昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。宽屏界面借鉴 KDE Plasma 的布局，左下角可打开启动菜单，底栏有固定应用按钮和 RAMFS 状态区。串口镜像支持拖动标题栏、点击文件和滚轮翻页。阅读时按 F2 切到便笺、F3 切到系统信息，再按 F1 可回到原目录、选中行和预览页。任务栏中 Files 下方的蓝线表示可以恢复之前的阅读位置。宽屏版打开应用后，按 F4 或点击任务栏最右侧的按钮可显示桌面。再按一次即可恢复窗口位置、文件选中行和预览页。
 
 按 F5 或点击顶栏 Cyrene 打开[应用切换器](docs/desktop.md#switching-tasks)。三张卡片显示文件阅读位置、便笺状态和内存盘用量。用方向键、滚轮或 F5 切换选中项，回车确认，Esc 取消。切换到其他应用后，按 F5 再按回车可回到上一个应用。按 F6 或双击标题栏，可最大化或还原当前窗口。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
+
+在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 

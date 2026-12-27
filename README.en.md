@@ -44,6 +44,12 @@ at the XilianOS prompt to check the installed version. Each package can
 declare up to eight direct dependencies. Install them locally first.
 Pacman refuses to remove a package that another installed one needs.
 
+To [upgrade a local package](docs/pacman.md#upgrading-a-local-package),
+use `pacman -U --noconfirm` with a newer archive of the same name. The
+client checks the old files and both directions of the dependency graph
+before replacing anything. If installation fails, it attempts to restore
+the previous files and database records from memory.
+
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#wide-desktop)
 fills the screen with a 320x180 indexed desktop. The Plasma-inspired layout
@@ -60,6 +66,9 @@ Press F5 or click Cyrene to [switch between applications](docs/desktop.md#switch
 Use the arrows or mouse wheel to select a card, Enter to switch or Esc to cancel.
 F6 or a double-click on the title bar maximizes or restores a window.
 Maximized Files shows eight rows with sizes and previews two pages side by side.
+To [read and take notes side by side](docs/desktop.md#working-side-by-side),
+press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.
+Only one app accepts input at a time. The other shows its last view.
 In the wide USB viewer, drag a title bar, click a file or scroll the preview.
 For a board already running the desktop, run the following in an interactive
 PowerShell terminal to see C2 video RAM or the wide desktop's drawing buffer on the computer.

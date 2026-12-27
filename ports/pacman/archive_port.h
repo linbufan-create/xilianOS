@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-enum { PM_MAX_FILES = 8 };
+enum { PM_MAX_FILES = 8, PM_MAX_PAYLOAD = 65536 };
 enum { PM_MAX_DEPS = 8, PM_DEP_LEN = 49 };
 
 struct pm_deps {
@@ -19,7 +19,7 @@ struct pm_archive {
   unsigned count;
   // Entries are sorted by filename. Payload bytes stay in archive order.
   struct pm_entry entries[PM_MAX_FILES];
-  unsigned char data[65536];
+  unsigned char data[PM_MAX_PAYLOAD];
   struct pm_deps deps;
 };
 

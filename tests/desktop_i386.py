@@ -58,7 +58,7 @@ class Wide:
         self.count = 0
 
 
-def save_previews(switcher, files, hardware):
+def save_previews(switcher, files, split, hardware):
     # Use the same palette and pixel scaling as the USB mirror. Keep Tk
     # optional so headless runs can always perform the frame comparisons.
     import tkinter as tk
@@ -70,7 +70,8 @@ def save_previews(switcher, files, hardware):
     window.withdraw()
     try:
         for name, filename, pixels in [("Task switcher", "task-switcher.png", switcher),
-                                       ("Maximized Files", "maximized-files.png", files)]:
+                                       ("Maximized Files", "maximized-files.png", files),
+                                       ("Snapped windows", "snapped-windows.png", split)]:
             path = directory / filename
             photo = tk.PhotoImage(master=window, data=scan.render("W", pixels), format="PPM")
             photo.write(str(path), format="png")
@@ -191,7 +192,41 @@ def test(kernel, hardware=None):
     gui("ui back", "Folder 8/9 @max")
     page_two = gui("ui next", "Folder 9/9 @max")
     stale = gui("ui row 2", "Folder 9/9 @max")
-    gui("ui maximize", "Folder 9/9 @61,15")
+    floating = gui("ui maximize", "Folder 9/9 @61,15")
+    lone = gui("ui snap left", "Folder 9/9 @left")
+    locked = [gui(cmd, "Folder 9/9 @left") for cmd in
+              ("ui row 2", "ui move 0 14", "ui snap LEFT", "ui snap left extra")]
+    gui("ui note Review the board notes.Confirm the boot path.", "Notes @max")
+    gui("ui snap right", "Notes @right+Files")
+    left = gui("ui files", "Folder 9/9 @left+Notes")
+    gui("ui prev", "Folder 8/9 @left+Notes")
+    for i in range(7, 2, -1):
+        split = gui("ui prev", f"Folder {i}/9 @left+Notes")
+    inactive = gui("ui notes", "Notes @right+Files")
+    swapped = gui("ui snap left", "Notes @left+Files")
+    gui("ui snap right", "Notes @right+Files")
+    refocus = gui("ui files", "Folder 3/9 @left+Notes")
+    gui("ui maximize", "Folder 3/9 @max")
+    tile_restore = gui("ui maximize", "Folder 3/9 @left+Notes")
+    gui("ui desktop", "Desktop Files")
+    gui("ui snap right", "Desktop Files")
+    show_pair = gui("ui desktop", "Folder 3/9 @left+Notes")
+    gui("ui switch", "Switcher Notes")
+    gui("ui snap right", "Switcher Notes")
+    cancel_pair = gui("ui back", "Folder 3/9 @left+Notes")
+    gui("ui row 8", "Preview 1/1 @left+Notes")
+    gui("ui back", "Folder 8/9 @left+Notes")
+    gui("ui next", "Folder 9/9 @left+Notes")
+    gui("ui row 1", "Preview 1/2 @left+Notes")
+    last = gui("ui next", "Preview 2/2 @left+Notes")
+    gui("ui notes", "Notes @right+Files")
+    resumed_page = gui("ui files", "Preview 2/2 @left+Notes")
+    gui("ui back", "Folder 9/9 @left+Notes")
+    gui("ui system", "System")
+    gui("ui snap left", "System @left+Notes")
+    displaced = gui("ui files", "Folder 9/9 @61,15")
+    gui("ui snap right", "Folder 9/9 @right+System")
+    normal = gui("ui snap right", "Folder 9/9 @61,15")
     step("ui exit", "UI Shell")
     gui("gui", "Home Files")
     gui("ui files", "Volumes /ram")
@@ -206,7 +241,7 @@ def test(kernel, hardware=None):
             raise AssertionError(f"Unexpected visibility at prompt {i}")
     if not 0 < frames[folder][1] < 28800 or frames[restored_folder][1] != 28800:
         raise AssertionError("Expected a partial redraw followed by a full restoration")
-    if any(frames[i][1] for i in [no_window, prevent_move, stale, *unchanged, *blocked]):
+    if any(frames[i][1] for i in [no_window, prevent_move, stale, *unchanged, *blocked, *locked]):
         raise AssertionError("An ignored command repainted the desktop")
     if any(not 0 < frames[i][1] < 3600 for i in (wrap_left, wrap_right, cycle)):
         raise AssertionError("Task focus should repaint just two cards")
@@ -218,9 +253,24 @@ def test(kernel, hardware=None):
         raise AssertionError("Expected eight-row partial updates and a full page turn")
     if frames[spread][0] == frames[other_page][0] or frames[spread][0] == frames[second][0]:
         raise AssertionError("Missing page focus or maximized preview")
+    if not 0 < frames[split][1] < 28800 or frames[refocus][1] != 28800:
+        raise AssertionError("Expected a partial update followed by a full split redraw")
+
+    def half(i, x):
+        return b"".join(frames[i][0][y*160+x:y*160+x+80] for y in range(30, 130))
+
+    if (half(lone, 0) != half(left, 0) or half(lone, 80) == half(left, 80) or
+            half(left, 80) != half(split, 80) or half(left, 0) == half(split, 0) or
+            half(split, 0) != half(inactive, 0) or half(split, 80) != half(inactive, 80) or
+            half(swapped, 0) == half(inactive, 0) or half(swapped, 80) == half(inactive, 80)):
+        raise AssertionError("Missing or misplaced split window content")
     for a, b in [(home, no_window), (folder, restored_folder), (first, back), (second, restored),
                  (spread, after_show), (spread, after_cancel), (second, restore_moved),
                  (max_files, max_full), (max_files, max_resumed), (page_two, stale),
+                 (floating, displaced), (floating, normal), (split, refocus),
+                 *[(lone, i) for i in locked],
+                 (split, tile_restore), (split, show_pair), (split, cancel_pair),
+                 (last, resumed_page),
                  (home_cards, wrap_right), (cycle, full_cycle), (home, cancel_home),
                  (folder, cancel_folder), (hide_preview, cancel_hidden), (second, same_app),
                  (second, recall_preview), (note, recall_note), *[(cards, i) for i in blocked],
@@ -242,8 +292,9 @@ def test(kernel, hardware=None):
     print("Show Desktop SHA256", sha256(frames[hide_preview][0]).hexdigest())
     print("Task switcher SHA256", sha256(frames[cards][0]).hexdigest())
     print("Maximized Files SHA256", sha256(frames[max_files][0]).hexdigest())
+    print("Snapped windows SHA256", sha256(frames[split][0]).hexdigest())
     if hardware is not None:
-        save_previews(frames[cards][0], frames[max_files][0], hardware)
+        save_previews(frames[cards][0], frames[max_files][0], frames[split][0], hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 
@@ -251,6 +302,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kernel", type=Path, nargs="?", default=IMAGE)
     parser.add_argument("--preview", type=Path, metavar="XILIAN32",
-                        help="use this hardware checkout and Tk to save switcher and Files frames")
+                        help="use this hardware checkout and Tk to save desktop previews")
     args = parser.parse_args()
     test(args.kernel.read_bytes(), args.preview)

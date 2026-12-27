@@ -33,7 +33,8 @@ static void wrap(const unsigned char *p, unsigned n) {
   unsigned row = 0, col = 0;
   // Pair pages 1-2, 3-4, etc. The normal GUI and TUI still use the active page.
   unsigned other = ((d.scroll / UI_LINES) ^ 1u) * UI_LINES;
-  memset(d.content, 0, sizeof d.content);
+  d.content = d.documents[d.page == NOTES];
+  memset(d.content, 0, sizeof d.documents[0]);
   memset(d.adjacent, 0, sizeof d.adjacent);
   for (unsigned i = 0; i < n; ++i) {
     unsigned ch = p[i];
@@ -176,8 +177,8 @@ static void notes(void) {
   wrap((const unsigned char *)d.note, n);
 }
 
-// The file list and preview bytes are private to Files. Notes shares the
-// wrapped text and scroll position, so restore those from the cached bytes.
+// The file list and preview bytes are private to Files. Restore the scroll
+// position and adjacent page from the cached bytes on return from Notes.
 // Direct task switches never reopen the file or keep a descriptor alive.
 static void activate(unsigned app) {
   if (d.page != HOME && d.page != CHOOSE && d.home != app) d.previous = d.home;
@@ -231,6 +232,19 @@ void ui_help(void) {
 
 int ui_active(void) { return active; }
 
+// Only the foreground task accepts input. A second tile uses the other
+// app's cached view and never opens a file or runs the app in parallel.
+unsigned ui_companion(const struct desktop *d) {
+  const struct ui_origin *w = &d->windows[d->home];
+  if (w->side && !w->maximized) {
+    for (unsigned i = 0; i < UI_TASKS; ++i) {
+      const struct ui_origin *other = &d->windows[i];
+      if (other->side && other->side != w->side && !other->maximized) return i;
+    }
+  }
+  return UI_TASKS;
+}
+
 static void status(void) {
   static const char *const pages[] = {"Home", "Volumes", "Folder", "Preview", "Notes", "System"};
   if (!active) { con_puts("UI Shell\r\n"); return; }
@@ -267,7 +281,11 @@ static void status(void) {
     if (d.page != HOME) {
       const struct ui_origin *w = &d.windows[d.home];
       if (w->maximized) con_puts(" @max");
-      else if (w->x != UI_WIN_X || w->y != UI_WIN_Y) {
+      else if (w->side) {
+        con_puts(w->side == SNAP_LEFT ? " @left" : " @right");
+        unsigned other = ui_companion(&d);
+        if (other < UI_TASKS) { con_putc('+'); con_puts(ui_apps[other]); }
+      } else if (w->x != UI_WIN_X || w->y != UI_WIN_Y) {
         char number[11];
         con_puts(" @");
         ui_number(number,w->x);
@@ -290,6 +308,7 @@ static void begin(char *note) {
     d.windows[i].x = UI_WIN_X;
     d.windows[i].y = UI_WIN_Y;
     d.windows[i].maximized = 0;
+    d.windows[i].side = FLOATING;
   }
   workspace();
   console_suspend();
@@ -367,9 +386,22 @@ static int window_action(const char *a) {
   struct ui_origin *w = &d.windows[d.home];
   if (same(a,"maximize")) {
     w->maximized = !w->maximized;
+  } else if (*a == 's') {
+    enum ui_side side = same(a,"snap left") ? SNAP_LEFT :
+                        same(a,"snap right") ? SNAP_RIGHT : FLOATING;
+    if (!side) return 0;
+    if (side == w->side && !w->maximized) side = FLOATING;
+    // Exchange occupied halves. Snapping a floating app displaces the old
+    // occupant to its own saved floating position.
+    if (side) {
+      for (unsigned i = 0; i < UI_TASKS; ++i)
+        if (d.windows[i].side == side) d.windows[i].side = w->side;
+    }
+    w->maximized = 0;
+    w->side = side;
   } else if (*a == 'm') {
     unsigned x, y;
-    if (w->maximized || a[4] != ' ') return 0;
+    if (w->maximized || w->side || a[4] != ' ') return 0;
     a += 5;
     if (!coordinate(&a,UI_MAX_X,&x) || *a++ != ' ' ||
         !coordinate(&a,UI_MAX_Y,&y) || *a || y < UI_MIN_Y) return 0;
@@ -377,7 +409,7 @@ static int window_action(const char *a) {
     w->x = x;
     w->y = y;
   } else {
-    unsigned rows = w->maximized ? UI_MAX_ROWS : UI_ROWS;
+    unsigned rows = w->maximized || w->side ? UI_MAX_ROWS : UI_ROWS;
     if (a[3] != ' ' || a[4] < '1' || (unsigned)(a[4]-'0') > rows || a[5]) return 0;
     unsigned row = a[4] - '1';
     if (d.page == VOLUMES && row < 3) d.volume = row;
@@ -423,7 +455,7 @@ int ui_command(const char *line, char *note) {
     status();
     return 1;
   }
-  if (verb(a,"move") || verb(a,"row") || same(a,"maximize")) {
+  if (verb(a,"move") || verb(a,"row") || same(a,"maximize") || verb(a,"snap")) {
     if (a == line+3 && window_action(a)) draw();
     status();
     return 1;
@@ -477,7 +509,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

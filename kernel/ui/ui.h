@@ -9,7 +9,8 @@ enum { UI_ENTRIES = 64, UI_ROWS = 6, UI_MAX_ROWS = 8, UI_WIDTH = 23, UI_LINES = 
        UI_NOTE = 64 };
 // The 209x110 window has a three-pixel shadow between the top bar and dock.
 enum { UI_WIN_X = 21, UI_WIN_Y = 24, UI_MAX_X = 320-212, UI_MIN_Y = 14, UI_MAX_Y = 146-113 };
-struct ui_origin { unsigned x, y, maximized; };
+enum ui_side { FLOATING, SNAP_LEFT, SNAP_RIGHT };
+struct ui_origin { unsigned x, y, maximized; enum ui_side side; };
 
 struct desktop {
   enum ui_page page;
@@ -26,7 +27,9 @@ struct desktop {
   unsigned sizes[UI_ENTRIES];
   const char *message;
   char *note;
-  char content[UI_LINES][UI_WIDTH + 1];
+  // Both documents can be visible in a split view. Other renderers read content.
+  char (*content)[UI_WIDTH + 1];
+  char documents[2][UI_LINES][UI_WIDTH + 1];  // Files and Notes.
   char adjacent[UI_LINES][UI_WIDTH + 1];  // Other page in a maximized preview.
   char used[11];
 };
@@ -34,6 +37,7 @@ struct desktop {
 void ui_boot(char *note);
 void ui_help(void);
 int ui_active(void);
+unsigned ui_companion(const struct desktop *d);
 int ui_command(const char *line, char *note);
 void ui_number(char *out, unsigned value);
 int ui_gui(const struct desktop *d);

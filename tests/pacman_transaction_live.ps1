@@ -3,7 +3,8 @@
 # Use a fresh isolated -r root on an idle, already staged XilianOS session.
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
-      [switch]$Tools, [switch]$Dependencies)
+      [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade)
+if ($Upgrade -and ($Dependencies -or $Tools -or $Gzip)) { throw 'Use -Upgrade on its own.' }
 if ($Dependencies -and ($Tools -or $Gzip)) { throw 'Use -Dependencies on its own.' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -100,6 +101,67 @@ function Test-XosDependencies {
   Test-XosShell "ls $base" @('Not found')
 }
 
+# Five unrelated, exclusive roots keep the input archives intact. Only
+# root 0 receives packages. Confirm exact bytes before removing either one.
+function Test-XosUpgrade {
+  $ids = @($token)
+  for ($i = 1; $i -lt $fixtures.Count; ++$i) {
+    $ids += [guid]::NewGuid().ToString('N').Substring(0,8)
+  }
+  $paths = @($ids | ForEach-Object { "/ram/t$_" })
+  $install = "-U --noconfirm -r $base"
+  $remove = "-R --noconfirm -r $base"
+  $refused = "error: motd requires motd-data=1.11-1`r`n" +
+             "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1"
+  $ready = 0
+  $appVersion = $dataVersion = $null
+  $checkData = $originalData
+  $checkApp = $originalApp
+  try {
+    foreach ($fixture in $fixtures) {
+      Test-XosGuest $fixture "init $($ids[$ready])" "Archive ready`r`nExit 0"
+      ++$ready
+    }
+    Test-XosGuest $pm "$install $base/a" "installed motd-data 1.10-1`r`nExit 0"
+    $dataVersion = '1.10-1'
+    Test-XosGuest $pm "$install $($paths[1])/a" "installed motd 1.0-1`r`nExit 0"
+    $appVersion = '1.0-1'
+    Test-XosGuest $pm "$install $($paths[3])/a" $refused
+    Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
+    Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
+    Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
+    Test-XosGuest $pm "$install $($paths[2])/a" "upgraded motd-data 1.11-1`r`nExit 0"
+    $dataVersion = '1.11-1'
+    $checkData = $newData
+    Test-XosShell "linux $base/bin/motd" @('Welcome back to XilianOS, Cyrene!', 'Exit 0')
+    Test-XosGuest $pm "$install $($paths[3])/a" "upgraded motd 1.1-1`r`nExit 0"
+    $appVersion = '1.1-1'
+    $checkApp = $newApp
+    Test-XosGuest $pm "$install $($paths[4])/a" $refused
+    Test-XosGuest $pm "$install $($paths[1])/a" "error: '$($paths[1])/a': duplicate target`r`nExit 1"
+    Test-XosGuest $pm "-Q -r $base" "motd 1.1-1`r`nmotd-data 1.11-1`r`nExit 0"
+    Test-XosGuest $pm "-Qk -r $base motd-data" "motd-data: 2 total files, 0 missing files`r`nExit 0"
+    Test-XosShell "ls $base/db/local/motd-1.0-1" @('Not found')
+    Test-XosShell "ls $base/db/local/motd-data-1.10-1" @('Not found')
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosShell "linux $base/bin/motd -n" @('The news file was installed by motd-data 1.11-1.', 'Exit 0')
+  } finally {
+    if ($appVersion) {
+      Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $pm "$remove motd" "removed motd $appVersion`r`nExit 0"
+    }
+    if ($dataVersion) {
+      Test-XosGuest $checkData "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $pm "$remove motd-data" "removed motd-data $dataVersion`r`nExit 0"
+    }
+    while ($ready -gt 0) {
+      --$ready
+      Test-XosGuest $fixtures[$ready] "clean $($ids[$ready])" "Fixture removed`r`nExit 0"
+    }
+  }
+  foreach ($path in $paths) { Test-XosShell "ls $path" @('Not found') }
+}
+
 $options = @()
 $guests = @($pm, $carrier, $verifier)
 if ($Dependencies) {
@@ -108,6 +170,16 @@ if ($Dependencies) {
   $consumer = "$root/build/pm_motd_gzip.elf"
   $checkApp = "$root/build/pm_motd.elf"
   $guests = @($pm, $provider, $consumer, $checkApp)
+}
+if ($Upgrade) {
+  $options += '--upgrade'
+  $originalData = "$root/build/pm_motd_data.elf"
+  $originalApp = "$root/build/pm_motd.elf"
+  $newData = "$root/build/pm_data_next.elf"
+  $newApp = "$root/build/pm_app_next.elf"
+  $fixtures = @($originalData, "$root/build/pm_motd_gzip.elf", "$root/build/pm_data_next_gzip.elf",
+                "$root/build/pm_app_next_gzip.elf", "$root/build/pm_data_conflict_gzip.elf")
+  $guests = @($pm, $originalApp, $newData, $newApp) + $fixtures
 }
 if ($Tools) { $options += '--tools' }
 & python -B "$root/scripts/pacman_demo.py" @options
@@ -122,15 +194,16 @@ foreach ($file in $guests | Select-Object -Unique) {
 $status = @(Invoke-XosShell @('ui status'))
 if ($status.Count -ne 2 -or $status[0] -cne 'ui status' -or
     $status[1] -cnotin @('UI Shell', $homeView)) { throw 'Expected idle shell or HD Files home' }
-if ($Dependencies) {
+if ($Dependencies -or $Upgrade) {
   try {
     Test-XosShell 'cat /ram/pm.conf' @('[options]')
-    Test-XosDependencies
+    if ($Upgrade) { Test-XosUpgrade } else { Test-XosDependencies }
   } finally {
     if ($status[1] -ceq $homeView) { Test-XosShell 'gui' @($homeView) }
     Test-XosShell 'ui status' @($status[1])
   }
-  Write-Output 'XILIANOS LIVE PACMAN DEPENDENCIES PASS'
+  if ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }
+  else { Write-Output 'XILIANOS LIVE PACMAN DEPENDENCIES PASS' }
   return
 }
 $created = $false

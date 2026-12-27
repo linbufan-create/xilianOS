@@ -20,15 +20,24 @@ def extend(src: Path, text: str) -> str:
     def port(code):
         return '#line 1 "XilianOS local database"\n' + code + "\n"
 
+    # Bind each operation to its own snapshot. Both records are live during
+    # upgrade, and rollback must never use the incoming bytes for the old DB.
+    def snapshot(first, last, old, new):
+        source = upstream(first, last)
+        signature = old + "(pmdb_t *db, pmpkg_t *info)"
+        if source.count(signature) != 1:
+            raise ValueError(f"unexpected {old} signature")
+        return source.replace(signature, new + "(pmdb_t *db, pmpkg_t *info, const struct pm_archive *a)")
+
     # Fold prepare into write. Make one checked path and require a new package
     # directory. Keep track of exclusive creates even when a write is short.
     unit = [text, port('#define XOS_LOCAL_DB_IMPL\n#include "dbops.h"'),
-            upstream(720, 721).replace("_alpm_local_db_prepare", "pm_db_write"),
+            snapshot(720, 721, "_alpm_local_db_prepare", "pm_db_write"),
             upstream(723, 724), upstream(746, 747), upstream(749, 749),
             port("""int created_desc = 0, created_files = 0;
 struct pm_db_records records;
 pmdbinfrq_t inforeq = INFRQ_DESC | INFRQ_FILES;
-pkgpath = pm_db_path(db, info, &records);
+pkgpath = pm_db_path(db, info, a, &records);
 if(!pkgpath) return(-1);"""),
             upstream(733, 735), port("free(pkgpath); return(-1); }")]
 
@@ -39,7 +48,7 @@ if(!pkgpath) return(-1);"""),
         if stem == "desc":
             # Keep 3.5.4's section delimiters and serialization. The bounded
             # archive stores dependency strings directly, in input order.
-            unit += [port("const struct pm_deps *deps = &pm_payload()->deps;"),
+            unit += [port("const struct pm_deps *deps = &a->deps;"),
                      upstream(834, 835).replace("info->depends", "deps->count"),
                      port("for(unsigned i = 0; i < deps->count; ++i) {"),
                      upstream(838, 838).replace("depstring", "deps->items[i]"),
@@ -62,10 +71,10 @@ if(retval) {
     }
     if(rmdir(pkgpath)) retval = PM_DB_INCOMPLETE;
 }"""), upstream(902, 902), upstream(908, 909),
-             upstream(911, 921).replace("_alpm_local_db_remove", "pm_db_remove"),
+             snapshot(911, 921, "_alpm_local_db_remove", "pm_db_remove"),
              # Do not use upstream recursive deletion on the guest filesystem.
              port("""struct pm_db_records records;
-pkgpath = pm_db_path(db, info, &records);
+pkgpath = pm_db_path(db, info, a, &records);
 if(!pkgpath) return(-1);
 ret = pm_db_checked(pkgpath, &records, 1);"""),
              upstream(925, 925), upstream(929, 930)]

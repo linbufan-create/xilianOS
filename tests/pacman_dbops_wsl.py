@@ -273,6 +273,10 @@ class LocalTransactions(unittest.TestCase):
         self.payload.unlink()
         self.call(self.install)
         self.call(self.install, reject=True)
+        self.package(version="1.2-3", filename="bin/other")
+        self.call(self.install, reject=True)
+        # A newer version may migrate to a free name, never an occupied one.
+        (self.bin / "other").write_bytes(b"unmanaged")
         self.package(version="1.2-4", filename="bin/other")
         self.call(self.install, reject=True)
 

@@ -90,6 +90,7 @@ KEYS = {
     "BackSpace": "Backspace", "Tab": "Tab", "Home": "Home",
     "KP_1": "1", "KP_2": "2", "KP_3": "3",
     "F1": "F1", "F2": "F2", "F3": "F3", "F4": "F4", "F5": "F5", "F6": "F6",
+    "F7": "F7", "F8": "F8",
 }
 
 
@@ -108,6 +109,8 @@ class WideView(NamedTuple):
     rows: int
     panel: bool = False
     maximized: bool = False
+    tile: bool = False
+    companion_key: str = ""
 
     @classmethod
     def parse(cls, status, ram=None):
@@ -117,31 +120,38 @@ class WideView(NamedTuple):
         match = re.fullmatch(
             r"UI GUI (Home (Files|Notes|System|Shell)|Volumes /(?:ram|sd|dev)|"
             r"(?:Folder|Preview) ([0-9]{1,3})/([0-9]{1,3})|Notes|System)"
-            r"(?: - [A-Za-z0-9 ]+)?(?: @(0|[1-9][0-9]{0,2}),([0-9]{2})| @(max))? \[HD\]", status)
+            r"(?: - [A-Za-z0-9 ]+)?(?: @(0|[1-9][0-9]{0,2}),([0-9]{2})|"
+            r" @(max|left|right)(?:\+(Files|Notes|System))?)? \[HD\]", status)
         if not match:
             return None
-        title, home, index, count, left, top, expanded = match.groups()
+        title, home, index, count, left, top, layout, companion = match.groups()
         page = title.split()[0]
         # Default position is implicit, including on the original HD firmware.
         x, y = (int(left), int(top)) if left else (21, 24)
-        if x > 108 or not 14 <= y <= 33 or (home and (left or expanded)):
+        if x > 108 or not 14 <= y <= 33 or (home and (left or layout)):
             return None
-        if expanded:
-            x, y = 0, 14
+        if layout:
+            x, y = (160 if layout == "right" else 0), 14
         rows = 3 if page == "Volumes" else 0
         if index:
             current, total = int(index), int(count)
             if current > total or (current == 0 and total) or (page == "Folder" and total > 64):
                 return None
             if page == "Folder" and total:
-                height = 8 if expanded else 6
+                height = 8 if layout else 6
                 rows = min(height, total - (current-1)//height*height)
         selected = home or (page if page in ("Notes", "System") else "Files")
+        if companion and (layout == "max" or companion == selected):
+            return None
+        target = {"Files": "F1", "Notes": "F2", "System": "F3"}.get(companion, "")
         # Legacy HD kernels report the same status but draw an expanding dock.
-        fixed = bool(expanded) or (ram is not None and ram[146*160:147*160] == PANEL_EDGE)
-        return cls(page, selected, x, y, rows, fixed, bool(expanded))
+        fixed = bool(layout) or (ram is not None and ram[146*160:147*160] == PANEL_EDGE)
+        return cls(page, selected, x, y, rows, fixed, layout == "max",
+                   layout in ("left", "right"), target)
 
     def title_bar(self, x, y):
+        if self.tile:
+            return 0 <= x-self.x < 103 and 14 <= y < 30
         if self.maximized:
             return 0 <= x < 220 and 14 <= y < 30
         return (self.page not in ("Home", "Desktop", "Switcher") and
@@ -169,7 +179,15 @@ class WideView(NamedTuple):
                 if 193 <= x < 265:
                     return "Enter"
             return None  # No clicks on obscured rows or the taskbar.
-        if self.maximized:
+        if self.tile:
+            if 14 <= y < 146 and 0 <= x < 320 and not 0 <= x-self.x < 160:
+                return self.companion_key or None
+            if 14 <= y < 30:
+                if 103 <= x-self.x < 130:
+                    return "F8" if self.x else "F7"
+                if 130 <= x-self.x < 160:
+                    return "Escape"
+        elif self.maximized:
             if 14 <= y < 30:
                 if 220 <= x < 289:
                     return "F6"
@@ -200,8 +218,9 @@ class WideView(NamedTuple):
                 if left <= x < right:
                     return key
                 left = right
-        row, dy = divmod(y-self.y-(19 if self.maximized else 21), 12)
-        if 7 <= x-self.x < (313 if self.maximized else 203) and 0 <= row < self.rows and dy < 11:
+        row, dy = divmod(y-self.y-(19 if self.maximized or self.tile else 21), 12)
+        end = 153 if self.tile else 313 if self.maximized else 203
+        if 7 <= x-self.x < end and 0 <= row < self.rows and dy < 11:
             return f"ROW {row+1}"
         return None
 
@@ -289,7 +308,14 @@ class Viewer:
 
     def destination(self, event):
         x, y = self.position(event)
-        return max(0, min(108, x-self.drag[0])), max(14, min(33, y-self.drag[1]))
+        # Preview a half-screen drop only inside the workspace. Keep an
+        # ordinary click at the edge and drags beyond the canvas unchanged.
+        if self.view.panel and 14 <= y < 146 and x != self.drag[0]+self.view.x:
+            if 0 <= x < 6:
+                return 0, 14, 160, 132
+            if 314 <= x < 320:
+                return 160, 14, 160, 132
+        return max(0, min(108, x-self.drag[0])), max(14, min(33, y-self.drag[1])), 209, 110
 
     def cancel_drag(self):
         if self.drag:
@@ -302,12 +328,12 @@ class Viewer:
             return
         if self.drag:
             # Only the outline is local. The kernel redraws on release.
-            x, y = self.destination(event)
+            x, y, width, height = self.destination(event)
             s = self.picture.width() // 320
-            self.panel.coords("outline", x*s, y*s, (x+209)*s-1, (y+110)*s-1)
+            self.panel.coords("outline", x*s, y*s, (x+width)*s-1, (y+height)*s-1)
             return
         x, y = self.position(event)
-        can_drag = not self.view.maximized and self.view.title_bar(x, y)
+        can_drag = not (self.view.maximized or self.view.tile) and self.view.title_bar(x, y)
         cursor = "fleur" if can_drag else "hand2" if self.view.key(x, y) else ""
         self.panel.configure(cursor=cursor)
 
@@ -323,7 +349,7 @@ class Viewer:
         if self.busy or self.drag or not self.view:
             return
         x, y = self.position(event)
-        if not self.view.maximized and self.view.title_bar(x, y):
+        if not (self.view.maximized or self.view.tile) and self.view.title_bar(x, y):
             self.drag = (x-self.view.x, y-self.view.y)
             self.panel.configure(cursor="fleur")
             self.panel.create_rectangle(0, 0, 0, 0, outline="#ffd3fb", width=3, tags="outline")
@@ -335,9 +361,11 @@ class Viewer:
 
     def release(self, event):
         if self.drag:
-            x, y = self.destination(event)
+            x, y, width, _ = self.destination(event)
             self.cancel_drag()
-            if (x, y) != (self.view.x, self.view.y):
+            if width == 160:
+                self.send("F8" if x else "F7")
+            elif (x, y) != (self.view.x, self.view.y):
                 self.send(f"MOVE {x} {y}")
 
     def wheel(self, event):
@@ -350,8 +378,9 @@ class Viewer:
         if self.view.page == "Switcher":
             if not (53 <= x < 267 and 57 <= y < 107):
                 return
-        elif self.view.maximized:
-            if not (7 <= x < 313 and 19 <= y < 115 and (self.view.rows or self.view.page == "Preview")):
+        elif self.view.maximized or self.view.tile:
+            end = 153 if self.view.tile else 313
+            if not (7 <= x < end and 19 <= y < 115 and (self.view.rows or self.view.page == "Preview")):
                 return
         elif not (7 <= x < 203 and 21 <= y < 92 and (self.view.rows or self.view.page == "Preview")):
             return

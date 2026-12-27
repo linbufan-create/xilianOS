@@ -15,18 +15,14 @@
 #include "trans.h"
 #include "util.h"
 
-static struct pm_archive payload;
-static char targets[PM_MAX_FILES][PATH_MAX];
-
-const struct pm_archive *pm_payload(void) { return &payload; }
-unsigned pm_payload_sum(unsigned index) {
-  // A change detector only. No authenticity guarantees.
-  const struct pm_entry *entry = &payload.entries[index];
-  unsigned sum = 2166136261u;
-  for (unsigned i = 0; i < entry->size; ++i)
-    sum = (sum ^ payload.data[entry->offset + i]) * 16777619u;
-  return sum;
-}
+// Keep the complete previous version in BSS until the new records and
+// files have both been read back. Each guest runs one transaction.
+struct file_set {
+  pmpkg_t *pkg;
+  struct pm_archive payload;
+  char targets[PM_MAX_FILES][PATH_MAX];
+};
+static struct file_set previous, incoming;
 
 // Only an initialized, single-user tree may be modified. The /tmp/<dir>
 // form is used by the same i386 binary in isolated Linux comparison tests.
@@ -58,7 +54,7 @@ int pm_root_valid(void) {
 }
 
 pmpkg_t *pm_load_package(const char *filename, int full) {
-  if (!full || pm_read_archive(filename, &payload) || !payload.count) {
+  if (!full || pm_read_archive(filename, &incoming.payload) || !incoming.payload.count) {
     pm_errno = PM_ERR_PKG_INVALID;
     return NULL;
   }
@@ -67,11 +63,11 @@ pmpkg_t *pm_load_package(const char *filename, int full) {
   pkg->ops = &default_pkg_ops;
   pkg->origin = PKG_FROM_FILE;
   pkg->infolevel = INFRQ_ALL;
-  pkg->name = strdup(payload.name);
-  pkg->version = strdup(payload.version);
+  pkg->name = strdup(incoming.payload.name);
+  pkg->version = strdup(incoming.payload.version);
   if (!pkg->name || !pkg->version) goto nomem;
-  for (unsigned i = 0; i < payload.count; ++i) {
-    const struct pm_entry *entry = &payload.entries[i];
+  for (unsigned i = 0; i < incoming.payload.count; ++i) {
+    const struct pm_entry *entry = &incoming.payload.entries[i];
     char *file = strdup(entry->file);
     if (!file) goto nomem;
     pkg->files = alpm_list_add(pkg->files, file);
@@ -111,18 +107,18 @@ static int canonical(const char *path) {
 
 // A second owner is a conflict even if its payload has gone missing.
 // Check every member against each cached file list before creating anything.
-static int shared_file(pmpkg_t *pkg) {
+static int shared_file(const struct pm_archive *a) {
   pmdb_t *db = alpm_option_get_localdb();
   pm_errno = 0;
   for (alpm_list_t *it = alpm_db_get_pkgcache(db); it; it = it->next) {
-    if (it->data == pkg) continue;
+    if (it->data == previous.pkg) continue;
     alpm_list_t *files = alpm_pkg_get_files(it->data);
     if (pm_errno) return 1;
     for (; files; files = files->next) {
       const char *other = files->data;
       if (!canonical(other)) return 1;
-      for (unsigned i = 0; i < payload.count; ++i) {
-        const char *file = payload.entries[i].file;
+      for (unsigned i = 0; i < a->count; ++i) {
+        const char *file = a->entries[i].file;
         size_t len = strlen(file);
         if (!strncmp(other, file, len) && (!other[len] || other[len] == '/')) return 1;
       }
@@ -135,16 +131,16 @@ static int shared_file(pmpkg_t *pkg) {
 // restore earlier members. No path in this snapshot comes from a script.
 static int read_installed(unsigned i, const struct stat *st, unsigned offset) {
   if (!S_ISREG(st->st_mode) || st->st_nlink != 1 || st->st_size <= 0 ||
-      st->st_size > (int)(sizeof payload.data - offset)) return -1;
-  struct pm_entry *entry = &payload.entries[i];
+      st->st_size > (int)(sizeof previous.payload.data - offset)) return -1;
+  struct pm_entry *entry = &previous.payload.entries[i];
   entry->offset = offset;
   entry->size = (unsigned)st->st_size;
   entry->mode = st->st_mode & 07777;
-  int fd = open(targets[i], O_RDONLY);
+  int fd = open(previous.targets[i], O_RDONLY);
   if (fd < 0) return -1;
   unsigned n = 0;
   while (n < entry->size) {
-    int count = read(fd, payload.data + offset + n, entry->size - n);
+    int count = read(fd, previous.payload.data + offset + n, entry->size - n);
     if (count <= 0) break;
     n += count;
   }
@@ -153,10 +149,50 @@ static int read_installed(unsigned i, const struct stat *st, unsigned offset) {
   return close(fd) || !ok ? -1 : 0;
 }
 
-// Use the literal satisfier from libalpm for the prospective install and
-// for every other package that could lose its provider during removal.
-// No virtual providers or automatic dependency installation in this port.
-static int check_dependencies(pmpkg_t *target, int adding) {
+// Only single-target removals are available. A new edge back to the
+// upgraded package would leave the cycle impossible to remove. Walk the
+// required packages once each, without recursion on the guest stack.
+static int check_requirements(pmdb_t *db, alpm_list_t *cache) {
+  if (!incoming.payload.deps.count) return 0;
+  unsigned capacity = alpm_list_count(cache) + 1;
+  pmpkg_t **queue = calloc(capacity, sizeof *queue);
+  if (!queue) return fail(PM_ERR_MEMORY);
+  unsigned count = 1;
+  queue[0] = incoming.pkg;
+  for (unsigned pos = 0; pos < count; ++pos) {
+    struct pm_deps current;
+    const struct pm_deps *deps = &incoming.payload.deps;
+    if (pos) {
+      if (pm_db_read_deps(db, queue[pos], &current)) {
+        free(queue);
+        return fail(PM_ERR_DB_OPEN);
+      }
+      deps = &current;
+    }
+    for (unsigned i = 0; i < deps->count; ++i) {
+      const char *spec = deps->items[i];
+      pmpkg_t *match = alpm_find_satisfier(cache, spec);
+      if (pm_errno) { free(queue); return -1; }
+      if (!match || match == previous.pkg) {
+        if (match) fprintf(stderr, "error: dependency cycle through %s\n", match->name);
+        else fprintf(stderr, "error: %s requires %s\n", queue[pos]->name, spec);
+        free(queue);
+        return fail(PM_ERR_UNSATISFIED_DEPS);
+      }
+      // A fresh install cannot be required by the previously valid tree.
+      if (!previous.pkg) continue;
+      unsigned j = 1;
+      while (j < count && queue[j] != match) ++j;
+      if (j == count) queue[count++] = match;
+    }
+  }
+  free(queue);
+  return 0;
+}
+
+// Check both directions. During an upgrade the previous package is about
+// to leave the cache. Only the incoming version can replace it as provider.
+static int check_dependencies(alpm_list_t *add) {
   pmdb_t *db = alpm_option_get_localdb();
   pm_errno = 0;
   alpm_list_t *cache = alpm_db_get_pkgcache(db);
@@ -164,75 +200,86 @@ static int check_dependencies(pmpkg_t *target, int adding) {
   for (alpm_list_t *it = cache; it; it = it->next) {
     pmpkg_t *installed = it->data;
     struct pm_deps current;
-    if (pm_db_read_deps(db, installed, &current)) return fail(PM_ERR_DB_OPEN);
-    if (adding) continue;
-    if (installed == target) {
-      // Preserve the original dependencies for metadata checks and rollback.
-      memcpy(&payload.deps, &current, sizeof current);
+    if (installed == previous.pkg) {
+      if (pm_db_read_deps(db, installed, &previous.payload.deps)) return fail(PM_ERR_DB_OPEN);
       continue;
     }
+    if (pm_db_read_deps(db, installed, &current)) return fail(PM_ERR_DB_OPEN);
+    if (!previous.pkg) continue;
     for (unsigned i = 0; i < current.count; ++i) {
       const char *spec = current.items[i];
       pmpkg_t *match = alpm_find_satisfier(cache, spec);
       if (pm_errno) return -1;
-      if (match == target) {
-        fprintf(stderr, "error: %s requires %s\n", installed->name, spec);
-        return fail(PM_ERR_UNSATISFIED_DEPS);
+      if (match != previous.pkg) continue;
+      if (add) {
+        match = alpm_find_satisfier(add, spec);
+        if (pm_errno) return -1;
+        if (match) continue;
       }
+      fprintf(stderr, "error: %s requires %s\n", installed->name, spec);
+      return fail(PM_ERR_UNSATISFIED_DEPS);
     }
   }
-  if (adding) {
-    for (unsigned i = 0; i < payload.deps.count; ++i) {
-      const char *spec = payload.deps.items[i];
-      pmpkg_t *match = alpm_find_satisfier(cache, spec);
-      if (pm_errno) return -1;
-      if (!match) {
-        fprintf(stderr, "error: %s requires %s\n", target->name, spec);
-        return fail(PM_ERR_UNSATISFIED_DEPS);
-      }
-    }
-  }
+  return add ? check_requirements(db, cache) : 0;
+}
+
+static int owned_before(const char *path) {
+  if (!previous.pkg) return 0;
+  for (unsigned i = 0; i < previous.payload.count; ++i)
+    if (!strcmp(path, previous.payload.entries[i].file)) return 1;
   return 0;
+}
+
+static int prepare_files(struct file_set *set) {
+  pmpkg_t *pkg = set->pkg;
+  struct pm_archive *a = &set->payload;
+  alpm_list_t *files = alpm_pkg_get_files(pkg);
+  if (!files || pkg->backup || !pm_valid_name(pkg->name) || !pm_valid_version(pkg->version) ||
+      strlen(pkg->name) >= sizeof a->name || strlen(pkg->version) >= sizeof a->version ||
+      !strcmp(pkg->name, "pacman")) return fail(PM_ERR_PKG_INVALID);
+  if (set == &previous) {
+    strcpy(a->name, pkg->name);
+    strcpy(a->version, pkg->version);
+    a->count = 0;
+  }
+  unsigned total = 0, i = 0;
+  for (; files; files = files->next, ++i) {
+    if (i >= PM_MAX_FILES) return fail(PM_ERR_PKG_INVALID);
+    struct pm_entry *entry = &a->entries[i];
+    const char *file = files->data;
+    if (!file || strncmp(file, "bin/", 4) || !pm_valid_name(file + 4) ||
+        !strcmp(file, "bin/pacman") || strlen(file) >= sizeof entry->file ||
+        (i && strcmp(a->entries[i-1].file, file) >= 0)) return fail(PM_ERR_FILE_CONFLICTS);
+    char *path = set->targets[i];
+    if ((unsigned)snprintf(path, PATH_MAX, "%s%s", alpm_option_get_root(), file)
+        >= PATH_MAX) return fail(PM_ERR_PKG_INVALID_NAME);
+    struct stat st;
+    if (set == &incoming) {
+      if (i >= a->count || strcmp(file, entry->file)) return fail(PM_ERR_PKG_INVALID);
+      if (!owned_before(file) && (!lstat(path, &st) || errno != ENOENT))
+        return fail(PM_ERR_FILE_CONFLICTS);
+    } else {
+      strcpy(entry->file, file);
+      if (lstat(path, &st) || read_installed(i, &st, total)) return fail(PM_ERR_PKG_CANT_REMOVE);
+      total += entry->size;
+      ++a->count;
+    }
+  }
+  if (i != a->count) return fail(PM_ERR_PKG_INVALID);
+  return shared_file(a) ? fail(PM_ERR_FILE_CONFLICTS) : 0;
 }
 
 int pm_prepare_local(pmtrans_t *trans) {
   alpm_list_t *list = trans->add ? trans->add : trans->remove;
   if (!list || list->next || (trans->add && trans->remove)) return fail(PM_ERR_TRANS_TYPE);
-  pmpkg_t *pkg = list->data;
-  alpm_list_t *files = alpm_pkg_get_files(pkg);
-  if (!files || pkg->backup || !pm_valid_name(pkg->name) || !pm_valid_version(pkg->version) ||
-      strlen(pkg->name) >= sizeof payload.name || strlen(pkg->version) >= sizeof payload.version ||
-      !strcmp(pkg->name, "pacman")) return fail(PM_ERR_PKG_INVALID);
-  if (trans->remove) {
-    strcpy(payload.name, pkg->name);
-    strcpy(payload.version, pkg->version);
-    payload.count = 0;
-  }
-  unsigned total = 0, i = 0;
-  for (; files; files = files->next, ++i) {
-    if (i >= PM_MAX_FILES) return fail(PM_ERR_PKG_INVALID);
-    struct pm_entry *entry = &payload.entries[i];
-    const char *file = files->data;
-    if (!file || strncmp(file, "bin/", 4) || !pm_valid_name(file + 4) ||
-        !strcmp(file, "bin/pacman") || strlen(file) >= sizeof entry->file ||
-        (i && strcmp(payload.entries[i-1].file, file) >= 0)) return fail(PM_ERR_FILE_CONFLICTS);
-    if ((unsigned)snprintf(targets[i], PATH_MAX, "%s%s", alpm_option_get_root(), file)
-        >= PATH_MAX) return fail(PM_ERR_PKG_INVALID_NAME);
-    struct stat st;
-    if (trans->add) {
-      if (i >= payload.count || strcmp(file, entry->file)) return fail(PM_ERR_PKG_INVALID);
-      if (!lstat(targets[i], &st) || errno != ENOENT) return fail(PM_ERR_FILE_CONFLICTS);
-    } else {
-      strcpy(entry->file, file);
-      if (lstat(targets[i], &st) || read_installed(i, &st, total))
-        return fail(PM_ERR_PKG_CANT_REMOVE);
-      total += entry->size;
-      ++payload.count;
-    }
-  }
-  if (i != payload.count) return fail(PM_ERR_PKG_INVALID);
-  if (shared_file(pkg)) return fail(PM_ERR_FILE_CONFLICTS);
-  return check_dependencies(pkg, trans->add != NULL);
+  incoming.pkg = trans->add ? list->data : NULL;
+  pm_errno = 0;
+  previous.pkg = trans->remove ? list->data :
+                 alpm_db_get_pkg(alpm_option_get_localdb(), incoming.pkg->name);
+  if (pm_errno) return -1;
+  if (previous.pkg && prepare_files(&previous)) return -1;
+  if (incoming.pkg && prepare_files(&incoming)) return -1;
+  return check_dependencies(trans->add);
 }
 
 // Verify from the same exclusive descriptor before publishing the metadata.
@@ -249,10 +296,10 @@ static int matches(int fd, const unsigned char *data, unsigned left) {
   return read(fd, buf, 1) == 0;
 }
 
-static int create_file(unsigned i) {
-  const struct pm_entry *entry = &payload.entries[i];
-  const unsigned char *data = payload.data + entry->offset;
-  int fd = open(targets[i], O_CREAT | O_RDWR | O_EXCL, entry->mode);
+static int create_file(const struct file_set *set, unsigned i) {
+  const struct pm_entry *entry = &set->payload.entries[i];
+  const unsigned char *data = set->payload.data + entry->offset;
+  int fd = open(set->targets[i], O_CREAT | O_RDWR | O_EXCL, entry->mode);
   if (fd < 0) {
     if (errno == ENOSPC) return fail(PM_ERR_DISK_SPACE);
     return fail(errno == EEXIST ? PM_ERR_FILE_CONFLICTS : PM_ERR_WRITE);
@@ -269,36 +316,60 @@ static int create_file(unsigned i) {
                 (st.st_mode & 07777) != entry->mode || st.st_size != entry->size ||
                 !matches(fd, data, entry->size);
   if (!close(fd) && !invalid) return 0;
-  if (unlink(targets[i])) return fail(PM_ERR_TRANS_ABORT);
+  if (unlink(set->targets[i])) return fail(PM_ERR_TRANS_ABORT);
   return fail(full ? PM_ERR_DISK_SPACE : PM_ERR_WRITE);
 }
 
-static int install_files(pmdb_t *db, pmpkg_t *pkg) {
+static int install_files(pmdb_t *db) {
   unsigned created = 0;
-  while (created < payload.count && !create_file(created)) ++created;
-  if (created == payload.count) {
-    int result = pm_db_write(db, pkg);
+  while (created < incoming.payload.count && !create_file(&incoming, created)) ++created;
+  if (created == incoming.payload.count) {
+    int result = pm_db_write(db, incoming.pkg, &incoming.payload);
     if (!result) return 0;
     pm_errno = result == PM_DB_INCOMPLETE ? PM_ERR_TRANS_ABORT : PM_ERR_DB_WRITE;
   }
   while (created) {
-    if (unlink(targets[--created])) pm_errno = PM_ERR_TRANS_ABORT;
+    if (unlink(incoming.targets[--created])) pm_errno = PM_ERR_TRANS_ABORT;
   }
   return -1;
 }
 
-static int remove_files(pmdb_t *db, pmpkg_t *pkg) {
+// Restore every removed member even if another one cannot be recreated.
+// Exclusive creates protect any unexpected file that appeared meanwhile.
+static int restore_previous(pmdb_t *db, unsigned count, enum _pmerrno_t cause) {
+  while (count) {
+    if (create_file(&previous, --count)) cause = PM_ERR_TRANS_ABORT;
+  }
+  if (pm_db_write(db, previous.pkg, &previous.payload)) cause = PM_ERR_TRANS_ABORT;
+  return fail(cause);
+}
+
+static int remove_files(pmdb_t *db) {
   // Compare both exact records to the entire fresh snapshot before unlink.
-  int result = pm_db_remove(db, pkg);
+  int result = pm_db_remove(db, previous.pkg, &previous.payload);
   if (result) return fail(result == PM_DB_INCOMPLETE ? PM_ERR_TRANS_ABORT : PM_ERR_DB_REMOVE);
-  for (unsigned i = 0; i < payload.count; ++i) {
-    if (!unlink(targets[i])) continue;
-    int lost = 0;
-    while (i) {
-      if (create_file(--i)) lost = 1;
-    }
-    if (pm_db_write(db, pkg)) lost = 1;
-    return fail(lost ? PM_ERR_TRANS_ABORT : PM_ERR_PKG_CANT_REMOVE);
+  for (unsigned i = 0; i < previous.payload.count; ++i) {
+    if (unlink(previous.targets[i])) return restore_previous(db, i, PM_ERR_PKG_CANT_REMOVE);
+  }
+  return 0;
+}
+
+// A restrictive Linux umask or default ACL can turn every 0755 create
+// into a mode mismatch, even during rollback. Probe the actual directory
+// before removing anything. The reserved dot name cannot be a member.
+static int check_restore_mode(void) {
+  char path[PATH_MAX];
+  if ((unsigned)snprintf(path, sizeof path, "%sbin/.pm-mode", alpm_option_get_root())
+      >= sizeof path) return fail(PM_ERR_PKG_INVALID_NAME);
+  int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0755);
+  if (fd < 0) return fail(errno == ENOSPC ? PM_ERR_DISK_SPACE : PM_ERR_WRITE);
+  struct stat st;
+  int bad = fstat(fd, &st) || (st.st_mode & 07777) != 0755;
+  if (close(fd)) bad = 1;
+  if (unlink(path)) return fail(PM_ERR_TRANS_ABORT);
+  if (bad) {
+    fprintf(stderr, "error: cannot preserve package file modes\n");
+    return fail(PM_ERR_WRITE);
   }
   return 0;
 }
@@ -306,8 +377,12 @@ static int remove_files(pmdb_t *db, pmpkg_t *pkg) {
 int pm_commit_local(pmtrans_t *trans) {
   pmdb_t *db = alpm_option_get_localdb();
   pmpkg_t *pkg = (trans->add ? trans->add : trans->remove)->data;
-  if (trans->add ? install_files(db, pkg) : remove_files(db, pkg)) return -1;
-
-  printf("%s %s %s\n", trans->add ? "installed" : "removed", pkg->name, pkg->version);
+  if (previous.pkg && (check_restore_mode() || remove_files(db))) return -1;
+  if (incoming.pkg && install_files(db)) {
+    if (!previous.pkg) return -1;
+    return restore_previous(db, previous.payload.count, pm_errno);
+  }
+  const char *action = !incoming.pkg ? "removed" : previous.pkg ? "upgraded" : "installed";
+  printf("%s %s %s\n", action, pkg->name, pkg->version);
   return 0;
 }

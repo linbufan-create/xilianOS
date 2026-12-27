@@ -299,20 +299,39 @@ static void switcher(const struct desktop *d) {
 // Only called for a real window. Home can have the Shell favorite selected.
 static int maximized(const struct desktop *d) { return d->windows[d->home].maximized; }
 
-static unsigned row_count(const struct desktop *d) { return maximized(d) ? UI_MAX_ROWS : UI_ROWS; }
-static int row_width(const struct desktop *d) { return maximized(d) ? 306 : 196; }
-static int row_x(const struct desktop *d) { return maximized(d) ? 7 : d->windows[d->home].x+7; }
-static int footer_y(const struct desktop *d) { return maximized(d) ? 134 : d->windows[d->home].y+98; }
+// A file list can be the inactive half of a split workspace. Its geometry
+// and contents always belong to Files, irrespective of keyboard focus.
+static enum ui_page files_page(const struct desktop *d) {
+  if (!d->home) return d->page;
+  return d->resume == HOME ? VOLUMES : d->resume;
+}
+
+static int tiled(const struct ui_origin *w) { return w->side && !w->maximized; }
+static int tile_x(const struct ui_origin *w) { return w->side == SNAP_RIGHT ? WIDTH/2 : 0; }
+static unsigned row_count(const struct desktop *d) {
+  return d->windows[0].maximized || d->windows[0].side ? UI_MAX_ROWS : UI_ROWS;
+}
+static int row_width(const struct desktop *d) {
+  const struct ui_origin *w = &d->windows[0];
+  return w->maximized ? 306 : w->side ? 146 : 196;
+}
+static int row_x(const struct desktop *d) {
+  const struct ui_origin *w = &d->windows[0];
+  return w->maximized ? 7 : w->side ? tile_x(w)+7 : (int)w->x+7;
+}
+static int footer_y(const struct desktop *d) {
+  return row_count(d) == UI_MAX_ROWS ? 134 : d->windows[0].y+98;
+}
 
 static int row_y(const struct desktop *d, unsigned i) {
-  int top = maximized(d) ? 33 : d->windows[d->home].y+21;
+  int top = row_count(d) == UI_MAX_ROWS ? 33 : d->windows[0].y+21;
   return top + 12*(i%row_count(d));
 }
 
 // Keep label widths bounded even when the current directory path is long.
 static void file_row(const struct desktop *d, unsigned i) {
   static const char *const labels[] = {"RAM workspace", "SD card", "Device nodes"};
-  int volumes = d->page == VOLUMES;
+  int volumes = files_page(d) == VOLUMES;
   int selected = i == (volumes ? d->volume : d->index);
   int x = row_x(d), y = row_y(d,i);
   unsigned ink = selected ? DARK : PAPER;
@@ -322,8 +341,9 @@ static void file_row(const struct desktop *d, unsigned i) {
   box(x,y,row_width(d),11,PANEL);
   if (selected) panel(x,y,row_width(d),11,PINK);
   text(x+5,y+2,selected ? HILL : JADE,type,4);
-  text(x+39,y+2,ink,name,maximized(d) ? 32 : 25);
-  if (maximized(d)) {
+  const struct ui_origin *w = &d->windows[0];
+  text(x+39,y+2,ink,name,w->maximized ? 32 : w->side ? 17 : 25);
+  if (w->maximized) {
     if (volumes) {
       static const char *const kind[] = {"640 KiB", "FAT32", "Virtual"};
       text(260,y+2,ink,kind[i],7);
@@ -343,18 +363,83 @@ static void footer(const struct desktop *d) {
   int x = row_x(d)-7, y = footer_y(d);
   int right = x+row_width(d);
   box(x+7,y-3,row_width(d),12,PANEL);
-  if (d->message) text(x+11,y,PEACH,d->message,31);
-  else if (d->page == BROWSE && d->count) {
+  const char *message = !d->home ? d->message : d->resume == HOME ? 0 : d->resume_message;
+  if (message) text(x+11,y,PEACH,message,23);
+  else if (files_page(d) == BROWSE && d->count) {
     ui_number(n,d->sizes[d->index]);
     text(x+11,y,ICE,n,10);
     text(x+74,y,LILAC,"bytes",5);
-    if (maximized(d)) text(122,y,JADE,"R Refresh",9);
+    if (d->windows[0].maximized) text(122,y,JADE,"R Refresh",9);
     ui_number(n,d->index+1);
     text(right-36,y,PINK,n,2);
     text(right-22,y,LILAC,"/",1);
     ui_number(n,d->count);
     text(right-12,y,PINK,n,2);
   } else text(x+11,y,ICE,"Enter  Browse read-only",23);
+}
+
+static void listing(const struct desktop *d) {
+  unsigned rows = row_count(d);
+  int volumes = files_page(d) == VOLUMES;
+  unsigned first = volumes ? 0 : d->index/rows*rows;
+  unsigned count = volumes ? 3 : d->count;
+  for (unsigned i = first; i < count && i < first+rows; ++i) file_row(d,i);
+  footer(d);
+}
+
+static void tile(const struct desktop *d, unsigned app) {
+  const struct ui_origin *w = &d->windows[app];
+  int x = tile_x(w), focus = app == d->home;
+  enum ui_page page = app == 1 ? NOTES : app == 2 ? SYSTEM : files_page(d);
+  const char *title = page == BROWSE ? d->path :
+                      page == PREVIEW ? d->files[d->index].name : ui_apps[app];
+  box(x,14,160,132,PANEL);
+  box(x,14,160,16,focus ? HILL : RIM);
+  box(x+(x ? 0 : 159),14,1,132,DARK);
+  app_icon(x+5,15,app);
+  text(x+23,19,focus ? SNOW : PAPER,title,13);
+  if (focus) {
+    text(x+110,19,JADE,x ? "F8" : "F7",2);
+    text(x+135,19,PINK,"Esc",3);
+  } else {
+    char shortcut[] = {'F',(char)('1'+app),0};
+    text(x+105,19,JADE,shortcut,2);
+    text(x+123,19,ICE,"Focus",5);
+  }
+  if (page == BROWSE || page == VOLUMES) listing(d);
+  else if (page == PREVIEW) {
+    for (unsigned i = 0; i < UI_LINES; ++i)
+      text(x+11,41+12*i,PAPER,d->documents[0][i],UI_WIDTH);
+    const char *message = focus ? d->message : d->resume_message;
+    if (message) text(x+11,134,PEACH,message,23);
+    else {
+      char number[11];
+      ui_number(number,(focus ? d->scroll : d->resume_scroll)/UI_LINES+1);
+      text(x+11,134,ICE,"Page",4);
+      text(x+41,134,JADE,number,3);
+    }
+  } else if (page == NOTES) {
+    panel(x+6,35,148,91,RIM);
+    for (unsigned i = 0; i < 5; ++i) {
+      text(x+11,42+16*i,PAPER,d->documents[1][i],UI_WIDTH);
+      box(x+11,52+16*i,138,1,HILL);
+    }
+    if (!*d->note) text(x+11,42,PEACH,"No note yet",11);
+    text(x+11,134,JADE,focus ? "E Edit note" : "In memory only",14);
+  } else {
+    text(x+11,43,PINK,"XilianOS 0.3-dev",16);
+    text(x+11,58,PAPER,"Xilian-32 / Nano 20K",20);
+    text(x+11,73,PAPER,"1920x1080 / 30 Hz",17);
+    text(x+11,88,ICE,"8 MiB SDRAM",11);
+    char number[11];
+    unsigned used = ram_used_kib();
+    ui_number(number,used);
+    text(x+11,110,PAPER,"RAMFS",5);
+    text(x+51,110,JADE,number,3);
+    text(x+75,110,ICE,"/ 640 KiB",9);
+    box(x+11,124,138,6,HILL);
+    box(x+11,124,(used*138+639)/640,6,JADE);
+  }
 }
 
 static void expanded_document(const struct desktop *d) {
@@ -421,6 +506,12 @@ static void expanded_system(const struct desktop *d) {
 }
 
 static void window(const struct desktop *d) {
+  if (tiled(&d->windows[d->home])) {
+    tile(d,d->home);
+    unsigned other = ui_companion(d);
+    if (other < UI_TASKS) tile(d,other);
+    return;
+  }
   int x = d->windows[d->home].x, y = d->windows[d->home].y;
   int note = d->page == NOTES;
   int volumes = d->page == VOLUMES;
@@ -441,11 +532,7 @@ static void window(const struct desktop *d) {
     text(x+180,y+7,PINK,"Esc",3);
   }
   if (volumes || d->page == BROWSE) {
-    unsigned rows = row_count(d);
-    unsigned first = volumes ? 0 : d->index/rows*rows;
-    unsigned count = volumes ? 3 : d->count;
-    for (unsigned i = first; i < count && i < first+rows; ++i) file_row(d,i);
-    footer(d);
+    listing(d);
   } else if (maximized(d)) {
     if (d->page == SYSTEM) expanded_system(d);
     else expanded_document(d);

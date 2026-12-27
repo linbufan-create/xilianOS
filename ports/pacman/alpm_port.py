@@ -21,7 +21,7 @@ SELECTION = {
     # Dependency records use the bounded local transaction adapter.
     "package": [(1, 43), (49, 62), (95, 96), (117, 117),
                 (127, 127), (129, 130), (151, 151), (157, 157), (167, 175), (267, 270), (364, 373), (426, 446),
-                (449, 451), (457, 461), (496, 501), (506, 535)],
+                (449, 451), (457, 461), (485, 492), (496, 501), (506, 535)],
     # Trim, split package names and hash strings.
     "util": [(1, 34), (36, 39), (53, 59), (183, 211), (826, 890)],
     # Local ops, directory traversal, BASE and FILES readers, registration.

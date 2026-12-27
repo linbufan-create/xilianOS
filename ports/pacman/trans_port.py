@@ -39,8 +39,8 @@ def prepare(src: Path, out: Path) -> list[Path]:
            "if(close(fd)) { unlink(handle->lockfile); return(-1); }",
            (84, 85), (89, 91), (96, 125), "remove_lock(handle);", (126, 143),
            "handle->trans = NULL;", (144, 148),
-           # Prepare/commit the one local target. Dependencies, architecture
-           # and unsupported metadata are checked before the target is added.
+           # The local adapter preflights both versions under the lock
+           # before the transaction enters the commit state.
            (175, 195), "if(pm_prepare_local(trans)) return(-1);",
            (216, 244), "(void)data;", "if(pm_commit_local(trans)) return(-1);",
            (257, 260), (282, 303), "RET_ERR(PM_ERR_HANDLE_LOCK, -1);",
@@ -49,7 +49,11 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (337, 337), (339, 344), (458, 474))
     select("add", (1, 30), (38, 83),
            "if(!db_local->pkgcache) RET_ERR(PM_ERR_DB_OPEN, -1);",
-           "if(local) RET_ERR(PM_ERR_TRANS_DUP_TARGET, -1);",
+           # Retain the upstream version check. This local port declines
+           # reinstallation and downgrade instead of prompting the user.
+           (84, 84), "pm_errno = 0;", (87, 87),
+           "if(pm_errno) return(-1);",
+           "if(cmp <= 0) RET_ERR(PM_ERR_TRANS_DUP_TARGET, -1);", "}",
            (106, 110), "if(!trans->add) RET_ERR(PM_ERR_MEMORY, -1);", (112, 113))
     select("remove", (1, 70), "trans->remove = alpm_list_add(trans->remove, pkg);",
            "if(!trans->remove) RET_ERR(PM_ERR_MEMORY, -1);", (72, 73))

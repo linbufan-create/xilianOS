@@ -15,9 +15,9 @@ from mirror import Viewer, key_name, simpledialog, wide_key
 
 
 def check_actions(viewer, desktop, legacy):
-    for key in ("F1", "F2", "F3", "F4", "F5", "F6"):
+    for key in ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"):
         assert key_name(key) == key
-    assert key_name("F7") is None
+    assert key_name("F9") is None
     for page, edges in (
         ("Home Files", (90, 158, 182, 206, 230)),
         ("Home Notes", (90, 114, 182, 206, 230)),
@@ -314,6 +314,68 @@ def check_maximized(viewer, desktop):
         assert out.getvalue() == "F6\nF6\nF6\nROW 8\nUpArrow\nF6\n"
 
 
+def check_snap(viewer):
+    for x, side, shortcut in ((0, "left", "F7"), (160, "right", "F8")):
+        status = f"UI GUI Folder 3/9 @{side}+Notes [HD]"
+        for i in range(8):
+            y = 33 + 12*i
+            assert wide_key(status, x+7, y) == wide_key(status, x+152, y+10) == f"ROW {i+1}"
+            assert wide_key(status, x+153, y) is None and wide_key(status, x+7, y+11) is None
+            assert wide_key(status.replace("3/9", "9/9"), x+7, y) == ("ROW 1" if not i else None)
+        assert wide_key(status, x+103, 14) == wide_key(status, x+129, 29) == shortcut
+        assert wide_key(status, x+130, 14) == wide_key(status, x+159, 29) == "Escape"
+        peer = 160-x
+        assert wide_key(status, peer, 14) == wide_key(status, peer+159, 145) == "F2"
+        assert wide_key(status.replace("+Notes", ""), peer+32, 80) is None
+        assert wide_key(status.replace("+Notes", "+System"), peer+88, 66) == "F3"
+        assert wide_key(status, 311, 157) == "SHOW"
+    for page in ("Home Files @right", "Switcher Notes @left", "Notes @left+Notes",
+                 "Folder 3/9 @right+Files", "System @max+Files", "Notes @right+Shell"):
+        assert wide_key(f"UI GUI {page} [HD]", 220, 5) is None
+
+    ram = bytearray(28800)
+    ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    line = "W " + b64encode(ram).decode("ascii") + " UI GUI "
+    both = line + "Folder 3/9 @right+Notes [HD]"
+    for scale in (1, 2):
+        viewer.wide_scale = scale
+        unit = 3*scale
+
+        def point(x, y):
+            return SimpleNamespace(x=x*unit, y=y*unit, x_root=viewer.panel.winfo_rootx()+x*unit,
+                                   y_root=viewer.panel.winfo_rooty()+y*unit, num=0, delta=120)
+
+        out = StringIO()
+        with redirect_stdout(out):
+            for edge, x in ((5, 0), (314, 160)):
+                viewer.draw(line + "Folder 3/9 [HD]")
+                viewer.click(point(85, 30))
+                viewer.hover(point(edge, 90))
+                assert viewer.panel.coords("outline") == [x*unit, 14*unit, (x+160)*unit-1, 146*unit-1]
+                viewer.release(point(edge, 90))
+                assert viewer.busy and not viewer.drag
+            viewer.draw(line + "Folder 3/9 @0,14 [HD]")
+            viewer.click(point(3, 25))
+            viewer.release(point(3, 25))
+            assert not viewer.busy and not viewer.drag
+            viewer.draw(both)
+            viewer.wheel(point(120, 40))
+            viewer.click(point(175, 21))
+            assert not viewer.busy and not viewer.drag
+            viewer.double_click(point(175, 21))
+            viewer.draw(both)
+            viewer.wheel(point(312, 128))
+            viewer.draw(both)
+            viewer.click(point(175, 120))
+            viewer.draw(both)
+            viewer.click(point(100, 110))
+            viewer.draw(line + "Notes @left+Files [HD]")
+            viewer.click(point(166, 95))
+            viewer.draw(both)
+            viewer.click(point(274, 20))
+        assert out.getvalue() == "F7\nF8\nF6\nUpArrow\nROW 8\nF2\nF1\nF8\n"
+
+
 def run(root, hardware):
     viewer = Viewer(root, hardware)
     scan = viewer.scan
@@ -357,6 +419,7 @@ def run(root, hardware):
     check_switcher(viewer, desktop)
     check_windows(viewer, desktop, frame)
     check_maximized(viewer, desktop)
+    check_snap(viewer)
     out = StringIO()
     with redirect_stdout(out):
         viewer.scale = 1

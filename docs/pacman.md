@@ -79,8 +79,8 @@ For gzip, substitute `build/pm_deliver_gzip.elf` above and
 carries only compressed package bytes. The i386 pacman executable on the
 board decompresses them and validates the archive before installation.
 
-At the board prompt use a fresh package name and path. The second install
-of the same name would fail without overwriting the existing file.
+Use a fresh package name and path at the board prompt. Repeating the
+install with the same version will leave the existing file untouched.
 
 ```text
 pacman -U --noconfirm /ram/local.pkg.tar
@@ -194,6 +194,61 @@ and rejects the operation if it would take away their required provider.
 This checks installed package records. File existence is checked separately
 with `-Qk`. Use only a trusted database and packages.
 
+### Upgrading a local package
+
+Point `-U --noconfirm` at an archive whose name matches an installed package
+and whose version is newer according to libalpm. Transfer the archive under
+an unused input name. The client leaves the input intact. For example,
+start with the current resident client, no installed `motd-data` and both
+input names free. Close the terminal and send the two data archives.
+
+```powershell
+python -B scripts/pacman_demo.py --upgrade
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_motd_data.elf -Arguments put
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_data_next_gzip.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+In the board shell, compare the installed version and file list before
+and after the second `-U`. Only `1.11-1` contains `bin/news.txt`.
+
+```text
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Q motd-data
+pacman -Ql motd-data
+pacman -U --noconfirm /ram/local.pkg.tar.gz
+pacman -Q motd-data
+pacman -Ql motd-data
+pacman -Qk motd-data
+cat /ram/bin/news.txt
+pacman -R --noconfirm motd-data
+```
+
+To try both sides of a version constraint, close the terminal and run the
+following from the repository root. It requires the default `[options]`
+configuration and an idle shell or HD Files home. The test uses five
+fresh RAMFS directories. It sends the client over UART for each transaction,
+so a resident query-only client can remain in place.
+
+```powershell
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
+```
+
+The test installs `motd 1.0-1` and `motd-data 1.10-1`. The new `motd`
+requires exactly `motd-data=1.11-1`, so upgrading the program first fails.
+After upgrading the data and then the program, `motd -n` reads a newly
+installed `news.txt`. The test tries an incompatible data upgrade and a
+program downgrade, checks that the installed pair still works, verifies
+each payload against the plain archive and removes the temporary packages.
+
+Each upgrade holds the database lock while it checks both manifests,
+the installed files and their owners. The replacement may add, drop or
+retain paths. Only files owned exclusively by the old version may be
+replaced. The client checks the new requirements, walks their installed
+dependencies to prevent a cycle through the target, and rejects changes
+that would break another package's satisfied requirement. Install needed
+dependencies first. There is no automatic multi-package upgrade.
+
 ### Supported format and safeguards
 
 - The [archive reader](../ports/pacman/archive_port.c) accepts POSIX ustar
@@ -210,23 +265,28 @@ with `-Qk`. Use only a trusted database and packages.
   hyphen before a numeric release. Name and version are each limited to
   23 bytes, and the relative payload path to 31 bytes.
 - Both operations require `--noconfirm` and exactly one target. `-U` accepts
-  new installations only. Install scripts, links, upgrades and
-  existing file or package names are refused. The `pacman` package and
+  fresh installs and strictly newer versions. A reinstall or downgrade
+  reports `duplicate target`. Install scripts, links and unmanaged file
+  collisions are refused. The `pacman` package and
   `bin/pacman` path are reserved. Running an installed program requires a
   compatible static i386 Linux ELF. Use its explicit path with `linux`.
 - For transactions, the root must already contain `bin/` and `db/local/`.
   On the board use `/ram/` or a private subdirectory of it. The WSL tests
   use private `/tmp/` trees. The client creates `db/db.lck` exclusively.
   It checks every destination before writing, reads each new file back,
-  then verifies the database records. On failure it rolls back only files
-  created during this transaction.
-- Before removal, the client snapshots all members and checks both database
-  records, ownership conflicts, sizes, modes and FNV-1a change detectors.
-  Single-file packages retain their original `%XOSFILE%` record. For a
-  multi-file package `%XOSFILES%` also binds each record to its path.
-  These checks cannot authenticate packages. If deleting a later file
-  fails, the client tries to recreate earlier files and both database
-  records. Recreated files can have different inode numbers and timestamps.
+  then verifies the database records. On failure it cleans up the files
+  it created. Before an upgrade or removal it also creates and unlinks an
+  empty `bin/.pm-mode` exclusively to verify that a 0755 file can be restored.
+  A collision or a restrictive Linux umask that strips these bits stops
+  the transaction before any installed files are removed.
+- Before removal or upgrade, the client snapshots all members and checks
+  both database records, ownership conflicts, sizes, modes and FNV-1a change detectors.
+  The original single-file `%XOSFILE%` record relies on the trusted file
+  list for its path. Multi-file `%XOSFILES%` binds each entry to its path.
+  These checks cannot authenticate packages. The previous and incoming
+  payloads occupy separate buffers of up to 64 KiB each. If a later unlink
+  or replacement write fails, the client tries to restore removed files
+  and both original database records. Inode numbers and timestamps may change.
   An incomplete rollback reports `transaction aborted`. Preserve the tree
   for inspection if that happens. There is no crash journal.
 
@@ -306,9 +366,10 @@ uses the upstream section delimiters and a bounded list of validated
 dependency strings. Existing dependency-free records keep their format.
 
 The [transaction selection](../ports/pacman/trans_port.py) retains the
-upstream lock, initialization, target lists, prepare, commit and release
-logic. The [local adapter](../ports/pacman/transaction.c) handles the one
-archive and its install and removal checks in place of the full repository
+upstream lock, initialization, target lists, `alpm_add_pkg` version
+comparison via `_alpm_pkg_compare_versions`, prepare, commit and release.
+The [local adapter](../ports/pacman/transaction.c) handles one archive and
+its install, upgrade and removal checks in place of the full repository
 solver and libarchive. The [database adapter](../ports/pacman/dbops_port.py)
 selects the 3.5.4 database directory and record writers. The
 [record checks](../ports/pacman/dbops.h) restrict deletion to the two
@@ -324,21 +385,24 @@ client, bootstrap and query fixture.
 ```powershell
 python -B scripts/pacman_demo.py
 python -B scripts/pacman_demo.py --tools
-python -B scripts/pacman_demo.py --motd
+python -B scripts/pacman_demo.py --upgrade
 python -B scripts/pacman_demo.py --archive build/machine-1.0-1-i386.pkg.tar
 python -B tests/prepare_tinf.py -v
 python -B tests/pacman_archive.py
 python -B tests/pacman_rollback.py
+python -B tests/pacman_upgrade_rollback.py
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_dbops_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_max_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrade_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
 python -B tests/pacman_transaction.py
 python -B tests/pacman_tools.py
 python -B tests/pacman_deps.py
+python -B tests/pacman_upgrade.py
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
@@ -346,6 +410,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Tools -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Dependencies
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
 ```
 
 The `-Resident` check uses the shell command and absolute ELF path with
@@ -385,6 +450,18 @@ paths, installed bytes, program output and cleanup. The [kernel test](../tests/p
 also replaces the text inside its emulated RAMFS to demonstrate that the
 program reads the installed file. WSL tests cover multi-level removal
 guards, malformed records and an eight-dependency, eight-file package.
+
+The [kernel upgrade test](../tests/pacman_upgrade.py) uses the resident
+client and exercises rollback with the old database directory held busy.
+The [WSL tests](../tests/pacman_upgrade_wsl.py) exercise version
+ordering, path changes, file ownership, restrictive permissions, cycles
+and an eight-file upgrade at the payload limit. The [fault injection
+test](../tests/pacman_upgrade_rollback.py) relinks a private test client.
+After verifying all old files and both records have been unlinked, it
+injects a short write and ENOSPC in either the last payload or the new
+database file list. It compares restored bytes, modes and link counts,
+checks that the lock is gone, then upgrades and removes the same package
+with the unmodified client.
 
 ## Version comparison utility
 

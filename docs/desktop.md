@@ -47,6 +47,7 @@ and accepts the shell commands below.
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
 | F5 | `ui switch` | Open the wide task switcher or advance to the next card |
 | F6 | `ui maximize` | Maximize the active HD window or restore its original position |
+| F7 / F8 | `ui snap left` / `ui snap right` | Tile the active HD window on the left or right. Repeat to restore it. |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
@@ -163,6 +164,34 @@ The line command `ui maximize` toggles the same setting. A status such as
 is disabled until you restore it. Show Desktop and the task switcher
 ignore F6, as do Home, the interface selector, TUI and the smaller GUI.
 
+### Working side by side
+
+Open a folder or text file and press **F7**. Open Notes with **F2** and
+press **F8**. You can now read a file while taking notes with **E**.
+Click the other half to give it focus, or use **F1** and **F2**. The
+first click on an inactive file list only focuses Files. Click a row
+again to open it.
+
+![Files and Notes side by side, rendered by the i386 kernel under Unicorn](display/snapped-windows.png)
+
+In the USB mirror, drag a floating title bar to the left or right edge
+between the two panels. Release when the outline fills half the screen.
+Click **F7** or **F8** on the active title bar to restore the saved
+floating position. **F6** temporarily maximizes a tile. Press it again
+to return to the same half.
+
+The two tiles each use 160x132 logical pixels. Files shows eight rows or
+the current 23-column preview page. Only the focused app accepts input.
+The second tile displays cached content without a background process
+or an open file. For example, `UI GUI Folder 3/9 @left+Notes [HD]`
+means Files has focus on the left and Notes is visible on the right.
+An unoccupied half shows the wallpaper.
+
+Snapping one tile to the occupied opposite half swaps the two apps.
+Snapping a floating app to an occupied half returns its previous occupant
+to floating placement. Show Desktop hides the pair together. Placement
+lasts until you leave for the shell. Snap controls require the HD GUI.
+
 ### Navigating windows
 
 Home and the butterfly open the launcher and end the saved view. From Home,
@@ -179,9 +208,9 @@ the shell. The board redraws the window and reports its position.
 
 The equivalent HD commands are `ui move X Y` for the top-left corner
 (X from 0 to 108, Y from 14 to 33) and `ui row N` to open a visible row
-(1 to 6 on the current page, or 1 to 8 when maximized). The title bar
-starts at 21,24. Non-default
-positions appear as `@X,Y` before `[HD]`. Both commands require the updated
+(1 to 6 on the current page, or 1 to 8 when maximized or tiled). A floating
+title bar starts at 21,24. Non-default positions appear as `@X,Y` before
+`[HD]`. Both commands require the updated
 kernel. An older HD kernel keeps its original keyboard and dock behavior.
 
 The FPGA does not need a mouse controller. There is no window compositor,
@@ -271,10 +300,10 @@ pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/desktop_i386.py build/XilianOS.bin
 ```
 
-To export the task switcher and maximized Files images at USB viewer size,
+To export the task switcher, maximized Files and split view at USB viewer size,
 supply the path of the hardware checkout. This optional step uses Python
-with Tk and saves `task-switcher.png` and `maximized-files.png` in a new
-directory under `build/`.
+with Tk and saves `task-switcher.png`, `maximized-files.png` and
+`snapped-windows.png` in a new directory under `build/`.
 
 ```powershell
 python -B tests/desktop_i386.py build/XilianOS.bin --preview C:/Tools/x86_cpu_from_scratch
@@ -289,6 +318,8 @@ the original window pixel for pixel. Switcher tests check focus wraparound,
 partial updates of the two changed cards, cancellation and previous-app
 recall. The maximize tests cover restoring a moved window, paired preview
 pages, opening the eighth entry and crossing into a short final page.
+The split view tests compare the two halves across focus changes and
+check swapping, selection updates and restoration after displacement.
 The model covers software-visible port behavior only.
 
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual

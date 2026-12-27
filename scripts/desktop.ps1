@@ -31,7 +31,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
   }
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. HD: F4 Show Desktop, F5 Switch task, F6 Maximize/Restore. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
+  Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. HD: F4 Show Desktop, F5 Switch task, F6 Maximize/Restore, F7/F8 Snap left/right. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
     if ($response -ceq 'UI Shell') { break }
@@ -52,9 +52,11 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
         continue
       }
       $response = Invoke-XosCommand "ui note $value"
-    } elseif ($key -in 'F4','F5','F6' -or ($Viewer -and $key -eq 'SHOW')) {
+    } elseif ($key -in 'F4','F5','F6','F7','F8' -or ($Viewer -and $key -eq 'SHOW')) {
       $action = if ($key -eq 'F5') { 'ui switch' }
                 elseif ($key -eq 'F6') { 'ui maximize' }
+                elseif ($key -eq 'F7') { 'ui snap left' }
+                elseif ($key -eq 'F8') { 'ui snap right' }
                 else { 'ui desktop' }
       $response = Invoke-XosCommand $action
       # Older panels used the screen button for Home. Ignore unsupported keys.
@@ -65,7 +67,8 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     } elseif ($keys.ContainsKey($key)) {
       $response = Invoke-XosCommand ("ui " + $keys[$key])
     } elseif ($Viewer) {
-      $command = ConvertTo-XosPointerCommand $key -Maximized:($response -cmatch ' @max \[HD\]\z')
+      $fullHeight = $response -cmatch ' @(max|(left|right)(\+(Files|Notes|System))?) \[HD\]\z'
+      $command = ConvertTo-XosPointerCommand $key -Maximized:$fullHeight
       if ($command) { $response = Invoke-XosCommand $command }
     }
   }

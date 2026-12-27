@@ -92,6 +92,7 @@ static void graphics(void) {
   ignored("ui desktop");
   ignored("ui switch");
   ignored("ui maximize");
+  ignored("ui snap right");
   ignored("ui move 0 14");
   ignored("ui row 3");
   for (unsigned i = 0; i < 3; ++i) compare_move("ui prev",1);
@@ -466,6 +467,74 @@ static void switch_tasks(void) {
   }
 }
 
+static void snap_windows(void) {
+  static uint8_t before[sizeof wide_frame], split[sizeof wide_frame];
+  key("ui exit");
+  key("gui");
+  ignored("ui snap left");
+  key("ui files");
+  key("ui move 52 25");
+  memcpy(before,wide_frame,sizeof before);
+  const char *invalid[] = {"ui snap", "ui snap  left", "ui snap RIGHT",
+                           "ui snap left ", "ui  snap right"};
+  for (unsigned i = 0; i < sizeof invalid / sizeof *invalid; ++i) ignored(invalid[i]);
+  key("ui snap left");
+  ignored("ui move 20 20");
+  expanded();
+  key("ui snap right");
+  wide_move("ui next",1);
+  wide_move("ui prev",1);
+  key("ui snap right");
+  assert(!memcmp(before,wide_frame,sizeof before));
+  key("ui snap left");
+  key("ui row 1");
+  key("ui note Keep this note beside the file");
+  key("ui snap right");
+  check_panel(1,0);
+  assert(color_at(wide_frame,60,15) == 2 && color_at(wide_frame,220,15) == 3);
+  key("ui files");
+  check_panel(0,0);
+  assert(color_at(wide_frame,60,15) == 3 && color_at(wide_frame,220,15) == 2);
+  memcpy(split,wide_frame,sizeof split);
+  for (unsigned i = 1; i < UI_MAX_ROWS; ++i) wide_move("ui next",1);
+  assert(color_at(wide_frame,12,33+7*12) == 7);
+  for (unsigned y = 14; y < 146; ++y)
+    assert(!memcmp(split+160*y+80,wide_frame+160*y+80,80));
+  key("ui snap right");
+  assert(color_at(wide_frame,172,33+7*12) == 7);
+  wide_move("ui next",0);
+  ignored("ui row 8");
+  for (unsigned i = 0; i < UI_MAX_ROWS; ++i) key("ui prev");
+  key("ui snap left");
+  assert(!memcmp(split,wide_frame,sizeof split));
+  key("ui row 1");
+  key("ui next");
+  key("tui");
+  ignored("ui snap right");
+  check(30,9,"Page two");
+  key("gui");
+  memcpy(split,wide_frame,sizeof split);
+  key("ui notes");
+  for (unsigned y = 30; y < 146; ++y)
+    assert(!memcmp(split+160*y,wide_frame+160*y,80));
+  key("ui files");
+  assert(!memcmp(split,wide_frame,sizeof split));
+  key("ui desktop");
+  ignored("ui snap right");
+  key("ui desktop");
+  key("ui switch");
+  ignored("ui snap right");
+  key("ui back");
+  assert(!memcmp(split,wide_frame,sizeof split));
+  key("ui system");
+  key("ui snap left");
+  assert(color_at(wide_frame,60,15) == 3 && color_at(wide_frame,220,15) == 2);
+  key("ui files");
+  key("ui back");
+  key("ui back");
+  assert(!memcmp(before,wide_frame,sizeof before));
+}
+
 static void wide_graphics(const char *dir) {
   set_board(3);
   console_init();
@@ -566,6 +635,7 @@ static void wide_graphics(const char *dir) {
   assert(memcmp(staged,wide_frame,sizeof staged));
   wide_windows();
   switch_tasks();
+  snap_windows();
   key("ui exit");
   assert(!ui_active() && !video_showing() && cursor_on);
 }

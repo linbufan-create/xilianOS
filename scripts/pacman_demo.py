@@ -99,13 +99,14 @@ def build_package(work, name, stem, description, files, *, version="1.0-1", deps
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--upgrade", action="store_true", help="build two motd releases and a conflict")
     group.add_argument("--motd", action="store_true", help="build motd plus its data dependency")
     group.add_argument("--tools", action="store_true", help="bundle echo, id, uname and wc")
     group.add_argument("--archive", type=Path, help="wrap a local .pkg.tar or .pkg.tar.gz for put")
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="obj_pmdemo_", dir=BUILD))
-    if args.motd:
+    if args.motd or args.upgrade:
         # 1.10 vs 1.9 exercises numeric version segments, not string ordering.
         build_package(work, "motd-data", "pm_motd_data", "Welcome text",
                       {"bin/motd.txt": b"Welcome to XilianOS, Cyrene!\n"}, version="1.10-1", mode=0o644)
@@ -113,6 +114,20 @@ def main():
         guest(ROOT / "apps/tools/motd.c", program)
         build_package(work, "motd", "pm_motd", "Print the message of the day",
                       {"bin/motd": program.read_bytes()}, deps=("motd-data>=1.9",))
+        if args.upgrade:
+            build_package(work, "motd-data", "pm_data_next", "Welcome text and news",
+                          {"bin/news.txt": b"The news file was installed by motd-data 1.11-1.\n",
+                           "bin/motd.txt": b"Welcome back to XilianOS, Cyrene!\n"},
+                          version="1.11-1", mode=0o644)
+            source = work / "motd_next.c"
+            source.write_text('#define MOTD_NEWS 1\n#include "tools/motd.c"\n', encoding="ascii")
+            guest(source, work / "motd_next.elf")
+            build_package(work, "motd", "pm_app_next", "Read the welcome text or news",
+                          {"bin/motd": (work / "motd_next.elf").read_bytes()},
+                          version="1.1-1", deps=("motd-data=1.11-1",))
+            build_package(work, "motd-data", "pm_data_conflict", "No news file",
+                          {"bin/motd.txt": b"This package cannot satisfy the pinned dependency.\n"},
+                          version="2.0-1", mode=0o644)
         return
     if args.archive:
         if not args.archive.is_file():

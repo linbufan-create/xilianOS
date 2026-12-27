@@ -3,15 +3,10 @@
 #include <alpm.h>
 #include "archive_port.h"
 
-// The transaction supplies the archive at install time and a fresh read of
-// each file at removal time. Its checksum detects changes, not authenticity.
-const struct pm_archive *pm_payload(void);
-unsigned pm_payload_sum(unsigned index);
-
 enum { PM_DB_INCOMPLETE = -2 };
 int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out);
-int pm_db_write(pmdb_t *db, pmpkg_t *pkg);
-int pm_db_remove(pmdb_t *db, pmpkg_t *pkg);
+int pm_db_write(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
+int pm_db_remove(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
 
 #ifdef XOS_LOCAL_DB_IMPL
 // Included at the end of the ported libalpm/be_local.c translation unit.
@@ -51,9 +46,9 @@ static unsigned pm_db_header(char *buf, unsigned capacity, const pmpkg_t *pkg) {
 
 // Compute the expected bytes once, including each file's change detector.
 // The upstream writers produce NAME, VERSION, DEPENDS and FILES independently.
-static int pm_db_format(pmpkg_t *info, struct pm_db_records *r) {
-  const struct pm_archive *a = pm_payload();
-  if (!a || !a->count || a->count > PM_MAX_FILES) return -1;
+static int pm_db_format(pmpkg_t *info, const struct pm_archive *a, struct pm_db_records *r) {
+  if (!a || !a->count || a->count > PM_MAX_FILES ||
+      strcmp(info->name, a->name) || strcmp(info->version, a->version)) return -1;
   unsigned d = pm_db_header(r->desc, sizeof r->desc, info);
   if (d >= sizeof r->desc || a->deps.count > PM_MAX_DEPS) return -1;
   if (a->deps.count) {
@@ -101,9 +96,13 @@ static int pm_db_format(pmpkg_t *info, struct pm_db_records *r) {
           other->offset < e->offset + e->size) return -1;
     }
     total += e->size;
+    // FNV-1a detects changes. It does not authenticate packages.
+    unsigned sum = 2166136261u;
+    for (unsigned j = 0; j < e->size; ++j)
+      sum = (sum ^ a->data[e->offset + j]) * 16777619u;
     // Keep single-file records byte-compatible with the first transaction port.
     n = snprintf(r->desc + d, sizeof r->desc - d, "%u %u %u%s%s\n",
-                 e->size, e->mode, pm_payload_sum(i),
+                 e->size, e->mode, sum,
                  a->count == 1 ? "" : " ", a->count == 1 ? "" : file);
     if (n >= sizeof r->desc - d) return -1;
     d += n;
@@ -117,12 +116,13 @@ static int pm_db_format(pmpkg_t *info, struct pm_db_records *r) {
   return 0;
 }
 
-static char *pm_db_path(pmdb_t *db, pmpkg_t *info, struct pm_db_records *r) {
+static char *pm_db_path(pmdb_t *db, pmpkg_t *info, const struct pm_archive *a,
+                        struct pm_db_records *r) {
   if (!db || !db->is_local || !db->treename || strcmp(db->treename, "local") ||
       !info || !info->name || !info->version ||
       strlen(info->name) >= 24 || strlen(info->version) >= 24 ||
       !pm_valid_name(info->name) || !pm_valid_version(info->version) ||
-      !_alpm_db_path(db) || (r && (info->backup || pm_db_format(info, r)))) return NULL;
+      !_alpm_db_path(db) || (r && (info->backup || pm_db_format(info, a, r)))) return NULL;
   char *path = get_pkgpath(db, info);
   // A write may create the package directory, a dependency read requires
   // that directory to exist already. Neither may follow a parent symlink.
@@ -163,7 +163,7 @@ static int pm_db_marker(char *p) {
     unsigned size, mode, sum;
     if (++count > PM_MAX_FILES || pm_db_number(&p, ' ', &size) ||
         pm_db_number(&p, ' ', &mode) || pm_db_number(&p, multi ? ' ' : '\n', &sum) ||
-        !size || size > sizeof pm_payload()->data - total ||
+        !size || size > PM_MAX_PAYLOAD - total ||
         (mode != 0644 && mode != 0755)) return -1;
     total += size;
     if (!multi) break;
@@ -201,7 +201,7 @@ static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out) {
 int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out) {
   if (!out) return -1;
   out->count = 0;
-  char *dir = pm_db_path(db, info, NULL);
+  char *dir = pm_db_path(db, info, NULL, NULL);
   if (!dir) return -1;
   char path[PATH_MAX], text[PM_DESC_CAP];
   unsigned len = snprintf(path, sizeof path, "%sdesc", dir);

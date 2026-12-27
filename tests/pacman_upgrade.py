@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Upgrade resident packages on an emulated kernel. Use pacman_demo.py --upgrade."""
+from pathlib import Path
+import sys
+
+from boot_i386 import IMAGE, boot
+from uart_elf import cases, packets, transfer
+
+
+def image(name):
+    return IMAGE.with_name(name + ".elf").read_bytes()
+
+
+def command(text, output):
+    if len(text) > 63:
+        raise AssertionError(text)
+    cases.append((text, output.replace("\n", "\r\n")))
+
+
+kernel = Path(sys.argv[1] if len(sys.argv) > 1 else IMAGE).read_bytes()
+bootstrap = image("pacman_bootstrap")
+if bootstrap.count(image("pacman")) != 1:
+    raise AssertionError("Rebuild pacman_bootstrap.elf")
+transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
+archives = ["pm_motd_data", "pm_motd_gzip", "pm_data_next_gzip", "pm_app_next_gzip",
+            "pm_data_conflict_gzip"]
+for i, name in enumerate(archives):
+    transfer(image(name), "ELF OK\r\nArchive ready\r\nExit 0", f" init 34aa000{i}")
+add = "pacman -U --noconfirm /ram/t34aa000"
+refused = ("error: motd requires motd-data=1.11-1\n"
+           "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
+command(add + "0/a", "installed motd-data 1.10-1\nExit 0")
+command(add + "1/a", "installed motd 1.0-1\nExit 0")
+command(add + "3/a", refused)
+command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
+command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
+# The shell keeps this directory busy. An rmdir failure after unlinking
+# both records must restore them before a subsequent upgrade can succeed.
+command("cd /ram/db/local/motd-data-1.10-1", "OK")
+command(add + "2/a", "error: failed to commit transaction (could not remove database entry)\nExit 1")
+command("cd /ram", "OK")
+command("ls /ram/db/db.lck", "Not found")
+command("ls /ram/bin/news.txt", "Not found")
+command("pacman -Qql motd-data", "/ram/bin/motd.txt\nExit 0")
+command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
+command(add + "2/a", "upgraded motd-data 1.11-1\nExit 0")
+command("linux /ram/bin/motd", "Welcome back to XilianOS, Cyrene!\nExit 0")
+command(add + "3/a", "upgraded motd 1.1-1\nExit 0")
+command(add + "4/a", refused)
+command(add + "1/a", "error: '/ram/t34aa0001/a': duplicate target\nExit 1")
+command("pacman -Q", "motd 1.1-1\nmotd-data 1.11-1\npacman 3.5.4-1\nExit 0")
+command("pacman -Qk motd-data", "motd-data: 2 total files, 0 missing files\nExit 0")
+command("pacman -T motd=1.1 motd-data=1.11-1", "Exit 0")
+command("linux /ram/bin/motd -n", "The news file was installed by motd-data 1.11-1.\nExit 0")
+command("ls /ram/db/local/motd-1.0-1", "Not found")
+command("ls /ram/db/local/motd-data-1.10-1", "Not found")
+command("ls /ram/db/db.lck", "Not found")
+command("pacman -R --noconfirm motd", "removed motd 1.1-1\nExit 0")
+command("pacman -R --noconfirm motd-data", "removed motd-data 1.11-1\nExit 0")
+command("pacman -Q", "pacman 3.5.4-1\nExit 0")
+for i, name in enumerate(archives):
+    transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 34aa000{i}")
+command("ls /ram/bin/news.txt", "Not found")
+command("ls /ram/bin/motd", "Not found")
+command("ls /ram/bin/motd.txt", "Not found")
+command("ls /ram/bin/.pm-mode", "Not found")
+boot(kernel, tuple(cases), packets)
+
+# Replay the documented two-inbox walkthrough in a separate RAMFS.
+cases.clear()
+packets.clear()
+transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
+transfer(image("pm_motd_data"), "ELF OK\r\nSaved /ram/local.pkg.tar\r\nExit 0", " put")
+transfer(image("pm_data_next_gzip"), "ELF OK\r\nSaved /ram/local.pkg.tar.gz\r\nExit 0", " put")
+command("pacman -U --noconfirm /ram/local.pkg.tar", "installed motd-data 1.10-1\nExit 0")
+command("pacman -Q motd-data", "motd-data 1.10-1\nExit 0")
+command("pacman -Ql motd-data", "motd-data /ram/bin/motd.txt\nExit 0")
+command("pacman -U --noconfirm /ram/local.pkg.tar.gz", "upgraded motd-data 1.11-1\nExit 0")
+command("pacman -Q motd-data", "motd-data 1.11-1\nExit 0")
+command("pacman -Ql motd-data", "motd-data /ram/bin/motd.txt\nmotd-data /ram/bin/news.txt\nExit 0")
+command("pacman -Qk motd-data", "motd-data: 2 total files, 0 missing files\nExit 0")
+command("cat /ram/bin/news.txt", "The news file was installed by motd-data 1.11-1.")
+command("pacman -R --noconfirm motd-data", "removed motd-data 1.11-1\nExit 0")
+boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN UPGRADE PASS")
