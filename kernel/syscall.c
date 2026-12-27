@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Single active application. No hardware isolation on this CPU.
+#include "console.h"
+#include "video.h"
 #include "syscall.h"
 #include "elf32.h"
 #include "vfs.h"
@@ -39,13 +41,17 @@ static int valid(uint32_t p, unsigned n) {
 static int input(char *buf, unsigned count) {
   if (pos == used) {
     pos = used = 0;
-    tn20_puts("\036read> ");
+    con_puts("\036read> ");
     for (;;) {
       int c = tn20_getc();
       if (!used && c == 4) return 0;
       if (c == '\r' || c == '\n') break;
-      if (used < sizeof line - 1) line[used++] = (char)c;
+      if (used < sizeof line - 1) {
+        line[used++] = (char)c;
+        if (c >= 32 && c < 127) screen_putc(c);
+      }
     }
+    screen_putc('\n');
     line[used++] = '\n';
   }
   if (count > used - pos) count = used - pos;
@@ -188,6 +194,18 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     }
   }
   switch (nr) {
+    case XOS_IOCTL: {
+      int raw = linux_mode ? linux_resolve(a) : (int)a;
+      if (raw < 0 || (raw < 3 && closed[raw])) return -9;
+      if (raw < 3) return -25;
+      struct file *file = fs_file(raw);
+      if (!file) return -9;
+      if (file->ops != &dev_ops || dev_identity(NULL, file) != DEV_FB) return -25;
+      unsigned size = fb_query_size(b);
+      if (!size) return -25;
+      if (!valid(c, size)) return -14;
+      return fb_query(b, (void *)c);
+    }
     case XOS_BRK:
       if (a >= heap_base && a <= APP_LIMIT &&
           (!linux_mode || a <= heap_end || linux_can_grow(heap_end, a))) {

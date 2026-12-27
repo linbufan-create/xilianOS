@@ -2,7 +2,7 @@
 
 ## XilianOS 0.3-dev (中文)
 
-星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的单任务 32 位串行操作环境。灵感来自昔涟。
+星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的单任务 32 位操作环境，支持串口和可选的屏幕输出。灵感来自昔涟。
 
 [内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
 
@@ -20,6 +20,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | --- | --- |
 | help | 列出命令 |
 | info | 显示版本和编译的硬件目标 |
+| screen info | 查看[屏幕控制台与帧缓冲](#屏幕控制台与帧缓冲) |
 | sd | 验证扇区零并显示 FAT32 分区、起始 LBA 和扇区数 |
 | save /ram/note NOTE.TXT | 使用支持写入的 FPGA 构建在兼容 SD 卡上创建新文件 |
 | mounts | 显示固定挂载路径和访问模式 |
@@ -53,17 +54,46 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 每个 SD 命令重新挂载第一个可用的 FAT32 主分区（MBR 类型 0x0B 或 0x0C），或直接位于 LBA 0 的 FAT32 卷。使用具有 512 字节扇区的 SDHC/SDXC 卡。不支持 GPT、扩展分区、exFAT 和 NTFS。路径从根目录开始。路径中的空格是字面量，没有周围引号。如果长名称不适合，请使用短别名。非 ASCII 字符显示为问号。输出规范化换行符并替换控制字节（制表符除外）。控制台每条命令最多显示 128 个条目或 8192 字节的文件数据。对于列表和文本显示，256 扇区读取预算限制了对损坏介质的操作。预算超支会报告读取错误。
 
+## 屏幕控制台与帧缓冲
+
+使用支持 [C2 视频端口的 Xilian-32 位流](https://github.com/linbufan-create/xilian32/blob/feat/video-console/docs/video.md)。USB 串口负责输入，HDMI 接口输出兼容 DVI 的 720×480 视频，画布为居中的 640×480。执行 `screen info` 查看驱动状态。无视频位流仍可使用串口，旧视频位流保留 COM1 镜像，每次写入时刷新整帧。
+
+| 命令 | 用途 |
+| --- | --- |
+| `screen demo` | 显示 16 色色卡和编号 |
+| `clear` | 返回文本模式，按当前颜色清屏并将光标归位 |
+| `cursor 4 12` | 将下一条提示符定位到第 4 列、第 12 行，列范围 0–79，行范围 0–29 |
+| `color 14 0` | 设置后续字符的前景和背景色，默认值为 `color 7 0` |
+| `fb demo` | 显示 RGB332 彩条与棋盘格，输入 `fb text` 返回文本 |
+| `run :fb` 后输入 `fb show` | 运行[原生 C 绘图示例](apps/fbdemo.c)，再次显示保留的图案 |
+| `linux :fb` | 在支持 INT 80h 和 C2 的位流上运行 [i386 设备测试](tests/linux_fb.c) |
+| `screen test`、`fb test` | 改写对应画面，从 FPGA 回读字符、属性或像素进行自检 |
+
+[控制台](kernel/console.c)独立驱动 80×30 个 ASCII 字符单元。命令输入只在屏幕本地回显，标准输出和错误输出同时送往串口。以 O_WRONLY 打开 `/dev/console` 可只写屏幕。支持 CR、LF、退格、制表、换页，以及 CSI H/f（行列从 1 开始）、A/B/C/D、2J、K、?25h/l 和基本 16 色 SGR。C 字符串 `"\033[2J\033[3;5H\033[96mHello\033[0m"` 会清屏、定位并显示亮青色文字。前台程序退出时恢复文本模式。当前没有本地键盘输入。
+
+[设备节点](kernel/devfs.c)禁止创建、截断和追加。`/dev/fb0` 是可定位的字符设备，160×120，每行 160 字节，共 19,200 字节。左上角为原点，偏移为 `160*y+x`，位 7:5、4:2、1:0 分别表示红、绿、蓝。写入后切换到图形模式。读取使用所有打开实例共享的内核缓存。首次更新初始化整帧，C2 后续只传输修改区间。读写跨过末尾时只传输剩余字节，在末尾读取返回 0，非空写入返回 ENOSPC。越界定位失败。单缓冲更新可能出现撕裂，绕过驱动写端口会导致缓存失配。
+
+通过 ioctl 54 支持 [Linux fbdev](https://docs.kernel.org/fb/api.html) 的两项只读查询，[结构体](apps/fb.h)采用 i386 布局。暂不支持文件 mmap、设置分辨率、平移或直接访问物理显存。不支持的请求返回 ENOTTY。无视频硬件时打开设备返回 ENODEV。
+
+```powershell
+pwsh -NoProfile -File tests/display.ps1
+pwsh -NoProfile -File tests/display_board.ps1 -Port COM4
+```
+
+第一项使用主机模拟端口。第二项连接已运行新内核的板子，替换测试画面并保留运行状态。旧版视频位流加 `-Legacy`。回读能检查 FPGA 显存，接口信号、同步及实际颜色需要接显示器确认。
+
 ## 虚拟文件系统和 RAMFS
 
-[VFS](kernel/vfs.c) 拥有四个共享描述符（3 到 6）、访问模式、文件位置和到[两个后端](kernel/vfs.h)的分派。Shell 命令、ELF 加载器和程序系统调用使用相同的接口。使用 `mounts` 显示固定路由。`sd` 命令探测卡是否存在。
+[VFS](kernel/vfs.c) 拥有四个共享描述符（3 到 6）、访问模式、文件位置和到[三个后端](kernel/vfs.h)的分派。Shell 命令、ELF 加载器和程序系统调用使用相同的接口。使用 `mounts` 显示固定路由。`sd` 命令探测卡是否存在。
 
 | 路径 | 存储 | 生命周期 |
 | --- | --- | --- |
+| /dev | [设备文件](kernel/devfs.c)，按硬件能力提供 | 当前内核运行期间 |
 | /ram | [RAMFS](kernel/ramfs.c)，无卡时读写 | 直到内核重启 |
 | /sd | [FAT32](kernel/fs.c)，只读 | 物理 microSD |
 | / 和未加前缀的路径 | FAT32 根的传统别名 | 物理 microSD |
 
-两个绝对挂载名称匹配完整组件，区分大小写。根枚举保留 SD 内容。使用 `ls /ram` 查看易失性文件。使用 `/sd/ram` 访问名为 ram 的真实 SD 目录。没有工作目录。RAMFS 接受嵌套目录和区分大小写的可打印 ASCII 名称，每个组件最多 63 字节，排除斜杠、反斜杠、点和点点组件。命令行仍有 63 字节总限制。对于 write、append 和 cp，第一个路径在第一个空格处结束。文本存储时不添加换行符。
+绝对挂载名称匹配完整组件，区分大小写。根枚举保留 SD 内容。使用 `ls /ram` 查看易失性文件。使用 `/sd/ram` 或 `/sd/dev` 访问 SD 卡上的同名目录。没有工作目录。RAMFS 接受嵌套目录和区分大小写的可打印 ASCII 名称，每个组件最多 63 字节，排除斜杠、反斜杠、点和点点组件。命令行仍有 63 字节总限制。对于 write、append 和 cp，第一个路径在第一个空格处结束。文本存储时不添加换行符。
 
 ```text
 mkdir /ram/work
@@ -189,6 +219,7 @@ linux /sd/ABI.ELF alpha "two words"
 | 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
 | 141、220 | getdents、getdents64 | 按 4 或 8 字节对齐的变长记录，包含点目录、类型和下一项位置 |
 | 41、63、330 | dup、dup2、dup3 | 复制的描述符共享偏移和追加状态。独立 open 各有偏移 |
+| 54 | ioctl | /dev/fb0 支持 FBIOGET_VSCREENINFO 和 FBIOGET_FSCREENINFO |
 | 55、221 | fcntl、fcntl64 | 支持 F_DUPFD、F_DUPFD_CLOEXEC、F_GETFD、F_SETFD、F_GETFL 和 F_SETFL 的追加标志 |
 
 每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。CLOEXEC 按描述符保存，目前没有 execve。RAMFS 文件在 unlink 后仍可通过已有描述符读写，最后一个打开实例关闭时回收数据。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。

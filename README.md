@@ -6,7 +6,7 @@
 
 ## XilianOS 0.3-dev (English)
 
-A single-task, 32-bit serial operating environment for Xilian-32 on the Tang Nano 20K.
+A single-task, 32-bit operating environment with serial and optional screen output for Xilian-32 on the Tang Nano 20K.
 Inspired by Cyrene.
 
 The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kernel/fs.c)
@@ -29,6 +29,7 @@ Commands take at most 63 printable ASCII characters including the command itself
 | --- | --- |
 | help | List commands |
 | info | Show version and compiled hardware target |
+| screen info | Identify the [screen console and framebuffer](#screen-console-and-framebuffer) |
 | sd | Verify sector zero and show FAT32 partition, starting LBA and sector count |
 | save /ram/note NOTE.TXT | Create a new file on a compatible SD card using a write-enabled FPGA build |
 | mounts | Show fixed mount paths and access modes |
@@ -69,22 +70,75 @@ question marks. Output normalizes newlines and replaces control bytes except tab
 The console shows at most 128 entries or 8192 bytes of file data per command.
 For listing and text display a 256-sector read budget bounds work on damaged media. A budget overrun reports a read error.
 
+## Screen console and framebuffer
+
+Use an Xilian-32 [video build with the C2 ports](https://github.com/linbufan-create/xilian32/blob/feat/video-console/docs/video.md).
+Keep USB connected for input. The optional HDMI output carries DVI-compatible
+720x480 video with a centered 640x480 canvas. A serial-only build still runs
+the shell. Older video builds mirror COM1 and refresh the whole framebuffer
+on each write. Run `screen info` to see which driver is active.
+
+| Command | Effect |
+| --- | --- |
+| `screen demo` | Show all 16 colors and their numbers |
+| `clear` | Select text, erase in the current colors and home the cursor |
+| `cursor 4 12` | Move the next prompt to column 4, row 12. Coordinates start at zero and end at 79, 29 |
+| `color 14 0` | Set foreground and background for subsequent characters. Default is `color 7 0` |
+| `fb demo` | Draw RGB332 bars and a checkerboard. Use `fb text` to see the terminal again |
+| `run :fb` then `fb show` | Draw the [native C example](apps/fbdemo.c) and show its retained image |
+| `linux :fb` | Exercise [i386 fbdev calls](tests/linux_fb.c) on an INT 80h and C2 build |
+| `screen test`, `fb test` | Replace screen contents and check text or pixel RAM through FPGA readback |
+
+The [terminal](kernel/console.c) drives 80x30 printable ASCII cells independently
+of the UART. Shell input echoes on the screen only. Standard output and error
+also go to USB. Open `/dev/console` with O_WRONLY for screen-only writes.
+It accepts CR, LF, BS, TAB, FF, CSI H/f (one-based row and column), A/B/C/D,
+2J, K, ?25h/l and basic 16-color SGR. For example, a C string
+`"\033[2J\033[3;5H\033[96mHello\033[0m"` clears and writes bright cyan text.
+There is no local keyboard. A foreground program returns to text on exit.
+
+[Device files](kernel/devfs.c) cannot be created, truncated or appended.
+`/dev/fb0` is a seekable character device. The image has 120 lines of 160
+bytes each, for 19,200 bytes total. Pixel (x,y) is at `160*y+x` from the top left. Bits 7:5 are red, 4:2 green, 1:0 blue.
+A write selects graphics. A read uses the kernel shadow shared across opens.
+The first update initializes the full frame. C2 writes then update only the
+affected range. Reads and writes stop at the end. At offset 19200 a read
+returns zero and a nonempty write fails with ENOSPC. Seeking beyond is invalid.
+Updates may tear. Applications must use the driver to keep the shadow in sync.
+
+The [i386 layouts](apps/fb.h) support the two read-only
+[Linux fbdev](https://docs.kernel.org/fb/api.html) queries through ioctl 54.
+There is no file-backed mmap, mode setting, panning or user-accessible
+physical framebuffer address. Unsupported requests return ENOTTY.
+On hardware with no video, device opens return ENODEV.
+
+```powershell
+pwsh -NoProfile -File tests/display.ps1
+# With the new kernel already running on a C2 board
+pwsh -NoProfile -File tests/display_board.ps1 -Port COM4
+```
+
+The host test uses simulated I/O. The board test leaves the kernel running
+and changes the displayed contents. Use `-Legacy` for the older video build.
+Readback checks FPGA storage. Check the connector, sync and colors with a monitor.
+
 ## VFS and RAMFS
 
 The [VFS](kernel/vfs.c) owns four shared descriptors (3 through 6), access modes,
-file positions and dispatch to [two backends](kernel/vfs.h). Shell commands,
+file positions and dispatch to [three backends](kernel/vfs.h). Shell commands,
 the ELF loader and program syscalls use the same interface. Use `mounts` to
 show the fixed routes. The `sd` command probes whether the card is present.
 
 | Path | Storage | Lifetime |
 | --- | --- | --- |
+| /dev | [Device files](kernel/devfs.c), based on hardware capabilities | Current kernel session |
 | /ram | [RAMFS](kernel/ramfs.c), read/write without a card | Until the kernel restarts |
 | /sd | [FAT32](kernel/fs.c), read-only | Physical microSD |
 | / and unprefixed paths | Legacy aliases for the FAT32 root | Physical microSD |
 
-The two absolute mount names match whole components, case sensitively.
+Absolute mount names match whole components, case sensitively.
 Root enumeration retains SD contents. Use `ls /ram` to see volatile files.
-Use `/sd/ram` to reach a real SD directory named ram. There is no working directory.
+Use `/sd/ram` or `/sd/dev` for SD directories with those names. There is no working directory.
 RAMFS accepts nested directories and case-sensitive printable ASCII names up to
 63 bytes per component, excluding slash, backslash, dot and dot-dot components.
 The command line still has a 63-byte total limit. For write, append and cp, the
@@ -302,6 +356,7 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | 195, 196, 197 | stat64, lstat64, fstat64 | 96-byte i386 records with wide size and inode fields |
 | 141, 220 | getdents, getdents64 | Variable records aligned to four or eight bytes, with dot entries, type and next cookie |
 | 41, 63, 330 | dup, dup2, dup3 | Duplicates share offset and append state. Separate opens have independent offsets |
+| 54 | ioctl | FBIOGET_VSCREENINFO and FBIOGET_FSCREENINFO on /dev/fb0 |
 | 55, 221 | fcntl, fcntl64 | F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and append control via F_SETFL |
 
 Each launch has 32 descriptor numbers backed by at most four independent VFS

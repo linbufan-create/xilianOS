@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Shell and loader use the same descriptors and mount policy as applications.
-#include "tn20.h"
+#include "console.h"
 #include "vfs.h"
 #include <string.h>
 
@@ -11,11 +11,11 @@ static void number(uint32_t n) {
     buf[i++] = '0' + n % 10;
     n /= 10;
   } while (n);
-  while (i) tn20_putc(buf[--i]);
+  while (i) con_putc(buf[--i]);
 }
 
 static void printable(unsigned c) {
-  tn20_putc(c >= 32 && c < 127 ? (char)c : '?');
+  con_putc(c >= 32 && c < 127 ? (char)c : '?');
 }
 
 static int list(int fd) {
@@ -24,23 +24,24 @@ static int list(int fd) {
   for (unsigned i = 0; ; ++i) {
     int rc = fs_next(fd, &ent, &info);
     if (rc <= 0) {
-      if (!i && !rc) tn20_puts("(empty)\r\n");
+      if (!i && !rc) con_puts("(empty)\r\n");
       return rc;
     }
     if (i == 128) {
-      tn20_puts("[listing limited to 128 entries]\r\n");
+      con_puts("[listing limited to 128 entries]\r\n");
       return 0;
     }
-    if (ent.type == XOS_DT_DIR) tn20_puts("<DIR>");
+    if (ent.type == XOS_DT_DIR) con_puts("<DIR>");
+    else if (ent.type == XOS_DT_CHR) con_puts("<CHR>");
     else number(info.size);
-    tn20_putc(' ');
+    con_putc(' ');
     for (const char *p = ent.name; *p; ++p) printable((uint8_t)*p);
     if (info.alias[0]) {
-      tn20_puts(" [");
+      con_puts(" [");
       for (const char *p = info.alias; *p; ++p) printable((uint8_t)*p);
-      tn20_putc(']');
+      con_putc(']');
     }
-    tn20_puts("\r\n");
+    con_puts("\r\n");
   }
 }
 
@@ -55,15 +56,15 @@ static int cat(int fd) {
       unsigned c = buf[j];
       newline = c == '\n' || c == '\r';
       if (newline) {
-        if (!cr || c != '\n') tn20_puts("\r\n");
-      } else if (c == '\t') tn20_putc('\t');
+        if (!cr || c != '\n') con_puts("\r\n");
+      } else if (c == '\t') con_putc('\t');
       else printable(c);
       cr = c == '\r';
     }
   }
-  if (!newline) tn20_puts("\r\n");
+  if (!newline) con_puts("\r\n");
   struct file *f = fs_file(fd);
-  if (f->pos < f->ops->size(f)) tn20_puts("[truncated at 8192 bytes]\r\n");
+  if (f->pos < f->ops->size(f)) con_puts("[truncated at 8192 bytes]\r\n");
   return 0;
 }
 
@@ -72,6 +73,8 @@ static void report(int rc) {
   switch (rc) {
     case 0: s = "OK"; break;
     case -2: s = "Not found"; break;
+    case -13: s = "Access denied"; break;
+    case -19: s = "Device unavailable"; break;
     case -16: s = "Busy"; break;
     case -17: s = "Already exists"; break;
     case -20: s = "Not a directory"; break;
@@ -83,8 +86,8 @@ static void report(int rc) {
     case -84: s = "SD commit uncertain. Check card before retry"; break;
     case -39: s = "Directory not empty"; break;
   }
-  tn20_puts(s);
-  tn20_puts("\r\n");
+  con_puts(s);
+  con_puts("\r\n");
 }
 
 void fs_command(enum action op, const char *path) {
@@ -93,9 +96,10 @@ void fs_command(enum action op, const char *path) {
     return;
   }
   if (op == SHOW && !*path) {
-    tn20_puts("Usage: cat PATH\r\n");
+    con_puts("Usage: cat PATH\r\n");
     return;
   }
+  if (op == SHOW && xos_dev_path(path)) { report(-13); return; }
   int fd = fs_open(*path ? path : "/", op == LIST ? XOS_O_DIRECTORY : 0);
   if (fd < 0) {
     report(fd);
@@ -108,6 +112,7 @@ void fs_command(enum action op, const char *path) {
 }
 
 static int copy(const char *src, const char *dest) {
+  if (xos_dev_path(src) || xos_dev_path(dest)) return -13;
   int in = fs_open(src, 0);
   if (in < 0) return in;
   int out = fs_open(dest, XOS_O_WRONLY | XOS_O_CREAT | XOS_O_EXCL);
@@ -166,14 +171,14 @@ int fs_shell(char *line) {
     while (*q && *p == *q) { ++p; ++q; }
     if (*q || (*p && *p != ' ')) continue;
     while (*p == ' ') ++p;
-    if (i == MOUNTS) tn20_puts("/ram RAMFS rw volatile\r\n/sd FAT32 ro (also /)\r\n");
-    else if (!*p) tn20_puts("Missing path\r\n");
+    if (i == MOUNTS) con_puts("/ram RAMFS rw volatile\r\n/sd FAT32 ro (also /)\r\n/dev DEVFS devices\r\n");
+    else if (!*p) con_puts("Missing path\r\n");
     else if (i == MKDIR) report(fs_mkdir(p));
     else if (i == RMDIR || i == REMOVE) report(fs_remove(p, i == RMDIR));
     else {
       char *s = p;
       while (*s && *s != ' ') ++s;
-      if (!*s || !s[1]) tn20_puts("Missing text or destination\r\n");
+      if (!*s || !s[1]) con_puts("Missing text or destination\r\n");
       else {
         *s++ = 0;
         if (i == SAVE) report(save(p, s));
@@ -186,6 +191,7 @@ int fs_shell(char *line) {
 }
 
 int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size) {
+  if (xos_dev_path(path)) { report(-13); return 0; }
   int fd = fs_open(path, 0);
   if (fd < 0) {
     report(fd);
@@ -195,11 +201,11 @@ int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size
   f->budget = 513;
   *size = f->ops->size(f);
   unsigned done = 0;
-  if (*size > limit) tn20_puts("ELF exceeds 128 KiB\r\n");
+  if (*size > limit) con_puts("ELF exceeds 128 KiB\r\n");
   else while (done < *size) {
     int n = fs_read(fd, buf + done, *size - done);
     if (n <= 0) {
-      tn20_puts("ELF read failed\r\n");
+      con_puts("ELF read failed\r\n");
       break;
     }
     done += n;

@@ -79,7 +79,7 @@ try {
   }
   Write-Output $info
   if ($Test) {
-    Assert-XosReply 'help' "help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT"
+    Assert-XosReply 'help' "help  info  sd  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo  clear  cursor X Y  color FG BG  fb demo|show|text|test"
     if (!$Attach) {
       Assert-XosReply 'get' ''
       Assert-XosReply 'ls /ram' '(empty)'

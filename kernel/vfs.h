@@ -35,7 +35,10 @@ struct fs_ops {
   int (*rewind)(struct file *);
 };
 
-extern const struct fs_ops fat_ops, ram_ops;
+extern const struct fs_ops fat_ops, ram_ops, dev_ops;
+enum { DEV_ROOT = 1, DEV_FB, DEV_CONSOLE };
+unsigned dev_identity(const char *path, const struct file *f);
+int dev_seek(struct file *f, unsigned pos);
 // RAM node identity and lifetime for Linux status and unlink semantics.
 int ram_identity(const char *path, struct file *file, unsigned *mode, unsigned *links);
 unsigned ram_parent(struct file *file);

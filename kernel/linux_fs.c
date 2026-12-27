@@ -79,8 +79,9 @@ int linux_fcntl(unsigned fd, unsigned cmd, unsigned arg) {
     case 4: {
       if (arg & ~(3u | O_LARGEFILE | XOS_O_DIRECTORY | XOS_O_APPEND)) return -22;
       unsigned append = arg & XOS_O_APPEND;
-      o->flags = (o->flags & ~XOS_O_APPEND) | append;
       struct file *f = fs_file(raw);
+      if (append && f && f->ops == &dev_ops) return -22;
+      o->flags = (o->flags & ~XOS_O_APPEND) | append;
       if (f && f->flags != XOS_O_DIRECTORY) {
         f->flags = (f->flags & ~XOS_O_APPEND) | append;
       }
@@ -143,6 +144,9 @@ int linux_open(const char *path, unsigned flags, unsigned mode) {
     unsigned perm, links;
     o->ino = ram_identity(NULL, f, &perm, &links);
     o->parent = ram_parent(f);
+  } else if (f->ops == &dev_ops) {
+    o->ino = dev_identity(NULL, f);
+    o->parent = DEV_ROOT;
   } else {
     o->ino = fat_path(path, &o->parent);
   }
@@ -180,7 +184,13 @@ int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
     int dir = st.type == XOS_DT_DIR;
     size = dir ? 0 : st.size;
     dev = ram ? 1 : 2;
-    if (ram) {
+    int device = path ? xos_dev_path(path) : f->ops == &dev_ops;
+    if (device) {
+      dev = 4;
+      ino = dev_identity(path, f);
+      if (!dir) rdev = ino == DEV_FB ? 0x1d00 : 0x501;
+      perm = dir ? 0555 : ino == DEV_FB ? 0666 : 0222;
+    } else if (ram) {
       int id = ram_identity(path ? ram_path(path) : NULL, f, &perm, &links);
       if (id < 0) return id;
       ino = id;
@@ -189,7 +199,7 @@ int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
       ino = path ? fat_path(path, &parent) : open_files[raw].ino;
       perm = dir ? 0555 : 0444;
     }
-    mode = (dir ? 0040000u : 0100000u) | perm;
+    mode = (dir ? 0040000u : device ? 0020000u : 0100000u) | perm;
   }
   if (!wide && size > INT32_MAX) return -75;
   unsigned blocks = (size >> 9) + ((size & 511) != 0);

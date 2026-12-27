@@ -1,8 +1,14 @@
 # Preserve the demo as an ELF, including both program headers.
-param([switch]$StatusTest, [switch]$SysTest, [switch]$LibDemo, [switch]$LibTest, [switch]$Int80, [switch]$Idt, [switch]$LinuxAbi, [switch]$LinuxFiles, [switch]$LinuxMemory)
+param([switch]$StatusTest, [switch]$SysTest, [switch]$LibDemo, [switch]$LibTest, [switch]$Int80, [switch]$Idt, [switch]$LinuxAbi, [switch]$LinuxFiles, [switch]$LinuxMemory, [switch]$LinuxFb, [switch]$FbDemo)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-if ($LinuxMemory) {
+if ($LinuxFb) {
+  $elf = & "$PSScriptRoot/build_app.ps1" -LinuxAbi -Source "$root/tests/linux_fb.c" -Output "$root/build/FBTEST.ELF"
+  $name = 'linux_fb'
+} elseif ($FbDemo) {
+  $elf = & "$PSScriptRoot/build_app.ps1" -Libc -Source "$root/apps/fbdemo.c" -Output "$root/build/FBDEMO.ELF"
+  $name = 'fbdemo'
+} elseif ($LinuxMemory) {
   $elf = & "$PSScriptRoot/build_app.ps1" -LinuxAbi -Source "$root/tests/linux_memory.c" -Output "$root/build/MEMORY.ELF"
   $name = 'linux_memory'
 } elseif ($LinuxFiles) {

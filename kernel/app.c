@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Trusted programs share the machine with the kernel. No MMU or privilege isolation.
+#include "console.h"
 #include "tn20.h"
 #include "app.h"
 #include "idt.h"
@@ -8,6 +9,14 @@
 #include "linux_stack.h"
 #include "fs.h"
 #include "../apps/xos.h"
+
+static const uint8_t fb_demo[] = {
+#include "../build/fbdemo.inc"
+};
+
+static const uint8_t fb_probe[] = {
+#include "../build/linux_fb.inc"
+};
 
 static const uint8_t memory_demo[] = {
 #include "../build/linux_memory.inc"
@@ -134,9 +143,9 @@ static int at_line_start;
 void console_write(const char *text, unsigned count) {
   while (count--) {
     char c = *text++;
-    if (c == '\r') continue;
-    if (c == '\n') tn20_putc('\r');
-    tn20_putc(c == 30 ? '?' : c);
+    if (c == '\r') { screen_putc(c); continue; }
+    if (c == '\n') con_putc('\r');
+    con_putc(c == 30 ? '?' : c);
     at_line_start = c == '\n';
   }
 }
@@ -148,11 +157,11 @@ static void app_puts(const char *text) {
 static const struct xos_api api = {XOS_ABI_VERSION, app_puts, syscall_gate};
 
 static void show_status(int status) {
-  if (!at_line_start) tn20_puts("\r\n");
-  tn20_puts("Exit ");
+  if (!at_line_start) con_puts("\r\n");
+  con_puts("Exit ");
   unsigned n = (unsigned)status;
   if (status < 0) {
-    tn20_putc('-');
+    con_putc('-');
     n = 0u - n;
   }
   char digits[10];
@@ -161,8 +170,8 @@ static void show_status(int status) {
     digits[i++] = '0' + n % 10;
     n /= 10;
   } while (n);
-  while (i) tn20_putc(digits[--i]);
-  tn20_puts("\r\n");
+  while (i) con_putc(digits[--i]);
+  con_puts("\r\n");
 }
 
 // Split in place. Double quotes allow spaces in a FAT long name or argument.
@@ -205,22 +214,25 @@ void run_app(char *args, int linux_abi) {
   } while (args[i++]);
   int argc = split(copy, argv);
   if (argc <= 0 || !*argv[0]) {
-    tn20_puts(linux_abi ? "Usage: linux PATH [ARG ...] (max 8 words)\r\n" :
+    con_puts(linux_abi ? "Usage: linux PATH [ARG ...] (max 8 words)\r\n" :
               "Usage: run PATH [ARG ...] (max 8 words)\r\n");
     return;
   }
   if ((uintptr_t)__bss_end > FILE_BASE) {
-    tn20_puts("Kernel too large for ELF staging\r\n");
+    con_puts("Kernel too large for ELF staging\r\n");
     return;
   }
   int probe = !linux_abi && named(argv[0], ":idt");
   const uint8_t *image = demo;
   uint32_t size = sizeof demo;
   if (linux_abi && tn20_in(0x99) != 0x80) {
-    tn20_puts("INT 80h unavailable on this bitstream\r\n");
+    con_puts("INT 80h unavailable on this bitstream\r\n");
     return;
   }
-  if (linux_abi && named(argv[0], ":memory")) {
+  if (named(argv[0], ":fb")) {
+    image = linux_abi ? fb_probe : fb_demo;
+    size = linux_abi ? sizeof fb_probe : sizeof fb_demo;
+  } else if (linux_abi && named(argv[0], ":memory")) {
     image = memory_demo;
     size = sizeof memory_demo;
   } else if (linux_abi && named(argv[0], ":files")) {
@@ -231,14 +243,14 @@ void run_app(char *args, int linux_abi) {
     size = sizeof abi_demo;
   } else if (probe) {
     if (!idt_available()) {
-      tn20_puts("Programmable IDT unavailable on this bitstream\r\n");
+      con_puts("Programmable IDT unavailable on this bitstream\r\n");
       return;
     }
     image = idtcheck;
     size = sizeof idtcheck;
   } else if (!linux_abi && named(argv[0], ":int80")) {
     if (tn20_in(0x99) != 0x80) {
-      tn20_puts("INT 80h unavailable on this bitstream\r\n");
+      con_puts("INT 80h unavailable on this bitstream\r\n");
       return;
     }
     image = intcheck;
@@ -257,15 +269,15 @@ void run_app(char *args, int linux_abi) {
   struct elf32_info info;
   const char *error = elf32_prepare(image, size, (uint8_t *)APP_BASE, &info, linux_abi);
   if (error) {
-    tn20_puts(error);
-    tn20_puts("\r\n");
+    con_puts(error);
+    con_puts("\r\n");
     return;
   }
   uint32_t sp = 0;
   if (linux_abi) {
     sp = linux_stack((uint32_t *)LINUX_STACK_PAGE, &info, argc, argv);
     if (!sp) {
-      tn20_puts("Invalid Linux initial stack\r\n");
+      con_puts("Invalid Linux initial stack\r\n");
       return;
     }
   }
@@ -275,5 +287,6 @@ void run_app(char *args, int linux_abi) {
   int status = app_enter(info.entry, argc, argv, &api, sp);
   idt_end();
   fs_cleanup();
+  console_resume();
   show_status(status);
 }
