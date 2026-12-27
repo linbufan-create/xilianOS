@@ -22,14 +22,15 @@ static int dispatch(char *line) {
   if (equal(line, "help")) {
     con_puts("help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt\r\npwd  cd [PATH|-]  mounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT\r\nscreen info|test|demo|dump  clear  cursor X Y  color FG BG\r\nfb demo|show|text|test|dump  run :fb  linux :fb\r\n");
     ui_help();
+    pkg_help();
   } else if (equal(line, "info")) {
     con_puts("XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM\r\n");
   } else if (equal(line, "run") || (line[0] == 'r' && line[1] == 'u' &&
                                    line[2] == 'n' && line[3] == ' ')) {
-    run_app(line + 3, 0);
+    run_app(line + 3, 0, 0);
   } else if (equal(line, "linux") || (line[0] == 'l' && line[1] == 'i' && line[2] == 'n' &&
                                     line[3] == 'u' && line[4] == 'x' && line[5] == ' ')) {
-    run_app(line + 5, 1);
+    run_app(line + 5, 1, 0);
   } else if (equal(line, "sdboot")) {
     fs_sdboot();
   } else if (equal(line, "sd")) {
@@ -53,7 +54,7 @@ static int dispatch(char *line) {
   } else if (equal(line, "halt")) {
     con_puts("Returning to ROM\r\n");
     return 1;
-  } else if (!screen_command(line) && !fs_shell(line)) {
+  } else if (!screen_command(line) && !fs_shell(line) && !pkg_shell(line)) {
     con_puts("Unknown command\r\n");
   }
   return 0;

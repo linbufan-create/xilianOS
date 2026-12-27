@@ -3,7 +3,8 @@
 #include "pixels.h"
 #include <string.h>
 
-uint8_t canvas[FB_SIZE];
+_Static_assert(FB_SIZE <= sizeof canvas, "shared desktop canvas");
+uint8_t canvas[UI_WIDE_BYTES];
 
 void px_box(int x, int y, int w, int h, unsigned c) {
   if (x < 0) { w += x; x = 0; }

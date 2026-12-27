@@ -53,7 +53,7 @@ static void test_startup(void) {
   assert(info.phdr == APP_BASE + 52 && info.phnum == 2);
 
   const char *argv[] = {"program", "", "two words", "a", "b", "c", "d", "e"};
-  uint32_t sp = linux_stack(page, &info, 8, argv);
+  uint32_t sp = linux_stack(page, &info, 8, argv, NULL);
   assert(sp >= LINUX_STACK_PAGE && !(sp & 15));
   unsigned k = (sp - LINUX_STACK_PAGE) / 4;
   assert(page[k++] == 8);
@@ -79,13 +79,21 @@ static void test_startup(void) {
     }
   }
   assert(!page[k + 1] && (mask & 0x80008278u) == 0x80008278u);
-  assert(!linux_stack(page, &info, 0, argv));
-  assert(!linux_stack(page, &info, 9, argv));
+  // Named package launch keeps the user's short name as argv[0].
+  sp = linux_stack(page, &info, 1, argv, "/ram/bin/program");
+  assert(sp >= LINUX_STACK_PAGE && !(sp & 15));
+  k = (sp - LINUX_STACK_PAGE) / 4;
+  assert(page[k] == 1 && !strcmp(string_at(page[k+1]), "program"));
+  k += 7; // argc, argv[0], NULL, three environment strings, NULL
+  while (page[k] && page[k] != 31) k += 2;
+  assert(page[k] == 31 && !strcmp(string_at(page[k+1]), "/ram/bin/program"));
+  assert(!linux_stack(page, &info, 0, argv, NULL));
+  assert(!linux_stack(page, &info, 9, argv, NULL));
   char huge[4097];
   memset(huge, 'x', sizeof huge);
   huge[4096] = 0;
   argv[0] = huge;
-  assert(!linux_stack(page, &info, 1, argv));
+  assert(!linux_stack(page, &info, 1, argv, NULL));
   puts("XILIANOS LINUX STACK HOST PASS");
 }
 

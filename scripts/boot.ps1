@@ -98,6 +98,9 @@ try {
     if ($Attach -and (Invoke-XosCommand 'pwd') -ceq 'Unknown command') {
       $expectedHelp = $expectedHelp.Replace('pwd  cd [PATH|-]  mounts', 'mounts')
     }
+    if (!$ShellOnly -and (!$Attach -or (Invoke-XosCommand 'xpm') -cne 'Unknown command')) {
+      $expectedHelp += "`r`nxpm -Ss [TERM] | -Q [NAME] | -S NAME | -R NAME"
+    }
     Assert-XosReply 'help' $expectedHelp
     if (!$Attach) {
       Assert-XosReply 'get' ''

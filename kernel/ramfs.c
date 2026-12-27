@@ -19,6 +19,7 @@ static uint8_t pool[CAPACITY];
 
 struct node {
   unsigned parent, type, refs, size, mode;
+  unsigned installed;
   char name[64];
   uint8_t map[BLOCKS];
 };
@@ -57,6 +58,7 @@ static int lookup(const char *path, unsigned create, int exclusive) {
       if (slash && create != XOS_DT_DIR) return -20;
       if (!empty) return -28;
       struct node *p = nodes + empty;
+      p->installed = 0;
       p->parent = parent;
       p->type = create;
       p->mode = create == XOS_DT_DIR ? 0755 : 0644;
@@ -77,7 +79,7 @@ static void truncate_node(struct node *p) {
     used[p->map[i]] = 0;
     --allocated;
   }
-  p->size = 0;
+  p->size = p->installed = 0;
 }
 
 static int ram_stat(const char *path, struct xos_stat *st) {
@@ -147,6 +149,19 @@ unsigned ram_parent(struct file *file) {
 
 void ram_set_mode(struct file *file, unsigned mode) {
   ((struct node *)file->object)->mode = mode & 0755;
+}
+
+// Only the trusted shell can mark a file after installation and readback.
+void ram_mark_installed(struct file *f) {
+  struct node *p = f->object;
+  p->installed = 1;
+  p->mode = 0755;
+}
+
+int ram_installed(const char *path) {
+  if (!xos_ram_path(path)) return 0;
+  int i = lookup(path+4, 0, 0);
+  return i > 0 && nodes[i].installed;
 }
 
 static int ram_rewind(struct file *f) {
@@ -221,6 +236,9 @@ static int ram_write(struct file *f, const void *buf, unsigned n) {
     memcpy(address(p, f->pos + i), (const uint8_t *)buf + i, k);
     i += k;
   }
+  // Any successful write drops the package manager's ownership, even
+  // when the new data is the same size or was written using a Linux fd.
+  p->installed = 0;
   if (end > p->size) p->size = end;
   return n;
 }

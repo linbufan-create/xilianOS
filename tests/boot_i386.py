@@ -71,10 +71,68 @@ CWD = (
     ("pwd", "/ram"),
 )
 
+PACKAGES = (
+    ("xpm -Q", "Not installed"),
+    ("xpm -Ss unam", "uname 1-1  Show system and machine information"),
+    ("xpm -S ../uname", "No matching package"),
+    ("xpm -S echo id", "No matching package"),
+    ("uname", "Install with xpm -S uname"),
+    ("xpm -S uname", "Installed /ram/bin/uname"),
+    ("xpm -S uname", "Already installed"),
+    ("xpm -Ss uname", "uname 1-1 [installed]  Show system and machine information"),
+    ("uname -a", "XilianOS xilian 0.3-dev Xilian-32 i386\r\nExit 0"),
+    ("linux /ram/bin/uname -m", "i386\r\nExit 0"),
+    ("uname -r", "0.3-dev\r\nExit 0"),
+    ("xpm -S echo", "Installed /ram/bin/echo"),
+    ('echo "hello world" Cyrene', "hello world Cyrene\r\nExit 0"),
+    ("xpm -S id", "Installed /ram/bin/id"),
+    ("id", "uid=1000 gid=1000\r\nExit 0"),
+    ("id -u", "1000\r\nExit 0"),
+    ("id -g", "1000\r\nExit 0"),
+    ("xpm -S wc", "Installed /ram/bin/wc"),
+    ("xpm -Q", "echo 1-1\r\nid 1-1\r\nuname 1-1\r\nwc 1-1"),
+    ("write note hello world", "OK"),
+    ("wc note", "0 2 11 note\r\nExit 0"),
+    ("wc -c ./note", "11 ./note\r\nExit 0"),
+    ("wc -w /ram/note", "2 /ram/note\r\nExit 0"),
+    ("wc -l note", "0 note\r\nExit 0"),
+    ("wc .", "wc: regular file required\r\nExit 1"),
+    ("wc", "Usage: wc [-l|-w|-c] FILE\r\nExit 2"),
+    ("rm note", "OK"),
+    ("xpm -R wc", "Removed"),
+    ("xpm -R uname", "Removed"),
+    ("xpm -Q uname", "Not installed"),
+    ("rm bin/id", "OK"),
+    # An existing file is never overwritten, executed or removed by xpm.
+    ("write bin/id original", "OK"),
+    ("xpm -S id", "File exists, not managed"),
+    ("id", "Install with xpm -S id"),
+    ("xpm -R id", "Not installed"),
+    ("cat bin/id", "original"),
+    ("rm bin/id", "OK"),
+    ("xpm -S id", "Installed /ram/bin/id"),
+    ("write bin/id truncated", "OK"),
+    ("xpm -R id", "Not installed"),
+    ("cat bin/id", "truncated"),
+    ("rm bin/id", "OK"),
+    ("append bin/echo changed", "OK"),
+    ("echo", "Install with xpm -S echo"),
+    ("xpm -Q", "Not installed"),
+    ("xpm -R echo", "Not installed"),
+    ("rm bin/echo", "OK"),
+    ("rmdir bin", "OK"),
+)
+
 # tests/board.ps1 -BuildOnly links the production FAT reader with a
 # synthetic partition. Include an stdin line in the native libc test.
 FAT = (
     ("cd /sd", "OK"),
+    ("xpm -S wc", "Installed /ram/bin/wc"),
+    ("wc -c MESSAGE.TXT", "524 MESSAGE.TXT\r\nExit 0"),
+    ("wc MESSAGE.TXT", "1 3 524 MESSAGE.TXT\r\nExit 0"),
+    ("wc broken.txt", "wc: read failed\r\nExit 1"),
+    ("xpm -R wc", "Removed"),
+    ("rmdir /ram/bin", "OK"),
     ("run ./HELLO.ELF fixture", "Hello from ELF32 fixture\r\nExit 0"),
     ("cp hello.elf /ram/app", "OK"),
     ("cd /ram", "OK"),
@@ -155,7 +213,8 @@ def boot(image, cases):
     for (cmd, expected), reply, seen in zip(cases, replies, vectors):
         if reply != b"\r\n" + expected.encode("ascii") + b"\r\n":
             raise AssertionError(f"{cmd!r} expected {expected!r}, got {reply!r}")
-        if cmd.startswith(("linux ", "run :int80")) and 0x80 not in seen:
+        tool = cmd.split()[0] in ("uname", "echo", "id", "wc") and "Exit " in expected
+        if (tool or cmd.startswith(("linux ", "run :int80"))) and 0x80 not in seen:
             raise AssertionError(f"{cmd!r} did not use INT 80h")
         if cmd == "run :idt" and seen != {3, 4, 0x80, 0x81, 0xff}:
             raise AssertionError(f"Unexpected IDT vectors {seen}")
@@ -165,10 +224,12 @@ def boot(image, cases):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture", action="store_true", help="Exercise the synthetic FAT32 build")
+    parser.add_argument("--shell-only", action="store_true", help="Test the catalog-free legacy kernel")
     parser.add_argument("kernel", nargs="?", type=Path)
     args = parser.parse_args()
     default = IMAGE.with_name("fixture.bin") if args.fixture else IMAGE
     image = (args.kernel or default).read_bytes()
     print("Kernel", len(image), sha256(image).hexdigest(), "Unicorn", uc.__version__)
-    boot(image, SMOKE + CWD + (FAT if args.fixture else ()))
+    packages = (("xpm", "Unknown command"),) if args.shell_only else PACKAGES
+    boot(image, SMOKE + CWD + packages + (FAT if args.fixture else ()))
     print("XILIANOS I386 BOOT PASS")

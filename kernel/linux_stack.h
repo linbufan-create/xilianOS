@@ -6,5 +6,5 @@
 // page is a separate, aligned buffer representing the top application page.
 // Returns the target ESP or zero on failure.
 uint32_t linux_stack(uint32_t *page, const struct elf32_info *info,
-                     int argc, const char *const *argv);
+                     int argc, const char *const *argv, const char *executable);
 #endif

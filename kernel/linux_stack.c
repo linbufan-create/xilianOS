@@ -22,11 +22,11 @@ static uint32_t put_string(uint32_t *page, unsigned *top, const char *s) {
 }
 
 uint32_t linux_stack(uint32_t *page, const struct elf32_info *info,
-                     int argc, const char *const *argv) {
+                     int argc, const char *const *argv, const char *executable) {
   if (argc < 1 || argc > 8 || !info->phdr || !info->phnum) return 0;
   memset(page, 0, LINUX_PAGE_SIZE);
   unsigned top = LINUX_PAGE_SIZE;
-  uint32_t execfn = put_string(page, &top, argv[0]);
+  uint32_t execfn = put_string(page, &top, executable ? executable : argv[0]);
   uint32_t platform = put_string(page, &top, "i386");
   uint32_t env[] = {
     put_string(page, &top, "PATH=/ram:/sd"),

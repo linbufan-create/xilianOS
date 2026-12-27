@@ -9,11 +9,11 @@
 enum { WIDTH = 320, HEIGHT = 180, STRIDE = WIDTH/2, CONTROL = 0x3dd, DATA, SEEK_LOW };
 enum { DARK, PANEL, RIM, HILL, VIOLET, LILAC, MIST, PINK, CORAL, PEACH,
        SUN, JADE, SKY, ICE, PAPER, SNOW };
-static uint8_t frame[HEIGHT*STRIDE];
+_Static_assert(sizeof canvas == HEIGHT*STRIDE, "packed wide canvas");
 
 static void dot(int x, int y, unsigned c) {
   if ((unsigned)x >= WIDTH || (unsigned)y >= HEIGHT) return;
-  uint8_t *p = frame + y*STRIDE + x/2;
+  uint8_t *p = canvas + y*STRIDE + x/2;
   *p = x&1 ? (*p & 0xf0) | c : (*p & 15) | (c<<4);
 }
 
@@ -26,7 +26,7 @@ static void box(int x, int y, int w, int h, unsigned c) {
   while (h-- > 0) {
     if (x&1) dot(x,y,c);
     if ((x+w)&1) dot(x+w-1,y,c);
-    memset(frame+y*STRIDE+(x+1)/2, c*17, (w-(x&1))/2);
+    memset(canvas+y*STRIDE+(x+1)/2, c*17, (w-(x&1))/2);
     ++y;
   }
 }
@@ -286,7 +286,7 @@ static void flush(int x, int y, int w, int h) {
   for (; h; --h, at += STRIDE) {
     tn20_out(SEEK_LOW,at);
     tn20_out(CONTROL,0x80 | (at>>8));
-    for (int i = 0; i < bytes; ++i) tn20_out(DATA,frame[at+i]);
+    for (int i = 0; i < bytes; ++i) tn20_out(DATA,canvas[at+i]);
   }
 }
 
@@ -322,9 +322,9 @@ int ui_wide(const struct desktop *d) {
   else window(d);
   dock(d);
   tn20_out(CONTROL,2);
-  for (unsigned i = 0; i < sizeof frame; ++i) tn20_out(DATA,frame[i]);
+  for (unsigned i = 0; i < sizeof canvas; ++i) tn20_out(DATA,canvas[i]);
   tn20_out(CONTROL,1);
   return tn20_in(CONTROL) == 0xe3;
 }
 
-void ui_wide_dump(void) { video_snapshot('W',frame,sizeof frame); }
+void ui_wide_dump(void) { video_snapshot('W',canvas,sizeof canvas); }

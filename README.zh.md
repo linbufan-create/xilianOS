@@ -6,7 +6,9 @@
 
 [内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
 
-[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。
+[离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。没有连接 Arch 软件源，也不读取其软件包格式。
+
+[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。新版宽屏串口镜像支持拖动标题栏、点击文件和滚轮翻页。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 
@@ -47,6 +49,10 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | cp /sd/HELLO.ELF /ram/hello | 复制到新 RAM 文件 |
 | rm /ram/note | 删除 RAM 文件 |
 | rmdir /ram/docs | 删除空 RAM 目录 |
+| xpm -Ss | 列出内置软件包，可附加区分大小写的关键词 |
+| xpm -S wc | 将字数统计程序安装到 /ram/bin |
+| xpm -Q | 查询已安装的程序和版本 |
+| xpm -R wc | 卸载由 XPM 管理的 wc |
 | pwd | 查看当前目录，初始为 /sd |
 | cd /ram | 切换到内存盘。单独输入 cd 回到 /ram，cd - 返回上次目录 |
 | ls | 列出当前目录 |

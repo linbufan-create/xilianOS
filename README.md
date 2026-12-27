@@ -13,12 +13,17 @@ The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kerne
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
 The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. There is no multitasking or memory isolation.
 
+The [offline package manager](docs/packages.md) installs standalone i386
+programs into RAMFS. Try `xpm -Ss`, `xpm -S uname` and `uname -a`.
+Installed commands last for the current kernel session.
+
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#wide-desktop)
 fills the screen with a 320x180 indexed desktop. Other C2 builds use the
 160x120 RGB332 plane. The [three-slot boot image](docs/hd_boot.md) can load
 the same HD kernel from SPI Flash or an additional SD file. Use the PC keyboard
 over USB serial. Tab switches views without losing the selected file or note.
+In the wide USB viewer, drag a title bar, click a file or scroll the preview.
 For a board already running the desktop, run the following in an interactive
 PowerShell terminal to see C2 video RAM or the wide desktop's drawing buffer on the computer.
 
@@ -62,6 +67,10 @@ Commands take at most 63 printable ASCII characters including the command itself
 | cp /sd/HELLO.ELF /ram/hello | Copy into a new RAM file |
 | rm /ram/note | Remove a RAM file |
 | rmdir /ram/docs | Remove an empty RAM directory |
+| xpm -Ss | Search the bundled catalog, optionally followed by a case-sensitive term |
+| xpm -S wc | Install the word count program into /ram/bin |
+| xpm -Q | List installed programs and versions |
+| xpm -R wc | Remove the managed copy of wc |
 | pwd | Show the working directory, initially /sd |
 | cd /ram | Enter RAMFS. Bare cd goes to /ram and cd - swaps to the previous directory |
 | ls | List the current directory |

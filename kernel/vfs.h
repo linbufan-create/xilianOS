@@ -45,6 +45,8 @@ unsigned ram_used_kib(void);
 unsigned ram_parent(struct file *file);
 void ram_set_mode(struct file *file, unsigned mode);
 int ram_unlink(const char *path);
+void ram_mark_installed(struct file *file);
+int ram_installed(const char *path);
 void fat_probe(void);
 struct file *fs_file(unsigned fd);
 int fs_next(unsigned fd, struct xos_dirent *ent, struct listing *extra);

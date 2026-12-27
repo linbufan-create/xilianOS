@@ -204,7 +204,7 @@ static int named(const char *a, const char *b) {
   return *a == *b;
 }
 
-void run_app(char *args, int linux_abi) {
+void run_app(char *args, int linux_abi, const char *executable) {
   // Native arguments live in the app stack. Keep Linux inputs off the page
   // that linux_stack clears before writing strings and pointer vectors.
   const char *words[9];
@@ -270,7 +270,8 @@ void run_app(char *args, int linux_abi) {
     size = sizeof syscheck;
   } else if (linux_abi || !named(argv[0], ":demo")) {
     uint8_t *buffer = (uint8_t *)FILE_BASE;
-    if (!fs_read_image(argv[0], buffer, ELF_FILE_LIMIT, &size)) return;
+    // Installed commands keep their short argv[0] but load from a fixed RAM path.
+    if (!fs_read_image(executable ? executable : argv[0], buffer, ELF_FILE_LIMIT, &size)) return;
     image = buffer;
   }
   struct elf32_info info;
@@ -282,7 +283,7 @@ void run_app(char *args, int linux_abi) {
   }
   uint32_t sp = 0;
   if (linux_abi) {
-    sp = linux_stack((uint32_t *)LINUX_STACK_PAGE, &info, argc, argv);
+    sp = linux_stack((uint32_t *)LINUX_STACK_PAGE, &info, argc, argv, executable);
     if (!sp) {
       con_puts("Invalid Linux initial stack\r\n");
       return;

@@ -20,8 +20,10 @@ $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", 
              "$root/kernel/path.c", "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 if ($ShellOnly) {
-  $sources += "$root/kernel/ui/none.c"
+  $sources += @("$root/kernel/ui/none.c", "$root/kernel/pkg_none.c")
 } else {
+  & "$root/scripts/packages.ps1"
+  $sources += "$root/kernel/pkg.c"
   $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/wide.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c")
 }
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources

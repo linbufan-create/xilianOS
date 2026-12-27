@@ -8,6 +8,7 @@ $root = Split-Path -Parent $PSScriptRoot
 if ($Idt) { $Int80 = $true }
 & "$root/scripts/fatfs.ps1"
 & "$root/scripts/handoff.ps1"
+& "$root/scripts/packages.ps1"
 & "$root/scripts/demo.ps1"
 & "$root/scripts/demo.ps1" -StatusTest
 & "$root/scripts/demo.ps1" -SysTest
@@ -21,13 +22,22 @@ if ($Idt) { $Int80 = $true }
 & "$root/scripts/demo.ps1" -LinuxFb
 & "$root/scripts/demo.ps1" -FbDemo
 & "$root/scripts/demo.ps1" -LibTest -Int80:$Int80
-$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
+$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/pkg.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
              "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
              "$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/wide.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c",
              "$root/kernel/path.c", "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/tests/fixture.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
-$image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
+function Build-XosFixture([string[]]$Files) {
+  $binary = & "$Hardware/scripts/build_tn20_c.ps1" -Source $Files
+  $map = Join-Path (Split-Path $binary) 'guest.map'
+  $end = Select-String -LiteralPath $map -Pattern '^\s*([a-fA-F0-9]+)\s+.*__bss_end = '
+  if (!$end -or [Convert]::ToUInt32($end.Matches[0].Groups[1].Value,16) -gt 0x40000) {
+    throw "Fixture kernel would overlap ELF staging. Check $map"
+  }
+  return $binary
+}
+$image = Build-XosFixture $sources
 if ($BuildOnly) {
   Copy-Item -LiteralPath $image -Destination "$root/build/fixture.bin"
   Write-Output "$root/build/fixture.bin"
@@ -43,7 +53,9 @@ $commands = 'sd','ls','cat message.txt','cat empty.txt','cat broken.txt','cat ab
             'cp /sd/broken.txt /ram/bad','cat /ram/bad','ls /ram','run :libc /','run :libc message.txt',
             'run :sys broken.txt','run :sys absent','run :sys -','Serial input test','run "hello.elf" "two words"','halt'
 if ($Int80) {
-  $commands = @('run :int80','run :int80 message.txt verify','run :int80 -','int80 stdin') + $commands
+  $commands = @('cd /ram','linux :cwd /ram','pwd','cd -','xpm -S wc','wc -c MESSAGE.TXT',
+                'xpm -R wc','rmdir /ram/bin','run :int80','run :int80 message.txt verify',
+                'run :int80 -','int80 stdin') + $commands
 }
 if ($Idt) { $commands = @('run :idt') + $commands }
 $result = ($commands | & pwsh -NoProfile -File "$root/scripts/boot.ps1" -Port $Port -Attach) -join "`n"
@@ -53,7 +65,9 @@ if ($Idt -and !$result.Contains("IDT OK: INT3 INTO 80 81 FF`nExit 0")) {
   throw "IDT failure: $result"
 }
 if ($Int80) {
-  foreach ($marker in "INT 80h OK`nstderr`nbrk OK`nExit 42","INT 80h OK`nfile OK`nExit 0","int80 stdin`nExit 0") {
+  foreach ($marker in "linux :cwd /ram`ni386 cwd OK`nExit 0`npwd`n/ram`ncd -`n/sd",
+                      "xpm -S wc`nInstalled /ram/bin/wc`nwc -c MESSAGE.TXT`n524 MESSAGE.TXT`nExit 0",
+                      "xpm -R wc`nRemoved`nrmdir /ram/bin`nOK", "INT 80h OK`nstderr`nbrk OK`nExit 42","INT 80h OK`nfile OK`nExit 0","int80 stdin`nExit 0") {
     if (!$result.Contains($marker)) { throw "INT 80h failure: $result" }
   }
 }
@@ -113,7 +127,7 @@ if ($LinuxProbe) {
     Set-Content build/fixture_linux.c @('#define XOS_LINUX_PROBE', '#include "../tests/fixture.c"') -Encoding ascii
     $probeSources = $sources -replace '/tests/fixture.c$', '/build/fixture_linux.c'
     $probeSources = $probeSources -replace '/kernel/syscall.c$', '/tests/trace_syscall.c'
-    $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $probeSources
+    $image = Build-XosFixture $probeSources
     & pwsh -NoProfile -File "$Hardware/scripts/send_tn20.ps1" -Port $Port -File $image -Mode32
     if ($LASTEXITCODE) { throw 'Probe upload failed' }
     $checks = 'linux :memory /ram','linux :memory /ram input','abc','linux :files /ram','linux :files /sd fixture','linux :abi alpha "two words"','linux :abi wrong','linux /HELLO.ELF','run /HELLO.ELF','halt'

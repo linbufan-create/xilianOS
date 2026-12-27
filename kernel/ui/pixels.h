@@ -14,5 +14,8 @@ void px_text(int x, int y, unsigned c, const char *s, unsigned limit);
 void px_icon(int x, int y, unsigned c, unsigned id);
 void px_sky(void);
 extern const uint8_t px_glyphs[95][5];
-extern uint8_t canvas[FB_SIZE];
+// ui_gui chooses exactly one renderer from the fixed video capability.
+// The application's /dev/fb0 shadow and the legacy sky cache stay separate.
+enum { UI_WIDE_BYTES = 320*180/2 };
+extern uint8_t canvas[UI_WIDE_BYTES];
 #endif
