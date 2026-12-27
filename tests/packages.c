@@ -48,7 +48,13 @@ static int create(const char *name) {
 int main(void) {
   const char *tool = "/ram/bin/echo";
   struct xos_stat st;
-  assert(!pkg_shell("xpmx") && !pkg_shell("echo-bad"));
+  assert(!pkg_shell("xpmx") && !pkg_shell("echo-bad") && !pkg_shell("pacmanx"));
+  const char *hint = "Stage the pacman ELF with scripts/stage_pacman.ps1\r\n";
+  command("pacman -Q", hint);
+  assert(!fs_mkdir("/ram/bin"));
+  assert(!fs_close(create("/ram/bin/pacman")));
+  command("pacman -Q", hint);
+  assert(!launched && !fs_remove("/ram/bin/pacman", 0) && !fs_remove("/ram/bin", 1));
   int pool = create("/ram/pool");
   assert(fs_lseek(pool, 640*1024-1, 0) == 640*1024-1);
   assert(fs_write(pool, "X", 1) == 1);

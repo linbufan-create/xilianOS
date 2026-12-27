@@ -8,7 +8,9 @@ Everything installed this way disappears on a kernel restart. The compressed
 `-ShellOnly` image omits XPM and the catalog.
 
 The [upstream pacman port](pacman.md) builds separate Linux i386 binaries
-from Arch sources. XPM uses its own catalog and does not read Arch databases.
+from Arch sources. The shell resolves `pacman` specifically to `/ram/bin/pacman`
+when that regular file has the owner execute bit. XPM neither installs this
+file nor reads the Arch database. Each tool lists its own packages.
 
 ## Try it
 

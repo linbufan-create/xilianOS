@@ -42,6 +42,8 @@ int rmdir(const char *path) {
   return result(xos_rmdir(xlc_api, path));
 }
 
+// Linux guests need Linux stat and variable-length directory records.
+#ifndef XLC_LINUX_FS
 int stat(const char *path, struct stat *st) {
   struct xos_stat info;
   if (!st) return result(-EFAULT);
@@ -79,3 +81,4 @@ int closedir(DIR *d) {
   free(d);
   return rc;
 }
+#endif

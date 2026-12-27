@@ -307,6 +307,8 @@ static void window(const struct desktop *d) {
     text(x+13,y+39,PAPER,"Xilian-32  /  Tang Nano 20K",27);
     text(x+13,y+52,PAPER,"1920x1080  30 Hz  /  320x180",28);
     text(x+13,y+65,PAPER,"SDRAM  8 MiB",12);
+    int present = ram_executable(XOS_PACMAN_PATH);
+    text(x+110,y+65,present ? JADE : ICE,present ? "pacman  RAM" : "pacman  --",11);
     text(x+13,y+81,ICE,"RAMFS",5);
     text(x+63,y+81,JADE,d->used,3);
     text(x+87,y+81,ICE,"/ 640 KiB",9);

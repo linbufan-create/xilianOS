@@ -13,9 +13,19 @@ The [offline package manager](docs/packages.md) installs standalone i386
 programs into RAMFS. Try `xpm -Ss`, `xpm -S uname` and `uname -a`.
 Installed commands last for the current kernel session.
 
-A separate [pacman port](docs/pacman.md) builds the upstream `vercmp`
-utility with libalpm's version comparator as a static Linux i386 program.
-The pacman frontend, package transactions and repository sync are still unavailable.
+The [pacman port](docs/pacman.md) runs Arch's 3.5.4 query frontend and the
+local libalpm backend as a Linux i386 ELF. On the full kernel, use an idle
+serial port to stage the executable and its database in fresh RAMFS.
+
+```powershell
+pwsh -NoProfile -File scripts/stage_pacman.ps1 -Port COM4
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+Then enter `pacman -Q`, `pacman -Qq` or `pacman -Ql pacman` at the XilianOS
+prompt. System shows whether the executable is present. This read-only
+client uses a separate database from XPM. It has no install, removal or
+repository sync operations. Staging is needed once per kernel session.
 
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#wide-desktop)

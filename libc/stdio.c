@@ -114,6 +114,8 @@ void rewind(FILE *f) {
   fseek(f, 0, SEEK_SET);
   clearerr(f);
 }
+// Every stream writes synchronously. No buffered output remains to flush.
+int fflush(FILE *f) { return f && f->error ? EOF : 0; }
 int feof(FILE *f) { return f->eof; }
 int ferror(FILE *f) { return f->error; }
 

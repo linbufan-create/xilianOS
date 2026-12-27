@@ -16,3 +16,57 @@ char *strrchr(const char *s, int c) {
   } while (*s++);
   return (char *)last;
 }
+
+#ifdef XOS_PACMAN
+#include <errno.h>
+
+char *strndup(const char *s, size_t n) {
+  size_t len = 0;
+  while (len < n && s[len]) ++len;
+  char *copy = malloc(len + 1);
+  if (copy) {
+    memcpy(copy, s, len);
+    copy[len] = 0;
+  }
+  return copy;
+}
+
+char *strncpy(char *dst, const char *src, size_t n) {
+  size_t i = 0;
+  while (i < n && src[i]) {
+    dst[i] = src[i];
+    ++i;
+  }
+  memset(dst + i, 0, n - i);
+  return dst;
+}
+
+int strcoll(const char *a, const char *b) { return strcmp(a, b); }
+
+char *strsep(char **cursor, const char *delimiters) {
+  char *start = *cursor;
+  if (!start) return NULL;
+  char *end = start;
+  while (*end && !strchr(delimiters, *end)) ++end;
+  if (*end) {
+    *end = 0;
+    *cursor = end + 1;
+  } else *cursor = NULL;
+  return start;
+}
+
+char *strerror(int error) {
+  switch (error) {
+    case ENOENT: return "No such file or directory";
+    case ENOMEM: return "Out of memory";
+    case EACCES: return "Permission denied";
+    case EIO: return "I/O error";
+    case EMFILE: return "Too many open files";
+    case ENOTDIR: return "Not a directory";
+    case EISDIR: return "Is a directory";
+    case ENAMETOOLONG: return "File name too long";
+    case EINVAL: return "Invalid argument";
+    default: return "Unknown error";
+  }
+}
+#endif

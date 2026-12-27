@@ -101,12 +101,15 @@ static int format(struct output *o, const char *fmt, va_list ap) {
   return flush(o) ? -1 : (int)o->count;
 }
 
-int fprintf(FILE *f, const char *fmt, ...) {
+int vfprintf(FILE *f, const char *fmt, va_list ap) {
   struct output out;
   init(&out, f, NULL, 0);
+  return format(&out, fmt, ap);
+}
+int fprintf(FILE *f, const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  int rc = format(&out, fmt, ap);
+  int rc = vfprintf(f, fmt, ap);
   va_end(ap);
   return rc;
 }

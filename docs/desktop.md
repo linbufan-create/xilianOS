@@ -79,7 +79,13 @@ The bottom panel follows a KDE Plasma-style layout. The four fixed buttons
 open Files, Notes, System or Shell. Pink marks the selected favorite and
 mint marks the foreground app. The RAMFS indicator shows total capacity on
 Home and the percentage used inside apps. In the USB viewer, click it for
-System. The far-right screen button returns to Home. The butterfly opens the
+System. Its pacman indicator checks whether `/ram/bin/pacman` is a regular
+file with the owner execute bit. The full loader validates the ELF on launch.
+See [staging the query client](pacman.md) for the corresponding shell commands.
+
+![System view after staging pacman, replayed from the board drawing buffer](display/pacman-system.png)
+
+The far-right screen button returns to Home. The butterfly opens the
 launcher from an app or the interface selector from Home. Click a launcher
 entry to open it directly. These controls use the existing keyboard commands.
 

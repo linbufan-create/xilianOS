@@ -158,6 +158,13 @@ void ram_mark_installed(struct file *f) {
   p->mode = 0755;
 }
 
+// Shell and desktop share the same lookup. ELF validation still happens on launch.
+int ram_executable(const char *path) {
+  if (!xos_ram_path(path)) return 0;
+  int i = lookup(path+4, 0, 0);
+  return i > 0 && nodes[i].type == XOS_DT_REG && (nodes[i].mode & 0100);
+}
+
 int ram_installed(const char *path) {
   if (!xos_ram_path(path)) return 0;
   int i = lookup(path+4, 0, 0);

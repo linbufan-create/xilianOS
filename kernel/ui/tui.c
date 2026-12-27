@@ -113,7 +113,9 @@ static void panel(const struct desktop *d) {
       label(47,9+2*i,WHITE,values[i]);
     }
     label(52,19,ICE,"/ 640 KiB");
-    label(30,22,MUTED,"Input   USB serial  /  562500 baud");
+    label(30,21,SKY,"pacman");
+    label(47,21,WHITE,ram_executable(XOS_PACMAN_PATH) ? "/ram/bin/pacman" : "Not staged");
+    label(30,23,MUTED,"Input   USB serial  /  562500 baud");
   } else {
     int memo = d->page == NOTES;
     text(30,6,PINK,NIGHT,memo ? "Notes   /   RAM" : d->files[d->index].name,44);

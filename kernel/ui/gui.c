@@ -142,6 +142,8 @@ static void system_page(const struct desktop *d) {
   px_text(11,35,WHITE,"XilianOS 0.3-dev",16);
   px_text(11,45,AQUA,"Xilian-32 / Nano 20K",20);
   px_text(11,55,WHITE,"SDRAM  8 MiB",12);
+  int present = ram_executable(XOS_PACMAN_PATH);
+  px_text(93,55,present ? MINT : HAZE,present ? "pacman +" : "pacman -",8);
   px_text(11,65,WHITE,"Video  C2 160x120",17);
   px_text(11,78,HAZE,"RAMFS",5);
   px_text(53,78,WHITE,d->used,3);

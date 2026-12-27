@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Select the read-only local database backend from verified pacman 3.5.4."""
+from hashlib import sha256
+from pathlib import Path
+
+
+# Inclusive upstream lines, with copyright headers. The digest covers the full
+# files in this order, so a source change cannot silently shift a selection.
+SELECTION = {
+    # Handle lifetime and root, DB path, local database and log options.
+    "handle": [(1, 28), (30, 66), (74, 96), (124, 141), (241, 249),
+               (259, 267), (295, 375)],
+    # Unregister, lookups, paths and package cache. No sync, group or regex API.
+    "db": [(1, 31), (33, 44), (65, 96), (209, 231), (301, 366),
+           (454, 490), (492, 525), (580, 596)],
+    "log": [(1, 34), (91, 103)],  # Callback only, no log file.
+    # Local name, version and files accessors, allocation, cleanup and sorting.
+    # No dependencies or deltas are populated by this build.
+    "package": [(1, 43), (167, 175), (267, 270), (364, 373), (426, 446),
+                (449, 451), (457, 461), (496, 501)],
+    # Trim, split package names and hash strings.
+    "util": [(1, 34), (36, 39), (53, 59), (183, 211), (826, 890)],
+    # Local ops, directory traversal, BASE and FILES readers, registration.
+    # Leave out changelogs, DESC, scriptlets, database creation and writes.
+    "be_local": [(1, 48), (74, 84), (208, 221), (300, 300), (302, 303),
+                 (323, 323), (329, 329), (351, 546), (671, 697), (706, 718),
+                 (932, 1006)],
+    "pkghash": [(1, 330)],
+}
+SOURCE_SHA256 = "eb60bffe173f2fa54469794ecf4f3a0512e4b052d0b72128e84227a356428a27"
+
+
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError(f"unexpected libalpm source around {old!r}")
+    return text.replace(old, new)
+
+
+def local_io(text):
+    # readdir returns NULL for both EOF and errors. Never publish a partial
+    # package cache after an I/O failure. Keep the separate version scan intact.
+    scan, version = text.split("static int local_db_version(")
+    scan = replace_once(scan, "if(fstat(dirfd(dbdir), &buf) != 0) {",
+                        "if(fstat(dirfd(dbdir), &buf) != 0) {\n\t\tclosedir(dbdir);")
+    scan = replace_once(scan, "est_count = 0;", "errno = 0;\n\t\test_count = 0;")
+    scan = replace_once(scan, "rewinddir(dbdir);", """if(!errno) rewinddir(dbdir);
+		if(errno) goto db_error;""")
+    scan = replace_once(scan, "while((ent = readdir(dbdir))", "while(errno = 0, (ent = readdir(dbdir))")
+    # A duplicate name would otherwise select a version by enumeration order.
+    tail = "\n\t\t}\n\n\t\tpkg->origin = PKG_FROM_LOCALDB;"
+    scan = replace_once(scan, "continue;" + tail, "goto db_error;" + tail)
+    marker = "\n\t\t}\n\n\t\t/* add to the collection */"
+    scan = replace_once(scan, "continue;" + marker, "goto db_error;" + marker)
+    scan = replace_once(scan, "closedir(dbdir);\n\t\t\tRET_ERR(PM_ERR_MEMORY, -1);",
+                        "goto db_error;")
+    scan = replace_once(scan, "\n\t\tcount++;", """
+		if(db->pkgcache->entries != (size_t)count + 1) {
+			_alpm_pkg_free(pkg);
+			goto db_error;
+		}
+		count++;""")
+    scan = replace_once(scan, "closedir(dbdir);\n\tif(count > 0)", """if(errno) goto db_error;
+	closedir(dbdir);
+	if(count > 0)""")
+    scan = replace_once(scan, "return(count);", """return(count);
+db_error:
+	closedir(dbdir);
+	if(db->pkgcache) {
+		alpm_list_free_inner(db->pkgcache->list, (alpm_list_fn_free)_alpm_pkg_free);
+		_alpm_pkghash_free(db->pkgcache);
+		db->pkgcache = NULL;
+	}
+	RET_ERR(PM_ERR_DB_OPEN, -1);""")
+    scan = replace_once(scan, "sprintf(pkgpath,", "snprintf(pkgpath, len,")
+    scan = replace_once(scan, "if(access(pkgpath, F_OK))", "if(!pkgpath || access(pkgpath, F_OK))")
+    scan = replace_once(scan, 'snprintf(path, PATH_MAX, "%sfiles", pkgpath);',
+                        'if((unsigned)snprintf(path, PATH_MAX, "%sfiles", pkgpath) >= PATH_MAX) goto error;')
+    # A genuinely empty list is valid. Unknown nonempty records outside the
+    # two supported sections and I/O errors must not silently return success.
+    scan = replace_once(scan, "\t\t\t}\n\t\t}\n\t\tfclose(fp);\n\t\tfp = NULL;",
+                        """			} else if(*line) {
+				goto error;
+			}
+		}
+		if(ferror(fp)) goto error;
+		fclose(fp);
+		fp = NULL;""")
+    return scan + "static int local_db_version(" + version
+
+
+def adapt(name, text):
+    if name == "pkghash":
+        # Exact 70% threshold without floating point. At most 976369 buckets.
+        return replace_once(text, "(hash->entries + 1) / MAX_HASH_LOAD > hash->buckets",
+                            "(hash->entries + 1) * 10 > hash->buckets * 7")
+    if name == "util":
+        # The 3.5.4 reverse scan can run before target on malformed names.
+        text = replace_once(text, "while (*(end - 1)", "while (end > target && *(end - 1)")
+        return replace_once(text, """for(version = end - 1; *version && *version != '-'; version--);
+	for(version = version - 1; *version && *version != '-'; version--);""",
+                            """if(end == target) return(-1);
+	for(version = end - 1; version > target && *version != '-'; version--) {}
+	if(version == target || version == end - 1 || version[-1] == '-') return(-1);
+	for(version--; version > target && *version != '-'; version--) {}""")
+    if name == "db":
+        if text.count("sprintf(db->_path,") != 2:
+            raise ValueError("unexpected database path construction")
+        text = replace_once(text, "_alpm_pkghash_free(db->pkgcache);",
+                            "_alpm_pkghash_free(db->pkgcache);\n\tdb->pkgcache = NULL;")
+        return text.replace("sprintf(db->_path,", "snprintf(db->_path, pathsize,")
+    if name == "be_local":
+        text = local_io(text)
+        # Distinguish a failed file-list read from a valid, empty file list.
+        text = replace_once(text, "_alpm_local_db_read(pkg->origin_data.db, pkg, INFRQ_FILES);",
+                            """if(_alpm_local_db_read(pkg->origin_data.db, pkg, INFRQ_FILES) != 0) {
+			FREELIST(pkg->files);
+			FREELIST(pkg->backup);
+			RET_ERR(PM_ERR_DB_OPEN, NULL);
+		}""")
+        text = replace_once(text, "/* bitmask logic here:", """if(inforeq & ~(INFRQ_BASE | INFRQ_FILES)) {
+		RET_ERR(PM_ERR_WRONG_ARGS, -1);
+	}
+	/* bitmask logic here:""")
+    return text
+
+
+def prepare(src: Path, out: Path) -> list[Path]:
+    """Emit selected translation units into a private build directory."""
+    lib = src / "lib/libalpm"
+    sources = {name: (lib / f"{name}.c").read_bytes() for name in SELECTION}
+    if sha256(b"".join(sources.values())).hexdigest() != SOURCE_SHA256:
+        raise ValueError("libalpm source differs from the verified pacman 3.5.4 release")
+    units = [lib / name for name in ("alpm.c", "alpm_list.c", "error.c")]
+    for name, ranges in SELECTION.items():
+        lines = sources[name].decode("utf-8").splitlines(keepends=True)
+        text = "".join(f'#line {first} "lib/libalpm/{name}.c"\n' + "".join(lines[first-1:last])
+                       for first, last in ranges)
+        unit = out / f"alpm_{name}.c"
+        with unit.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(adapt(name, text))
+        units.append(unit)
+    return units
