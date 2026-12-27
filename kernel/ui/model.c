@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One selection model. Keep no file descriptors live across commands.
+#include "ui.h"
+#include "../console.h"
+#include "../video.h"
+#include <string.h>
+
+const char *const ui_apps[] = {"Files", "Notes", "System", "Shell"};
+const char *const ui_volumes[] = {"/ram", "/sd", "/dev"};
+static struct desktop d;
+static int active;
+static unsigned char preview[1024];
+static unsigned length, total;
+
+static int same(const char *a, const char *b) {
+  while (*a && *a == *b) { ++a; ++b; }
+  return *a == *b;
+}
+
+void ui_number(char *out, unsigned value) {
+  char buf[10];
+  unsigned n = 0;
+  do {
+    buf[n++] = '0' + value % 10;
+    value /= 10;
+  } while (value);
+  while (n) *out++ = buf[--n];
+  *out = 0;
+}
+
+// Never interpret file contents as cursor controls or UART prompts.
+static void wrap(const unsigned char *p, unsigned n) {
+  unsigned row = 0, col = 0;
+  memset(d.content, 0, sizeof d.content);
+  for (unsigned i = 0; i < n; ++i) {
+    unsigned ch = p[i];
+    if (ch == '\r' || ch == '\n') {
+      if (ch == '\r' && i + 1 < n && p[i+1] == '\n') ++i;
+      ++row;
+      col = 0;
+    } else {
+      if (col == UI_WIDTH) { ++row; col = 0; }
+      if (row >= d.scroll && row - d.scroll < UI_LINES)
+        d.content[row - d.scroll][col] = ch >= 32 && ch < 127 ? ch : '.';
+      ++col;
+    }
+  }
+  d.lines = row + (col != 0);
+}
+
+static void refresh(unsigned select) {
+  d.page = BROWSE;
+  d.index = d.count = 0;
+  d.message = 0;
+  int fd = fs_open(d.path, XOS_O_DIRECTORY);
+  if (fd < 0) { d.message = "Cannot open folder"; return; }
+  fs_file(fd)->budget = 257;
+  struct listing meta;
+  // Fill each entry in place. A struct assignment emits unsupported REP MOVSB.
+  int rc = 0;
+  while (d.count < UI_ENTRIES && (rc = fs_next(fd, &d.files[d.count], &meta)) > 0)
+    d.sizes[d.count++] = meta.size;
+  if (d.count == UI_ENTRIES) {
+    struct xos_dirent more;
+    rc = fs_getdents(fd, &more);
+    if (rc > 0) d.message = "First 64 entries";
+  }
+  if (fs_close(fd) || rc < 0) {
+    d.message = "Directory read failed";
+    d.count = 0;
+  } else if (!d.count) d.message = "Empty folder";
+  if (select < d.count) d.index = select;
+}
+
+static void view(void) {
+  if (!d.count) return;
+  const struct xos_dirent *item = d.files + d.index;
+  if (item->type == XOS_DT_CHR) { d.message = "Device info only"; return; }
+  unsigned end = 0;
+  while (d.path[end]) ++end;
+  unsigned n = 0;
+  const char *name = item->name;
+  while (name[n]) {
+    if (name[n] == '/' || name[n] == '\\' || name[n] == ':') {
+      d.message = "Invalid name";
+      return;
+    }
+    ++n;
+  }
+  if (!n || same(name, ".") || same(name, "..")) { d.message = "Invalid name"; return; }
+  if (end + n + 2 > sizeof d.path) { d.message = "Path too long"; return; }
+  d.path[end] = '/';
+  memcpy(d.path + end + 1, name, n + 1);
+  if (item->type == XOS_DT_DIR) { refresh(0); return; }
+  int fd = fs_open(d.path, 0);
+  d.path[end] = 0;
+  if (fd < 0) { d.message = "Cannot open file"; return; }
+  fs_file(fd)->budget = 257;
+  int got = fs_read(fd, preview, sizeof preview);
+  if (fs_close(fd) || got < 0) { d.message = "File read failed"; return; }
+  length = (unsigned)got;
+  total = d.sizes[d.index];
+  d.page = PREVIEW;
+  d.message = !length ? "Empty file" : total > length ? "Preview truncated" : 0;
+  d.scroll = 0;
+  wrap(preview, length);
+}
+
+static void folder(void) {
+  const char *p = ui_volumes[d.volume];
+  unsigned i = 0;
+  while (p[i]) { d.path[i] = p[i]; ++i; }
+  d.path[i] = 0;
+  refresh(0);
+}
+
+static void back(void) {
+  d.message = 0;
+  if (d.page == PREVIEW) refresh(d.index);
+  else if (d.page == BROWSE) {
+    unsigned i = 0;
+    while (d.path[i]) ++i;
+    while (i && d.path[i - 1] != '/') --i;
+    if (i <= 1) d.page = VOLUMES;
+    else { d.path[i-1] = 0; refresh(0); }
+  } else d.page = HOME;
+}
+
+static unsigned cycle(unsigned at, unsigned count, int forward) {
+  if (!count) return 0;
+  if (forward) return at + 1 < count ? at + 1 : 0;
+  return at ? at - 1 : count - 1;
+}
+
+static void move(int forward) {
+  if (d.page == HOME) d.home = cycle(d.home, 4, forward);
+  if (d.page == VOLUMES) d.volume = cycle(d.volume, 3, forward);
+  if (d.page == BROWSE) d.index = cycle(d.index, d.count, forward);
+  if (d.page == PREVIEW) {
+    if (forward && d.scroll + UI_LINES < d.lines) d.scroll += UI_LINES;
+    if (!forward && d.scroll) d.scroll -= UI_LINES;
+    wrap(preview, length);
+  }
+}
+
+static void leave(void) {
+  if (!active) return;
+  active = 0;
+  console_overlay(0);
+  console_resume();
+  screen_clear();
+}
+
+static void notes(void) {
+  unsigned n = 0;
+  while (d.note[n]) ++n;
+  d.scroll = 0;
+  d.page = NOTES;
+  d.message = n ? 0 : "No note yet";
+  wrap((const unsigned char *)d.note, n);
+}
+
+static void open_selection(void) {
+  if (d.page == HOME) {
+    d.message = 0;
+    if (!d.home) d.page = VOLUMES;
+    else if (d.home == 1) notes();
+    else if (d.home == 2) {
+      d.page = SYSTEM;
+      ui_number(d.used, ram_used_kib());
+    } else leave();
+  } else if (d.page == VOLUMES) folder();
+  else if (d.page == BROWSE) view();
+}
+
+void ui_help(void) {
+  con_puts("ui tui|home|prev|next|open|back|refresh|note TEXT|status|exit\r\n");
+}
+
+int ui_active(void) { return active; }
+
+static void status(void) {
+  static const char *const pages[] = {"Home", "Volumes", "Folder", "Preview", "Notes", "System"};
+  if (!active) { con_puts("UI Shell\r\n"); return; }
+  con_puts("UI TUI ");
+  con_puts(pages[d.page]);
+  if (d.page == HOME) { con_putc(' '); con_puts(ui_apps[d.home]); }
+  else if (d.page == VOLUMES) { con_putc(' '); con_puts(ui_volumes[d.volume]); }
+  else if (d.page == BROWSE || d.page == PREVIEW) {
+    char number[11];
+    unsigned index = d.page == BROWSE ? d.index : d.scroll / UI_LINES;
+    unsigned count = d.page == BROWSE ? d.count : (d.lines + UI_LINES - 1) / UI_LINES;
+    ui_number(number, count ? index + 1 : 0);
+    con_putc(' ');
+    con_puts(number);
+    con_putc('/');
+    ui_number(number, count);
+    con_puts(number);
+  }
+  if (d.message) { con_puts(" - "); con_puts(d.message); }
+  con_puts("\r\n");
+}
+
+// The shell owns the protocol. Probes and dumps leave the selected view intact.
+int ui_command(const char *line, char *note) {
+  if (same(line, "tui")) line = "ui tui";
+  if (line[0] != 'u' || line[1] != 'i' || (line[2] && line[2] != ' ')) {
+    if (*line && !same(line, "info") && !same(line, "help") && !same(line, "screen info") &&
+        !same(line, "screen dump") && !same(line, "fb dump")) leave();
+    return 0;
+  }
+  const char *a = line + 2;
+  while (*a == ' ') ++a;
+  if (same(a, "status")) { status(); return 1; }
+  if (same(a, "exit")) { leave(); status(); return 1; }
+  if (video_type() != VIDEO_DIRECT) { con_puts("UI requires video C2\r\n"); return 1; }
+  if (!*a || same(a, "tui") || same(a, "home")) {
+    if (!active) {
+      d.note = note;
+      d.home = d.volume = 0;
+      console_suspend();
+      console_overlay(1);
+      active = 1;
+    }
+    d.page = HOME;
+    d.message = 0;
+  } else if (!active) { con_puts("Start with ui\r\n"); return 1; }
+  else if (same(a, "next") || same(a, "prev")) move(*a == 'n');
+  else if (same(a, "back")) back();
+  else if (same(a, "open")) open_selection();
+  else if (same(a, "refresh") && d.page == BROWSE) refresh(d.index);
+  else if (a[0] == 'n' && a[1] == 'o' && a[2] == 't' && a[3] == 'e' && a[4] == ' ') {
+    unsigned n = 0;
+    while (a[5+n] && n < UI_NOTE) ++n;
+    if (n == UI_NOTE) { con_puts("Note too long\r\n"); return 1; }
+    memcpy(note, a+5, n+1);
+    d.home = 1;
+    notes();
+  } else {
+    con_puts("Use ui home|prev|next|open|back|refresh|note TEXT|exit\r\n");
+    return 1;
+  }
+  if (active) {
+    ui_tui(&d);
+    if (video_type() != VIDEO_DIRECT) leave();
+  }
+  status();
+  return 1;
+}

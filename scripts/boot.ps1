@@ -6,12 +6,16 @@ param(
   [switch]$Test,
   [switch]$Int80,
   [switch]$Idt,
-  [switch]$CheckSD
+  [switch]$CheckSD,
+  [ValidateSet('TUI')][string]$Desktop,
+  [switch]$ShellOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($Desktop -and $ShellOnly) { throw 'The shell-only build has no desktop' }
+if ($Desktop -and $Test) { throw 'Choose either -Desktop or -Test' }
 if ($CheckSD -and !$Test) { throw 'Use -CheckSD with -Test' }
 if (!$Attach) {
-  $image = & "$PSScriptRoot/build.ps1" -Hardware $Hardware
+  $image = & "$PSScriptRoot/build.ps1" -Hardware $Hardware -ShellOnly:$ShellOnly
   & pwsh -NoProfile -File "$Hardware/scripts/send_tn20.ps1" -Port $Port -File $image -Mode32
   if ($LASTEXITCODE) { throw 'Upload failed' }
 }
@@ -79,7 +83,9 @@ try {
   }
   Write-Output $info
   if ($Test) {
-    Assert-XosReply 'help' "help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo|dump  clear  cursor X Y  color FG BG`r`nfb demo|show|text|test|dump  run :fb  linux :fb"
+    $expectedHelp = "help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo|dump  clear  cursor X Y  color FG BG`r`nfb demo|show|text|test|dump  run :fb  linux :fb"
+    if (!$ShellOnly) { $expectedHelp += "`r`nui tui|home|prev|next|open|back|refresh|note TEXT|status|exit" }
+    Assert-XosReply 'help' $expectedHelp
     if (!$Attach) {
       Assert-XosReply 'get' ''
       Assert-XosReply 'ls /ram' '(empty)'
@@ -138,6 +144,9 @@ try {
     }
     Assert-XosReply 'halt' "Returning to ROM`r`nXL32 DONE"
     Write-Output 'XILIANOS BOOT PASS'
+  } elseif ($Desktop) {
+    . "$PSScriptRoot/desktop.ps1"
+    Invoke-XosDesktop $Desktop
   } else {
     Write-Host 'Type help for commands. Ctrl+C detaches.'
     while ($true) {
