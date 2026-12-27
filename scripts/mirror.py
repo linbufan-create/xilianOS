@@ -15,6 +15,9 @@ from tkinter import simpledialog
 HEADER = b"P6\n720 480\n255\n"
 BORDER = bytes(40 * 3)
 WIDE_HEADER = b"P6\n960 540\n255\n"
+# The two-tone top border of the fixed panel in kernel/ui/wide.c.
+PANEL_EDGE = b"\x33"*3 + b"\x77"*10 + b"\x33"*147
+APP_KEYS = ("F1", "F2", "F3", "Q")
 
 
 def channel(n):
@@ -103,9 +106,10 @@ class WideView(NamedTuple):
     x: int
     y: int
     rows: int
+    panel: bool = False
 
     @classmethod
-    def parse(cls, status):
+    def parse(cls, status, ram=None):
         match = re.fullmatch(
             r"UI GUI (Home (Files|Notes|System|Shell)|Volumes /(?:ram|sd|dev)|"
             r"(?:Folder|Preview) ([0-9]{1,3})/([0-9]{1,3})|Notes|System)"
@@ -126,7 +130,9 @@ class WideView(NamedTuple):
             if page == "Folder" and total:
                 rows = min(6, total - (current-1)//6*6)
         selected = home or (page if page in ("Notes", "System") else "Files")
-        return cls(page, selected, x, y, rows)
+        # Legacy HD kernels report the same status but draw an expanding dock.
+        fixed = ram is not None and ram[146*160:147*160] == PANEL_EDGE
+        return cls(page, selected, x, y, rows, fixed)
 
     def title_bar(self, x, y):
         return self.page != "Home" and 2 <= x-self.x < 180 and 4 <= y-self.y < 17
@@ -136,7 +142,22 @@ class WideView(NamedTuple):
             return "Tab"
         if self.page != "Home" and 180 <= x-self.x <= 200 and 4 <= y-self.y <= 16:
             return "Escape"
-        if 150 <= y <= 170:
+        if self.panel:
+            if self.page == "Home" and 12 <= x < 146:
+                item, dy = divmod(y-55, 17)
+                if 0 <= item < 4 and dy < 16:
+                    return APP_KEYS[item]
+            if 152 <= y < 175:
+                if 4 <= x < 28:
+                    return "M" if self.page == "Home" else "Home"
+                slot, dx = divmod(x-32, 58)
+                if 0 <= slot < 4 and dx < 56:
+                    return APP_KEYS[slot]
+                if 266 <= x < 304:
+                    return "F3"
+                if 306 <= x < 318:
+                    return "Home"
+        elif 150 <= y <= 170:
             left = 90
             for app, key in (("Files", "F1"), ("Notes", "F2"), ("System", "F3"), ("Shell", "Q")):
                 right = left + (68 if self.selected == app else 24)
@@ -149,9 +170,9 @@ class WideView(NamedTuple):
         return None
 
 
-def wide_key(status, x, y):
+def wide_key(status, x, y, ram=None):
     """Map the logical pixels drawn by kernel/ui/wide.c to shell shortcuts."""
-    view = WideView.parse(status)
+    view = WideView.parse(status, ram)
     return view.key(x, y) if view else None
 
 
@@ -313,7 +334,7 @@ class Viewer:
         self.cancel_drag()
         self.panel.configure(width=self.picture.width(), height=self.picture.height(), cursor="")
         self.panel.itemconfigure(self.image, image=self.picture)
-        self.view = WideView.parse(status) if tag == "W" else None
+        self.view = WideView.parse(status, ram) if tag == "W" else None
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"
         self.status.configure(text=self.last)

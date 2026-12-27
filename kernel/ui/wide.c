@@ -175,34 +175,77 @@ static void app_icon(int x, int y, unsigned app) {
   }
 }
 
-static void dock(const struct desktop *d) {
-  int x = 90;
-  panel(84,146,152,29,DARK);
-  panel(85,147,150,27,PANEL);
-  for (unsigned i = 0; i < 4; ++i) {
-    if (i == d->home) {
-      panel(x,150,66,21,HILL);
-      text(x+24,157,SNOW,ui_apps[i],6);
-      box(x+29,172,8,1,PINK);
-    }
-    app_icon(x+5,154,i);
-    x += i == d->home ? 68 : 24;
-  }
+// Keep all app slots fixed, including the currently focused item. The
+// launcher and task buttons share selection with the keyboard and TUI.
+enum { TASK_X = 32, TASK_Y = 152, TASK_W = 56, TASK_H = 23, TASK_STEP = 58,
+       ITEM_X = 12, ITEM_Y = 55, ITEM_W = 134, ITEM_H = 16, ITEM_STEP = 17 };
+
+static void task_button(const struct desktop *d, unsigned i) {
+  int x = TASK_X + i*TASK_STEP;
+  int selected = d->home == i;
+  int running = selected && d->page != HOME;
+  box(x,TASK_Y,TASK_W,TASK_H,DARK);
+  panel(x,TASK_Y,TASK_W,TASK_H,selected ? HILL : PANEL);
+  app_icon(x+2,TASK_Y+5,i);
+  text(x+19,TASK_Y+8,selected ? SNOW : PAPER,ui_apps[i],6);
+  if (selected) box(x+6,TASK_Y+21,TASK_W-12,2,running ? JADE : PINK);
 }
 
-static void welcome(void) {
-  panel(21,43,139,81,DARK);
-  panel(18,40,139,81,PANEL);
-  panel(19,41,137,79,RIM);
-  panel(20,42,135,77,PANEL);
-  butterfly(38,57,PINK,CORAL);
-  label(53,53,SNOW,"XilianOS",8,2);
-  text(54,72,PINK,"Cyrene desktop",14);
-  box(30,87,114,1,HILL);
-  text(30,96,ICE,"< >",3);
-  text(68,96,PAPER,"Select app",10);
-  text(30,106,JADE,"Enter",5);
-  text(68,106,PAPER,"Open",4);
+static void taskbar(const struct desktop *d) {
+  // The USB viewer recognizes this two-tone edge in the packed frame.
+  box(0,146,WIDTH,1,HILL);
+  box(6,146,20,1,PINK);
+  box(0,147,WIDTH,33,DARK);
+  panel(4,TASK_Y,24,TASK_H,d->page == HOME ? RIM : PANEL);
+  butterfly(16,158,PINK,CORAL);
+  for (unsigned i = 0; i < 4; ++i) task_button(d,i);
+
+  // Home reports capacity, so a fresh launcher always has the same pixels.
+  // In an app, show the current share of RAMFS blocks in use instead.
+  box(265,153,1,21,RIM);
+  text(271,154,ICE,"RAMFS",5);
+  if (d->page == HOME) {
+    text(268,165,JADE,"640KiB",6);
+  } else {
+    char value[11];
+    unsigned percent = (ram_used_kib()*100+320)/640;
+    ui_number(value,percent);
+    int digits = percent == 100 ? 3 : percent >= 10 ? 2 : 1;
+    text(283-3*digits,165,JADE,value,3);
+    text(283+3*digits,165,JADE,"%",1);
+  }
+  // Show desktop button at the outside edge of the panel.
+  panel(306,TASK_Y,12,TASK_H,RIM);
+  box(308,160,8,6,PAPER);
+  box(309,161,6,4,VIOLET);
+  box(310,167,4,1,PAPER);
+}
+
+static void launcher_item(const struct desktop *d, unsigned i) {
+  static const char *const shortcut[] = {"F1","F2","F3","Q"};
+  int y = ITEM_Y + i*ITEM_STEP;
+  int selected = d->home == i;
+  box(ITEM_X,y,ITEM_W,ITEM_H,PANEL);
+  if (selected) {
+    panel(ITEM_X,y,ITEM_W,ITEM_H,HILL);
+    box(ITEM_X,y+3,2,ITEM_H-6,PINK);
+  }
+  app_icon(ITEM_X+6,y+1,i);
+  text(ITEM_X+26,y+5,selected ? SNOW : PAPER,ui_apps[i],6);
+  text(ITEM_X+115,y+5,selected ? PINK : ICE,shortcut[i],2);
+}
+
+static void launcher(const struct desktop *d) {
+  panel(9,28,146,116,DARK);
+  panel(6,25,146,116,RIM);
+  panel(7,26,144,114,PANEL);
+  butterfly(23,34,PINK,CORAL);
+  label(40,32,SNOW,"XilianOS",8,2);
+  box(13,51,132,1,HILL);
+  for (unsigned i = 0; i < 4; ++i) launcher_item(d,i);
+  box(13,125,132,1,HILL);
+  text(16,129,ICE,"< > Select",10);
+  text(82,129,JADE,"Enter Open",10);
 }
 
 static int row_y(const struct desktop *d, unsigned i) {
@@ -292,8 +335,14 @@ static void flush(int x, int y, int w, int h) {
 
 int ui_wide_move(const struct desktop *d, unsigned old) {
   if (d->page == HOME) {
-    dock(d);
-    flush(84,146,152,29);
+    // Repaint only the two changing slots in both the menu and panel.
+    for (unsigned pass = 0; pass < 2; ++pass) {
+      unsigned i = pass ? d->home : old;
+      launcher_item(d,i);
+      task_button(d,i);
+      flush(ITEM_X,ITEM_Y+i*ITEM_STEP,ITEM_W,ITEM_H);
+      flush(TASK_X+i*TASK_STEP,TASK_Y,TASK_W,TASK_H);
+    }
   } else if (d->page == VOLUMES || (d->page == BROWSE && d->count &&
                                      d->index/UI_ROWS == old/UI_ROWS)) {
     unsigned current = d->page == VOLUMES ? d->volume : d->index;
@@ -318,9 +367,9 @@ int ui_wide(const struct desktop *d) {
   text(213,4,PAPER,"Tab  TUI",8);
   text(274,4,JADE,"1080p",5);
   star(310,7,JADE);
-  if (d->page == HOME) welcome();
+  if (d->page == HOME) launcher(d);
   else window(d);
-  dock(d);
+  taskbar(d);
   tn20_out(CONTROL,2);
   for (unsigned i = 0; i < sizeof canvas; ++i) tn20_out(DATA,canvas[i]);
   tn20_out(CONTROL,1);

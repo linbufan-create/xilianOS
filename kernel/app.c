@@ -56,7 +56,7 @@ static const uint8_t syscheck[] = {
 
 extern uint8_t __bss_end[];
 extern void int80_entry(void);
-_Static_assert(FILE_BASE + ELF_FILE_LIMIT <= APP_BASE, "ELF staging area");
+_Static_assert(FILE_BASE + ELF_STAGE_BYTES <= APP_BASE, "ELF staging area");
 extern int app_enter(uint32_t entry, int argc, const char **argv, const struct xos_api *api,
                      uint32_t linux_sp);
 
@@ -236,6 +236,8 @@ void run_app(char *args, int linux_abi, const char *executable) {
   if (named(argv[0], ":fb")) {
     image = linux_abi ? fb_probe : fb_demo;
     size = linux_abi ? sizeof fb_probe : sizeof fb_demo;
+  } else if (linux_abi && named(argv[0], ":uart")) {
+    if (!receive_elf(&image, &size)) return;
   } else if (linux_abi && named(argv[0], ":memory")) {
     image = memory_demo;
     size = sizeof memory_demo;
@@ -269,10 +271,8 @@ void run_app(char *args, int linux_abi, const char *executable) {
     image = syscheck;
     size = sizeof syscheck;
   } else if (linux_abi || !named(argv[0], ":demo")) {
-    uint8_t *buffer = (uint8_t *)FILE_BASE;
     // Installed commands keep their short argv[0] but load from a fixed RAM path.
-    if (!fs_read_image(executable ? executable : argv[0], buffer, ELF_FILE_LIMIT, &size)) return;
-    image = buffer;
+    if (!fs_read_image(executable ? executable : argv[0], &image, &size)) return;
   }
   struct elf32_info info;
   const char *error = elf32_prepare(image, size, (uint8_t *)APP_BASE, &info, linux_abi);

@@ -168,7 +168,7 @@ def enter_gate(cpu, vector, vectors):
     vectors[-1].add(vector)
 
 
-def boot(image, cases):
+def boot(image, cases, packets=None):
     cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
     cpu.mem_map(0, RAM_END)
     cpu.mem_write(ENTRY, image)
@@ -180,7 +180,9 @@ def boot(image, cases):
     cpu.reg_write(x86.UC_X86_REG_CS, 8)
     cpu.reg_write(x86.UC_X86_REG_ESP, RAM_END)
     cases = cases + (("halt", "Returning to ROM"),)
-    rx = deque("".join(cmd + "\r" for cmd, _ in cases).encode("ascii"))
+    packets = packets or {}
+    rx = deque("".join(cmd + "\r" + packets.get(i, "")
+                       for i, (cmd, _) in enumerate(cases)).encode("ascii"))
     tx = bytearray()
     vectors = []
 
@@ -210,11 +212,14 @@ def boot(image, cases):
         raise AssertionError(f"Unexpected boot banner {banner!r}")
     if len(replies) != len(cases) or len(vectors) != len(cases):
         raise AssertionError(f"Expected {len(cases)} commands, saw {len(vectors)} and {len(replies)} replies")
-    for (cmd, expected), reply, seen in zip(cases, replies, vectors):
+    for i, ((cmd, expected), reply, seen) in enumerate(zip(cases, replies, vectors)):
         if reply != b"\r\n" + expected.encode("ascii") + b"\r\n":
             raise AssertionError(f"{cmd!r} expected {expected!r}, got {reply!r}")
         tool = cmd.split()[0] in ("uname", "echo", "id", "wc") and "Exit " in expected
-        if (tool or cmd.startswith(("linux ", "run :int80"))) and 0x80 not in seen:
+        if i in packets and "Exit " not in expected:
+            if seen:
+                raise AssertionError(f"Rejected ELF used interrupts {seen}")
+        elif (tool or cmd.startswith(("linux ", "run :int80"))) and 0x80 not in seen:
             raise AssertionError(f"{cmd!r} did not use INT 80h")
         if cmd == "run :idt" and seen != {3, 4, 0x80, 0x81, 0xff}:
             raise AssertionError(f"Unexpected IDT vectors {seen}")

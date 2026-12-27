@@ -1,0 +1,138 @@
+#requires -Version 7.2
+# SPDX-License-Identifier: GPL-3.0-only
+# Run against an idle desktop or shell. The supplied raw .bin is the operator's
+# record of the running image. The UART cannot read back the kernel itself.
+param(
+  [Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
+  [Parameter(Mandatory)][string]$KernelPath,
+  [string]$ElfPath = "$PSScriptRoot/../build/ABI.ELF",
+  [switch]$Uart
+)
+$ErrorActionPreference = 'Stop'
+# The probe deliberately returns nonzero exit codes.
+$PSNativeCommandUseErrorActionPreference = $false
+$root = Split-Path -Parent $PSScriptRoot
+$boot = "$root/scripts/boot.ps1"
+$ok = 'i386 stack envp auxv regs errno OK'
+$homeView = 'UI GUI Home Files [HD]'
+
+function Assert-XosTranscript([string[]]$Actual, [string[]]$Expected) {
+  if ($Actual.Count -ne $Expected.Count -or
+      ![string]::Equals(($Actual -join "`n"), ($Expected -join "`n"), [StringComparison]::Ordinal)) {
+    throw "Expected [$($Expected -join ', ')], got [$($Actual -join ', ')]"
+  }
+}
+
+function Invoke-XosLive([string[]]$Commands) {
+  $lines = @($Commands | & pwsh -NoProfile -File $boot -Port $Port -Attach)
+  if ($LASTEXITCODE -or $lines.Count -lt 3) { throw "Board session failed on $Port" }
+  Assert-XosTranscript $lines[0..1] @(
+    'XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM',
+    'Type help for commands. Ctrl+C detaches.'
+  )
+  return $lines[2..($lines.Count - 1)]
+}
+
+function Test-XosLinux([string[]]$Words, [int]$Code) {
+  $lines = @(& wsl.exe -d Ubuntu --cd $root --exec env -i LANG=C HOME=/ PATH=/ram:/sd $guest @Words)
+  if ($LASTEXITCODE -ne $Code) {
+    throw "WSL Ubuntu returned $LASTEXITCODE instead of $Code. Check WSL and Linux i386 support."
+  }
+  if ($Code -eq 37) { Assert-XosTranscript $lines @($ok) }
+  elseif ($lines.Count) { throw "Unexpected Linux negative-control output: $lines" }
+  Write-Output "Linux i386 $Words -> exit $Code"
+}
+
+function Test-XosTransfer([string]$File, [string]$Parameters, [string]$Expected) {
+  $result = & "$root/scripts/run_elf.ps1" -Port $Port -File $File -Arguments $Parameters
+  if ($result -cne $Expected) { throw "Unexpected serial guest response [$result]" }
+  Write-Output $result
+}
+
+function Test-XosLarge {
+  $name = "./build/live_large_$([guid]::NewGuid().ToString('N')).elf"
+  $file = Join-Path $root $name
+  try {
+    $null = & "$root/scripts/build_app.ps1" -LinuxAbi -Source "$root/tests/linux_large.s" -Output $file
+    $blob = [IO.File]::ReadAllBytes($file)
+    $text = 'i386 high segment OK'
+    if ([Text.Encoding]::Latin1.GetString($blob).IndexOf($text, [StringComparison]::Ordinal) -le 131072) {
+      throw 'Probe data is not beyond the original staging region.'
+    }
+    $lines = @(& wsl.exe -d Ubuntu --cd $root --exec env -i LANG=C $name)
+    if ($LASTEXITCODE) { throw "WSL large ELF returned $LASTEXITCODE" }
+    Assert-XosTranscript $lines @($text)
+    Write-Output "Large ELF $($blob.Length) bytes SHA256 $((Get-FileHash -LiteralPath $file).Hash)"
+    Test-XosTransfer $file '' "$text`r`nExit 0"
+  } finally {
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+  }
+}
+
+if (!(Get-Command wsl.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+  throw 'This comparison requires WSL Ubuntu with i386 execution support.'
+}
+$kernel = [IO.File]::ReadAllBytes((Get-Item -LiteralPath $KernelPath).FullName)
+$elf = [IO.File]::ReadAllBytes((Get-Item -LiteralPath $ElfPath).FullName)
+if (!$elf.Length -or $kernel.Length -le $elf.Length -or
+    [Text.Encoding]::ASCII.GetString($kernel,0,4) -ceq 'XOS1') {
+  throw 'Supply the raw XilianOS.bin and its standalone ABI.ELF.'
+}
+# Latin1 maps each byte to one character. Ordinal search preserves NULs and offsets.
+$haystack = [Text.Encoding]::Latin1.GetString($kernel)
+$needle = [Text.Encoding]::Latin1.GetString($elf)
+$offset = $haystack.IndexOf($needle, [StringComparison]::Ordinal)
+if ($offset -lt 0 -or $offset -ne $haystack.LastIndexOf($needle, [StringComparison]::Ordinal)) {
+  throw 'Expected exactly one byte-identical ABI.ELF inside the supplied kernel.'
+}
+Write-Output "Local kernel SHA256 $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($kernel)))"
+Write-Output "ELF SHA256 $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($elf))) at offset $offset"
+
+# Only execute a fresh build of the repository's tests/linux_entry.s in WSL.
+$guest = "./build/live_abi_$([guid]::NewGuid().ToString('N')).elf"
+$reference = Join-Path $root $guest
+try {
+  $null = & "$root/scripts/build_app.ps1" -LinuxAbi -Output $reference
+  $rebuilt = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($reference))
+  if (![string]::Equals($needle, $rebuilt, [StringComparison]::Ordinal)) {
+    throw 'ABI.ELF differs from the current Linux probe. Check the toolchain and checkout.'
+  }
+  Test-XosLinux @('alpha','two words') 37
+  Test-XosLinux @('wrong') 11
+  Test-XosLinux @() 37
+} finally {
+  if (Test-Path -LiteralPath $reference) { Remove-Item -LiteralPath $reference }
+}
+
+$start = @(Invoke-XosLive @('ui status'))
+if ($start.Count -ne 2 -or $start[0] -cne 'ui status' -or
+    $start[1] -cnotin @('UI Shell', $homeView)) {
+  throw "Expected an idle Shell or HD Files home screen. Got $start"
+}
+$commands = @('linux :abi alpha "two words"', 'linux :abi wrong', 'linux :abi')
+try {
+  $result = @(Invoke-XosLive $commands)
+  Assert-XosTranscript $result @(
+    $commands[0], $ok, 'Exit 37',
+    $commands[1], 'Exit 11',
+    $commands[2], $ok, 'Exit 37'
+  )
+  Write-Output $result
+  if ($Uart) {
+    Test-XosTransfer $ElfPath 'alpha "two words"' "$ok`r`nExit 37"
+    Test-XosTransfer $ElfPath 'wrong' 'Exit 11'
+    Test-XosLarge
+    Test-XosTransfer $ElfPath '' "$ok`r`nExit 37"
+    Write-Output 'XILIANOS LIVE UART ELF PASS'
+  }
+} finally {
+  if ($start[1] -ceq $homeView) {
+    $end = @(Invoke-XosLive @('gui','ui status'))
+    Assert-XosTranscript $end @('gui',$homeView,'ui status',$homeView)
+  } else {
+    $end = @(Invoke-XosLive @('ui status'))
+    Assert-XosTranscript $end @('ui status','UI Shell')
+  }
+}
+Write-Output "Final view $($end[-1])"
+Write-Output 'XILIANOS LIVE I386 ABI PASS'

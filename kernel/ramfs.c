@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define BLOCK 4096u
-#define BASE (FILE_BASE + ELF_FILE_LIMIT)
+#define BASE (FILE_BASE + ELF_STAGE_BYTES)
 #define CAPACITY (APP_BASE - BASE)
 #define BLOCKS (CAPACITY / BLOCK)
 #define NODES 64

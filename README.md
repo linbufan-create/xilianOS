@@ -19,7 +19,8 @@ Installed commands last for the current kernel session.
 
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#wide-desktop)
-fills the screen with a 320x180 indexed desktop. Other C2 builds use the
+fills the screen with a 320x180 indexed desktop. The Plasma-inspired layout
+includes a launcher, fixed task buttons and a RAMFS indicator. Other C2 builds use the
 160x120 RGB332 plane. The [three-slot boot image](docs/hd_boot.md) can load
 the same HD kernel from SPI Flash or an additional SD file. Use the PC keyboard
 over USB serial. Tab switches views without losing the selected file or note.
@@ -243,6 +244,17 @@ beyond mount policy and descriptor mode. Only run trusted applications.
 
 ## ELF32 applications
 
+With a full kernel running, [send a trusted Linux i386 ELF over USB](docs/uart_elf.md)
+without installing it or restarting XilianOS. Close the interactive connection first.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/ABI.ELF -Arguments 'alpha "two words"'
+```
+
+This probe returns 37. Only a subset of the Linux i386 ABI and instruction set
+is available. Use non-interactive, static programs linked for this memory layout.
+
 Only run trusted code. Applications share SDRAM and hardware access with the kernel.
 Applications can use the original call gate or INT 80h with a matching FPGA and kernel.
 Most Linux binaries still need a port. XilianOS has its own entry convention and file records. There is no process isolation or timeout.
@@ -274,15 +286,17 @@ readelf -h -l build/MYAPP.ELF
   argv vector and the console API. Return a signed int to resume the shell.
   The [linker script](apps/app.ld) uses xos_main as entry. Use the compact core's
   instruction subset. ELF machine type alone does not guarantee CPU compatibility.
-- [The loader](kernel/elf32.c) accepts little-endian i386 ET_EXEC up to 128 KiB
+- [The loader](kernel/elf32.c) accepts little-endian i386 ET_EXEC up to 3 MiB
   and 16 program headers. It validates ordered, nonoverlapping PT_LOAD ranges
   and a file-backed executable entry before copying any segment. It clears BSS
   on each launch. PT_DYNAMIC, PT_INTERP and PT_TLS are unsupported.
-- The kernel ends before 0x40000. Files stage at 0x40000..0x5ffff. The application
+- The kernel ends before 0x40000. Files up to 128 KiB stage at 0x40000..0x5ffff.
+  Larger files temporarily occupy the high end of the application region.
+  All loaded segments and BSS must fit below the staged file. The application
   region is [0x100000, 0x780000). The native `run` stack grows down from 0x7eff00.
   The next 256 bytes hold argv and argument strings.
   The kernel retains the top 64 KiB. These are conventions, not hardware guards.
-  ELF reads have a separate 512-sector budget after open.
+  FAT reads after open allow two sector reads per 512 bytes of ELF, rounded up.
 - The implementation uses [xv6 format definitions](third_party/xv6/README.md).
   References include the [ELF program header specification](https://gabi.xinuos.com/elf/07-pheader.html)
   and [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).

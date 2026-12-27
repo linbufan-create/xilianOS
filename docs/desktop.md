@@ -75,10 +75,18 @@ Select GUI as usual. If [Xilian-32](https://github.com/linbufan-create/xilian32/
 reports both 1080p30 and the optional wide plane, the
 [renderer](../kernel/ui/wide.c) shows a top bar, a launcher, and a single
 foreground window over the sunset landscape. The status ends in `[HD]`.
-The dock selects Files, Notes, System or Shell. Tab preserves the current
+The bottom panel follows a KDE Plasma-style layout. The four fixed buttons
+open Files, Notes, System or Shell. Pink marks the selected favorite and
+mint marks the foreground app. The RAMFS indicator shows total capacity on
+Home and the percentage used inside apps. In the USB viewer, click it for
+System. The far-right screen button returns to Home. The butterfly opens the
+launcher from an app or the interface selector from Home. Click a launcher
+entry to open it directly. These controls use the existing keyboard commands.
+
+Tab preserves the current
 selection across graphical and text modes. F1, F2 and F3 open Files, Notes
 and System directly. The equivalent commands are `ui files`, `ui notes`
-and `ui system`. The USB mirror accepts clicks on the dock, Tab and Esc.
+and `ui system`. The USB mirror accepts clicks on the panel, Tab and Esc.
 Click a visible volume or file to open it. Scroll over a list or preview to
 change the selection or page. Drag a title bar to move the foreground
 window. The outline is local to the PC until release. Escape cancels the
@@ -102,7 +110,7 @@ The desktop uses 28,800 bytes for 320x180 pixels with a fixed 16-color
 palette. Each byte holds the left index in the high nibble. The hardware
 repeats each logical pixel 6x6 for 1920x1080 output at 30 Hz. Applications
 retain the original 160x120 RGB332 `/dev/fb0` ABI. Moving within a list or
-the dock transfers just the changed rectangles. The single video buffer
+the panel transfers just the changed rectangles. The single video buffer
 can tear on live updates.
 
 The pictures above use [RTL replay](https://github.com/linbufan-create/xilian32/blob/feat/hd-scanout/scripts/run_video_wide.ps1)

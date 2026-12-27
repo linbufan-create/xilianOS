@@ -8,7 +8,7 @@
 
 [离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。没有连接 Arch 软件源，也不读取其软件包格式。
 
-[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。新版宽屏串口镜像支持拖动标题栏、点击文件和滚轮翻页。
+[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。宽屏界面借鉴 KDE Plasma 的布局，左下角可打开启动菜单，底栏有固定应用按钮和 RAMFS 状态区。串口镜像支持拖动标题栏、点击文件和滚轮翻页。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 
@@ -155,6 +155,15 @@ rmdir /ram/work
 
 ## ELF32 应用程序
 
+在运行完整版内核的开发板上，可以[通过 USB 串口直接运行可信的 Linux i386 ELF](docs/uart_elf.md)。先断开占用串口的终端。无需安装文件或重启内核。
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/ABI.ELF -Arguments 'alpha "two words"'
+```
+
+这个探针预期返回 37。当前支持 Linux i386 ABI 和指令集的一个子集，限符合内存布局的静态程序。上传脚本只支持无需交互输入的程序。
+
 只运行受信任的代码。应用程序与内核共享 SDRAM 和硬件访问。应用程序可以使用原有调用门，也可以在配套位流和内核上使用 `int 0x80`。XilianOS 的程序入口和文件结构有自己的约定，一般的 Linux 二进制程序仍需移植。没有进程隔离或超时。故障或 HLT 返回 ROM，挂起的应用可能需要板复位。
 
 如果板子从闪存启动 v0.2，先附加并发出 `halt`。然后使用以下命令在 XL32 READY 构建并临时上传此开发内核。
@@ -173,8 +182,8 @@ readelf -h -l build/MYAPP.ELF
 ```
 
 - [ABI v1](apps/xos.h) 以 i386 cdecl 调用 ELF 入口，带有 argc、空终止的 argv 向量以及控制台 API。返回带符号的 int 以恢复 shell。[链接器脚本](apps/app.ld)使用 xos_main 作为入口。使用紧凑核心的指令子集。仅 ELF 机器类型不能保证 CPU 兼容性。
-- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 128 KiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。不支持 PT_DYNAMIC、PT_INTERP 和 PT_TLS。
-- 内核在 0x40000 之前结束。文件暂存在 0x40000..0x5ffff。应用区域是 [0x100000, 0x780000)，原生 `run` 的堆栈从 0x7eff00 向下增长。接下来的 256 字节保存原生 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。ELF 读取在打开后有单独的 512 扇区预算。
+- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 3 MiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。不支持 PT_DYNAMIC、PT_INTERP 和 PT_TLS。
+- 内核在 0x40000 之前结束。不超过 128 KiB 的文件暂存在 0x40000..0x5ffff。更大的文件临时放在应用区高端，加载段和 BSS 必须全部位于暂存文件下方。应用区域是 [0x100000, 0x780000)，原生 `run` 的堆栈从 0x7eff00 向下增长。接下来的 256 字节保存原生 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。打开 FAT 文件后，按 ELF 大小向上取整，每 512 字节最多分配两次扇区读取。
 - 实现使用 [xv6 格式定义](third_party/xv6/README.md)。参考资料包括 [ELF 程序头规范](https://gabi.xinuos.com/elf/07-pheader.html)和 [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c)。
 
 ## 使用捆绑的 libc 编写 C 应用程序

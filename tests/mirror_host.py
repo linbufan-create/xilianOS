@@ -62,6 +62,48 @@ def check_actions(viewer, desktop, legacy):
         assert out.getvalue() == "F1\nEscape\n" * 2
 
 
+def check_panel(viewer):
+    ram = bytearray(28800)
+    ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    actions = ("F1", "F2", "F3", "Q")
+    home = "UI GUI Home Notes [HD]"
+    app = "UI GUI Folder 2/8 @108,33 [HD]"
+    for i, key in enumerate(actions):
+        top = 55+17*i
+        assert wide_key(home, 12, top, ram) == wide_key(home, 145, top+15, ram) == key
+        assert wide_key(home, 12, top+16, ram) is None
+    for status in (home, app):
+        for i, key in enumerate(actions):
+            left = 32+58*i
+            assert wide_key(status, left, 152, ram) == wide_key(status, left+55, 174, ram) == key
+            assert wide_key(status, left+56, 160, ram) is None
+        assert wide_key(status, 4, 152, ram) == ("M" if status == home else "Home")
+        assert wide_key(status, 266, 152, ram) == wide_key(status, 303, 174, ram) == "F3"
+        assert wide_key(status, 306, 152, ram) == wide_key(status, 317, 174, ram) == "Home"
+        for x, y in ((3, 152), (28, 152), (105, 151), (105, 175), (265, 160), (304, 160), (318, 160)):
+            assert wide_key(status, x, y, ram) is None
+    assert wide_key(app, 12, 55, ram) is None
+    assert wide_key(app, 145, 55, ram) == "ROW 1"
+    assert wide_key(home, 11, 55, ram) is None and wide_key(home, 146, 55, ram) is None
+
+    # Exercise actual frame decoding and avoid multiple actions per readback.
+    line = "W " + b64encode(ram).decode("ascii") + " "
+    out = StringIO()
+    with redirect_stdout(out):
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            for status, x, y in ((home, 16, 160), (app, 16, 160), (home, 21, 72),
+                                 (app, 32, 160), (app, 280, 160), (app, 310, 160)):
+                viewer.draw(line + status)
+                event = SimpleNamespace(x=x*3*scale, y=y*3*scale)
+                viewer.click(event)
+                viewer.click(event)
+    assert out.getvalue() == "M\nHome\nF2\nF1\nF3\nHome\n" * 2
+    ram[147*160-1] = 0
+    assert wide_key(home, 32, 160, ram) is None
+    assert wide_key(home, 90, 160, ram) == "F1"
+
+
 def check_windows(viewer, desktop, legacy):
     # Rows have a one-pixel gap. A partial last page has no targets below its last row.
     for page, rows in (("Volumes /ram", 3), ("Folder 0/0 - Empty folder", 0),
@@ -187,6 +229,7 @@ def run(root, hardware):
     frame = "P " + b64encode(black).decode("ascii") + " UI GUI Home Files"
     desktop = "W " + b64encode(wide).decode("ascii") + " UI GUI Home Files [HD]"
     check_actions(viewer, desktop, frame)
+    check_panel(viewer)
     check_windows(viewer, desktop, frame)
     out = StringIO()
     with redirect_stdout(out):

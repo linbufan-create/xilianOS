@@ -97,6 +97,38 @@ static void test_startup(void) {
   puts("XILIANOS LINUX STACK HOST PASS");
 }
 
+static void test_staging(void) {
+  assert(elf32_stage(ELF_STAGE_BYTES) == FILE_BASE);
+  assert(elf32_stage(ELF_STAGE_BYTES + 1) == APP_LIMIT - ELF_STAGE_BYTES - 16);
+  assert(elf32_stage(ELF_FILE_LIMIT) == APP_LIMIT - ELF_FILE_LIMIT);
+  assert(!elf32_stage(ELF_FILE_LIMIT + 1) && !elf32_stage(UINT32_MAX));
+  assert(elf32_load(original, ELF_FILE_LIMIT + 1, arena, &entry, &end));
+
+  uint32_t base = elf32_stage(ELF_FILE_LIMIT);
+  uint8_t *stage = arena + (base - APP_BASE);
+  memcpy(image, original, sizeof image);
+  word(88, ELF_STAGE_BYTES + 4096);
+  memcpy(stage, image, sizeof image);
+  memcpy(stage + ELF_STAGE_BYTES + 4096, original + 4096, 4);
+  memset(arena, 0xa5, 4104);
+  assert(!elf32_load(stage, ELF_FILE_LIMIT, arena, &entry, &end));
+  assert(!memcmp(arena + 4096, original + 4096, 4));
+
+  // BSS must not destroy the staging buffer, even for the last PT_LOAD.
+  memset(arena, 0xa5, 4104);
+  word(104, base - APP_BASE - 4096 + 1);
+  memcpy(stage, image, sizeof image);
+  assert(elf32_load(stage, ELF_FILE_LIMIT, arena, &entry, &end));
+  assert(!entry && arena[0] == 0xa5 && arena[4096] == 0xa5);
+  assert(elf32_load(stage + 1, ELF_FILE_LIMIT, arena, &entry, &end));
+  assert(!entry && arena[0] == 0xa5);
+  word(104, base - APP_BASE - 4096);
+  memcpy(stage, image, sizeof image);
+  assert(!elf32_load(stage, ELF_FILE_LIMIT, arena, &entry, &end));
+  assert(end == base && !memcmp(stage, image, sizeof image));
+  puts("XILIANOS LARGE ELF STAGING PASS");
+}
+
 int main(void) {
   memset(arena, 0xa5, sizeof arena);
   for (unsigned i = 0; i < 52; ++i)
@@ -134,6 +166,7 @@ int main(void) {
   word(44, 2);
   word(48, 0);
   assert(!elf32_load(image, sizeof image, arena, &entry, &end));
+  test_staging();
   puts("XILIANOS ELF32 HOST PASS");
   return 0;
 }

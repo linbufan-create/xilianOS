@@ -73,7 +73,7 @@ static void text_demo(void) {
 // area for one whole-frame write, also efficient on stream-only hardware.
 static int draw(int check) {
   static const uint8_t bars[8] = {0xff,0xfc,0x1f,0x1c,0xe3,0xe0,0x03,0x00};
-  _Static_assert(FB_SIZE <= ELF_FILE_LIMIT, "Frame fits inactive staging space");
+  _Static_assert(FB_SIZE <= ELF_STAGE_BYTES, "Frame fits inactive staging space");
   uint8_t *frame = (uint8_t *)FILE_BASE;
   int fd = fs_open("/dev/fb0", XOS_O_RDWR);
   if (fd < 0) return 0;

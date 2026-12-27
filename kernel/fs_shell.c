@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Shell and loader use the same descriptors and mount policy as applications.
 #include "console.h"
+#include "elf32.h"
 #include "vfs.h"
 #include "path.h"
 #include <string.h>
@@ -228,7 +229,7 @@ int fs_shell(char *line) {
   return 0;
 }
 
-int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size) {
+int fs_read_image(const char *path, const uint8_t **image, uint32_t *size) {
   char resolved[XOS_PATH_MAX];
   int rc = path_resolve(shell_cwd, path, resolved);
   if (rc) { report(rc); return 0; }
@@ -240,10 +241,12 @@ int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size
     return 0;
   }
   struct file *f = fs_file(fd);
-  f->budget = 513;
   *size = f->ops->size(f);
   unsigned done = 0;
-  if (*size > limit) con_puts("ELF exceeds 128 KiB\r\n");
+  uint8_t *buf = (uint8_t *)(uintptr_t)elf32_stage(*size);
+  // Bound FAT traffic even with one FAT lookup per data sector.
+  f->budget = 1 + 2 * ((*size >> 9) + !!(*size & 511));
+  if (!buf) con_puts("ELF exceeds 3 MiB\r\n");
   else while (done < *size) {
     int n = fs_read(fd, buf + done, *size - done);
     if (n <= 0) {
@@ -253,5 +256,7 @@ int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size
     done += n;
   }
   fs_close(fd);
-  return done == *size;
+  if (done != *size) return 0;
+  *image = buf;
+  return 1;
 }

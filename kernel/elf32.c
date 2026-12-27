@@ -21,6 +21,14 @@ const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
   uint32_t phdr = 0;
   info->entry = 0;
   if (size < sizeof h || size > ELF_FILE_LIMIT) return "Invalid ELF size";
+  uintptr_t src = (uintptr_t)image, base = (uintptr_t)arena;
+  uint32_t ceiling = APP_LIMIT;
+  if (src >= base && src - base < APP_LIMIT - APP_BASE) {
+    ceiling = APP_BASE + (uint32_t)(src - base);
+    if (size > APP_LIMIT - ceiling) return "Invalid ELF staging range";
+  } else if (src < base && base - src < size) {
+    return "Invalid ELF staging range";
+  }
   memcpy(&h, image, sizeof h);
   if (h.magic != ELF_MAGIC || h.elf[0] != 1 || h.elf[1] != 1 ||
       h.elf[2] != 1 || h.version != 1 || h.machine != EM_386 || h.type != ET_EXEC)
@@ -46,7 +54,7 @@ const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
                          ((p->vaddr ^ p->off) & (p->align - 1))))
       return "Invalid ELF alignment";
     if (!p->memsz) continue;
-    if (p->vaddr < next || p->vaddr >= APP_LIMIT || p->memsz > APP_LIMIT - p->vaddr)
+    if (p->vaddr < next || p->vaddr >= ceiling || p->memsz > ceiling - p->vaddr)
       return "Invalid ELF memory range";
     // Only publish an address backed by the entire file-resident table.
     if (p->off <= h.phoff && h.phoff + h.phnum * sizeof ph[0] <= p->off + p->filesz)

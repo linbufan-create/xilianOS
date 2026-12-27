@@ -23,7 +23,7 @@ if ($ShellOnly) {
   $sources += @("$root/kernel/ui/none.c", "$root/kernel/pkg_none.c")
 } else {
   & "$root/scripts/packages.ps1"
-  $sources += "$root/kernel/pkg.c"
+  $sources += @("$root/kernel/pkg.c", "$root/kernel/elf_uart.c")
   $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/wide.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c")
 }
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources

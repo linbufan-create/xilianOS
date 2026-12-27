@@ -167,8 +167,20 @@ static unsigned color_at(const uint8_t *frame, unsigned x, unsigned y) {
   return x&1 ? pair&15 : pair>>4;
 }
 
+// The USB viewer uses the entire two-tone edge to distinguish the fixed
+// taskbar from older HD kernels. Pink marks focus, mint the foreground app.
+static void check_panel(unsigned selected, int home) {
+  for (unsigned x = 0; x < 320; ++x)
+    assert(color_at(wide_frame,x,146) == (x >= 6 && x < 26 ? 7 : 3));
+  for (unsigned i = 0; i < 4; ++i) {
+    unsigned ink = selected == i ? (home ? 7 : 11) : 1;
+    assert(color_at(wide_frame,38+58*i,173) == ink);
+    if (home) assert(color_at(wide_frame,12,58+17*i) == (selected == i ? 7 : 1));
+  }
+}
+
 // Compare every pixel inside the window (apart from its rounded corners)
-// to the unshifted view. Both the display bars and the dock must stay put.
+// to the unshifted view. The top bar and taskbar must stay put.
 static void drag(const char *action, unsigned x, unsigned y) {
   static uint8_t start[sizeof wide_frame];
   memcpy(start,wide_frame,sizeof start);
@@ -270,13 +282,22 @@ static void wide_graphics(const char *dir) {
   key("2");
   assert(video_bytes == sizeof wide_frame);
   wide_save(dir,"home");
+  // The Home reference includes capacity. Only app views show usage.
+  uint8_t home_tray[7*160], app_tray[7*160];
+  memcpy(home_tray,wide_frame+165*160,sizeof home_tray);
   unsigned before = serial_bytes;
   key("ui dump");
   assert(serial_bytes - before == strlen("XOSRAM1 W\r\n") + 180*(320+2) +
                                   strlen("END 00000000\r\n"));
   assert(video_bytes == sizeof wide_frame && video_wide_showing());
-  for (unsigned i = 0; i < 4; ++i) wide_move("ui next",1);
+  check_panel(0,1);
+  for (unsigned i = 0; i < 4; ++i) {
+    wide_move("ui next",1);
+    check_panel((i+1)%4,1);
+  }
   key("ui open");
+  check_panel(0,0);
+  memcpy(app_tray,wide_frame+165*160,sizeof app_tray);
   for (unsigned i = 0; i < 3; ++i) wide_move("ui prev",1);
 
   // Use a fresh subfolder. The earlier tests left ten entries at /ram.
@@ -291,6 +312,11 @@ static void wide_graphics(const char *dir) {
   key("ui open");
   key("ui open");
   wide_save(dir,"files");
+  // Look only inside the usage field after adding five data blocks.
+  int changed = 0;
+  for (unsigned y = 0; y < 7; ++y)
+    changed |= memcmp(app_tray+y*160+133,wide_frame+(165+y)*160+133,19);
+  assert(changed);
   key("ui toggle");
   check(30,6,"/ram/Desktop");
   check(37,9,"Welcome.txt");
@@ -302,9 +328,11 @@ static void wide_graphics(const char *dir) {
   check(30,9,"Hello, Cyrene!");
   key("ui toggle");
   key("ui home");
+  assert(!memcmp(home_tray,wide_frame+165*160,sizeof home_tray));
   wide_move("ui next",1);
   key("ui open");
   key("ui note Meet me by the lake at sunset.");
+  check_panel(1,0);
   wide_save(dir,"notes");
   key("ui toggle");
   check(30,9,"Meet me by the lake at");
@@ -313,6 +341,7 @@ static void wide_graphics(const char *dir) {
   key("ui back");
   wide_move("ui next",1);
   key("ui open");
+  check_panel(2,0);
   wide_save(dir,"system");
   key("ui files");
   key("ui toggle");

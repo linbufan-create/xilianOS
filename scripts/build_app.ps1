@@ -47,6 +47,6 @@ if ($LASTEXITCODE) { throw 'Application compilation failed' }
 $layout = if ($LinuxAbi) { @('--image-base=0x100000','--fatal-warnings','-e','_start') } else { @('-T',"$root/apps/app.ld") }
 & $linker @argsLd -m elf_i386 -static --gc-sections @layout -o "$dir/app.elf" "$dir/app.o" @extra
 if ($LASTEXITCODE) { throw 'Application link failed' }
-if ((Get-Item "$dir/app.elf").Length -gt 131072) { throw 'ELF exceeds 128 KiB' }
+if ((Get-Item "$dir/app.elf").Length -gt 3145728) { throw 'ELF exceeds 3 MiB' }
 Copy-Item -LiteralPath "$dir/app.elf" -Destination $Output
 Write-Output (Resolve-Path -LiteralPath $Output).Path
