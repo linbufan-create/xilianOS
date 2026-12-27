@@ -127,7 +127,9 @@ class Pacman(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
 
     def test_unsupported_operations_and_configuration(self):
-        for opt in ("-S", "-R", "-U", "-Qi", "--sync", "--unknown"):
+        for opt in ("-U", "-R"):
+            self.failure("specify --noconfirm", opt, *self.paths, "zeta")
+        for opt in ("-S", "-Qi", "--sync", "--unknown"):
             with self.subTest(option=opt):
                 self.failure("invalid option", opt, *self.paths, "zeta")
         for body, error in (("[repo]\n", "unsupported section"),

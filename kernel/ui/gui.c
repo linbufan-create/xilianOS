@@ -183,7 +183,8 @@ int ui_gui(const struct desktop *d) {
     else document(d);
   }
   px_box(0,109,160,11,NIGHT);
-  px_text(4,111,AQUA,d->page == HOME ? "Enter Open" : "Esc Back",10);
+  px_text(4,111,AQUA,d->resume != HOME ? "F1 Files" :
+          d->page == HOME ? "Enter Open" : "Esc Back",10);
   px_text(73,111,WHITE,"Tab TUI",7);
   px_text(126,111,BLUSH,"Q CLI",5);
   return fb_write(0,canvas,FB_SIZE) == FB_SIZE;

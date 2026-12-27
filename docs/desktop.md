@@ -42,6 +42,8 @@ and accepts the shell commands below.
 | M | `ui menu` | Choose an interface |
 | T / G | `tui` / `gui` | Switch directly |
 | Tab | `ui toggle` | Switch renderers in place |
+| F1 | `ui files` | Resume Files from Notes or System, or show Storage |
+| F2 / F3 | `ui notes` / `ui system` | Switch directly to Notes or System |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
@@ -56,6 +58,14 @@ Files lists RAMFS, the FAT32 card and device nodes. The browser reads up to
 bytes of a regular file. It replaces control and non-ASCII bytes with dots.
 The browser only reads metadata for devices. It closes files before the next
 key. It does not write to any volume. Open a new listing after changing media.
+
+To take a note while reading, open a file and press E. Save the note with
+Enter, then press F1 to return to the same preview page. F2 and F3 also
+keep the active folder, selected row and preview page when switching directly
+between apps. Files uses its cached listing and preview bytes, with no open
+file handle. Press Escape from a preview to reload the listing or R in a
+folder to refresh. Press F1 inside Files to go straight to Storage. Returning
+to Home, the interface menu or the shell ends the saved view.
 
 Notes shares one volatile string with `put` and `get`. System reports the
 RAMFS allocation in 4 KiB blocks, expressed as KiB. The shell can still run
@@ -77,11 +87,13 @@ reports both 1080p30 and the optional wide plane, the
 foreground window over the sunset landscape. The status ends in `[HD]`.
 The bottom panel follows a KDE Plasma-style layout. The four fixed buttons
 open Files, Notes, System or Shell. Pink marks the selected favorite and
-mint marks the foreground app. The RAMFS indicator shows total capacity on
-Home and the percentage used inside apps. In the USB viewer, click it for
-System. Its pacman indicator checks whether `/ram/bin/pacman` is a regular
-file with the owner execute bit. The full loader validates the ELF on launch.
-See [staging the query client](pacman.md) for the corresponding shell commands.
+mint marks the foreground app. A short blue line under Files indicates that
+clicking its button will restore a folder or preview. The RAMFS indicator
+shows total capacity on Home and the percentage used inside apps. In the
+USB viewer, click it for System. Its pacman indicator checks whether
+`/ram/bin/pacman` is a regular file with the owner execute bit. The full
+loader validates the ELF on launch.
+See [staging the pacman client](pacman.md) for the corresponding shell commands.
 
 ![System view after staging pacman, replayed from the board drawing buffer](display/pacman-system.png)
 
@@ -89,10 +101,8 @@ The far-right screen button returns to Home. The butterfly opens the
 launcher from an app or the interface selector from Home. Click a launcher
 entry to open it directly. These controls use the existing keyboard commands.
 
-Tab preserves the current
-selection across graphical and text modes. F1, F2 and F3 open Files, Notes
-and System directly. The equivalent commands are `ui files`, `ui notes`
-and `ui system`. The USB mirror accepts clicks on the panel, Tab and Esc.
+Tab preserves the current selection across graphical and text modes.
+The USB mirror accepts clicks on the panel, Tab and Esc.
 Click a visible volume or file to open it. Scroll over a list or preview to
 change the selection or page. Drag a title bar to move the foreground
 window. The outline is local to the PC until release. Escape cancels the
@@ -177,8 +187,13 @@ pwsh -NoProfile -File tests/ui_board.ps1 -Port COM4 -Wide -CheckPixels
 pwsh -NoProfile -File tests/mirror.ps1 -Port COM4 -Wide
 ```
 
-The host test uses simulated ports. The second command expects a running
-kernel and exercises USB input. With `-CheckPixels` it reads two full frames and compares their SHA-256 digests after a round trip through the selection list. Omit `-CheckSD` when no FAT32 card is present.
+The host test uses simulated ports. It compares every pixel of the wide
+window and panel before and after direct task switches, including a preview
+on its second page and a folder with a selection past the first six rows.
+The second command expects a running kernel and exercises USB input.
+With `-CheckPixels` it reads two full frames and compares their SHA-256
+digests after a round trip through the selection list. Omit `-CheckSD`
+when no FAT32 card is present.
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual
 video RAM. RTL replay checks pixel generation up to the scanout. Verifying
 the physical video link requires a monitor.

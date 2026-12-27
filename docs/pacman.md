@@ -1,12 +1,13 @@
 # pacman on XilianOS
 
-XilianOS runs a **read-only port of pacman 3.5.4** as a static i386 Linux
-executable. It uses the upstream query frontend and libalpm's local package
-database. The source comes from the
+XilianOS runs a **local port of pacman 3.5.4** as a static i386 Linux
+executable. It uses the upstream query, upgrade and removal frontends and
+libalpm's local database and transaction state machine. The source comes from the
 [Arch release archive](https://sources.archlinux.org/other/pacman/pacman-3.5.4.tar.gz).
-This build has no installer, removal transactions, sync client, archive
-decompressor, signature verification or current Arch repository support.
-Use a trusted, small local database. The guest and kernel share privileges.
+Use trusted, dependency-free, uncompressed packages and a small private
+database. There is no network sync, signature check, decompression or
+compatibility with current Arch repository binaries. The guest and kernel
+share privileges. A package can contain executable code.
 
 ## Start a session
 
@@ -56,6 +57,76 @@ These images replay the board's text memory and wide drawing buffer through
 the Xilian-32 video RTL. The last lines of the shell image are the capture
 commands. These are digital checks, independent of a physical display.
 
+## Local transactions
+
+With the current client staged, close the terminal, then build and transfer
+a sample package from the repository root. The [demo builder](../scripts/pacman_demo.py)
+compiles the [uname probe](../apps/tools/uname.c) for Linux i386, builds
+`machine-1.0-1-i386.pkg.tar` and embeds its bytes in a transfer guest.
+The [guest](../ports/pacman/deliver.c) exclusively creates
+`/ram/local.pkg.tar` and verifies it byte for byte. It leaves installation
+and database operations to the separate pacman executable on the board.
+
+```powershell
+python -B scripts/pacman_demo.py
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_deliver.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+At the board prompt use a fresh package name and path. The second install
+of the same name would fail without overwriting the existing file.
+
+```text
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Q machine
+pacman -Ql machine
+linux /ram/bin/machine -m
+pacman -R --noconfirm machine
+pacman -Q machine
+```
+
+Expect `machine 1.0-1`, `/ram/bin/machine` and `i386` before removal.
+The final lookup should return 1. The original tar stays in RAMFS. To send
+a different package, first move to a fresh session or explicitly remove only
+your own previous archive. To transfer an existing, trusted archive instead
+of the demo, these commands wrap its bytes without extracting it on the PC.
+
+```powershell
+python -B scripts/pacman_demo.py --archive path/to/program.pkg.tar
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_transfer.elf -Arguments put
+```
+
+An older query-only session can run the new client without replacing the
+resident program or restarting. Build with `python -B scripts/build_pacman.py`
+and run each operation over UART with the terminal closed, for example
+`pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pacman.elf -Arguments "-Q"`.
+The isolated live test below exercises this route.
+
+### Supported format and safeguards
+
+- The [archive reader](../ports/pacman/archive_port.c) accepts at most 128 KiB
+  of uncompressed POSIX ustar. Include one `.PKGINFO` up to 2048 bytes, an
+  optional `bin/` directory and one nonempty `bin/NAME` regular file up to
+  64 KiB, with mode 0755 or 0644. Use `pkgname = machine`, `pkgver = 1.0-1`
+  and `arch = i386` or `arch = any`. Names start with an ASCII letter or
+  digit and can also contain `_`, `.`, `+` and `-`. The version has one
+  hyphen before a numeric release. Name and version are each limited to
+  23 bytes, and the relative payload path to 31 bytes.
+- Both operations require `--noconfirm` and exactly one target. `-U` accepts
+  new installations only. Dependencies, install scripts, links, upgrades and
+  existing file or package names are refused. The `pacman` package and
+  `bin/pacman` path are reserved. Running an installed program requires a
+  compatible static i386 Linux ELF. Use its explicit path with `linux`.
+- For transactions, the root must already contain `bin/` and `db/local/`.
+  On the board use `/ram/` or a private subdirectory of it. The WSL tests
+  use private `/tmp/` trees. The client creates `db/db.lck` exclusively.
+  It verifies the new records and rolls back newly created files on failure.
+  Removal checks both records, the file list, ownership conflicts, payload
+  size, mode and an FNV-1a change detector stored in `%XOSFILE%`. This check
+  cannot authenticate packages. Foreign, edited or ambiguous records block
+  removal. An incomplete rollback reports `transaction aborted`. Preserve
+  the tree for inspection if that happens. There is no crash journal.
+
 ## Query semantics
 
 - Use options before targets. Short options can be combined. The long forms
@@ -64,8 +135,8 @@ commands. These are digital checks, independent of a physical display.
 - The default root is `/ram/`, the default database is `/ram/db/` and the
   configuration is `/ram/pm.conf`. The one supported section is `[options]`
   with an optional `DBPath` directive. An explicit `-b` overrides it. With
-  `-r` and no database override, the compiled database path is appended
-  below that root. Specify absolute paths.
+  `-r` and no database override, the database defaults to `ROOT/db/`.
+  Mutations require this layout even with an explicit override. Use absolute paths.
 - The 3.5 local backend obtains names and versions from package directories
   and reads the `%FILES%` section on demand. Listing installed paths reports
   database metadata. It does not check each file's existence or integrity.
@@ -98,25 +169,40 @@ The selected code retains upstream main, argument and config parsing, query
 dispatch and display, libalpm initialization, local directory scan, hash table,
 cache lookup, sorting and file-list handling. The port removes unsupported
 operations and adds bounded parsing and error propagation. It uses integer
-arithmetic for the hash load threshold. The build switches three translation
+arithmetic for the hash load threshold. The build switches four translation
 units to `-O0` to avoid BT and BSF on the compact core and checks the linked
 disassembly. The [POSIX layer](../ports/pacman/posix.c) uses Linux i386
 stat64, fstat64 and getdents64 records. It supports F_OK existence checks
 and absolute paths in XilianOS's namespace without symlinks.
 
+The [transaction selection](../ports/pacman/trans_port.py) retains the
+upstream lock, initialization, target lists, prepare, commit and release
+logic. The [local adapter](../ports/pacman/transaction.c) handles the one
+archive and its install and removal checks in place of the full repository
+solver and libarchive. The [database adapter](../ports/pacman/dbops_port.py)
+selects the 3.5.4 database directory and record writers. The
+[record checks](../ports/pacman/dbops.h) restrict deletion to the two
+verified records. The host never runs an installation on behalf of the FPGA.
+
 ## Tests
 
 Use WSL Ubuntu with i386 support and Python 3 for the Linux comparison.
-The two offline kernel tests require Unicorn and a full `build/XilianOS.bin`.
+The offline kernel tests require Unicorn and a full `build/XilianOS.bin`.
 
 ```powershell
+python -B scripts/pacman_demo.py
+python -B scripts/pacman_demo.py --archive build/machine-1.0-1-i386.pkg.tar
+python -B tests/pacman_archive.py
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_dbops_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
+python -B tests/pacman_transaction.py
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4
 ```
 
 The `-Resident` check uses the shell command and absolute ELF path with
@@ -127,6 +213,16 @@ override and collision refusal. It checks the fixture contents before cleanup
 and restores the initial idle shell or HD home view. It never installs the
 bootstrap or deletes an existing user database. The offline staging test
 also forces node exhaustion late in the bootstrap and checks rollback.
+
+The [live transaction test](../tests/pacman_transaction_live.ps1) needs an
+idle shell or HD Files home and the default `[options]` config. Each
+operation transfers the newly built client. A random exclusive RAMFS root
+keeps the test package, executable and database separate from the existing
+session. It checks duplicate refusal, fresh queries, exact installed bytes,
+the installed uname program, removal and empty directories. It restores
+the starting view. The [kernel test](../tests/pacman_transaction.py) also
+exercises the resident command, metadata allocation failure, a busy database
+directory and a modified payload. Neither test updates boot media.
 
 ## Version comparison utility
 

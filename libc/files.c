@@ -14,6 +14,15 @@ static int result(int rc) {
   return -1;
 }
 int open(const char *path, int flags, ...) {
+#ifdef XLC_LINUX_FS
+  if (flags & O_CREAT) {
+    va_list args;
+    va_start(args, flags);
+    unsigned mode = va_arg(args, unsigned);
+    va_end(args);
+    return result(xos_call(xlc_api, XOS_OPEN, (uintptr_t)path, flags, mode));
+  }
+#endif
   return result(xos_open(xlc_api, path, flags));
 }
 int ioctl(int fd, unsigned request, void *arg) {

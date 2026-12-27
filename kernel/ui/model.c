@@ -114,6 +114,11 @@ static void folder(void) {
   refresh(0);
 }
 
+static void workspace(void) {
+  d.page = d.resume = HOME;
+  d.message = 0;
+}
+
 static void back(void) {
   d.message = 0;
   if (d.page == PREVIEW) refresh(d.index);
@@ -123,7 +128,7 @@ static void back(void) {
     while (i && d.path[i - 1] != '/') --i;
     if (i <= 1) d.page = VOLUMES;
     else { d.path[i-1] = 0; refresh(0); }
-  } else d.page = HOME;
+  } else workspace();
 }
 
 static unsigned cycle(unsigned at, unsigned count, int forward) {
@@ -164,6 +169,33 @@ static void notes(void) {
   wrap((const unsigned char *)d.note, n);
 }
 
+// The file list and preview bytes are private to Files. Notes shares the
+// wrapped text and scroll position, so restore those from the cached bytes.
+// Direct task switches never reopen the file or keep a descriptor alive.
+static void activate(unsigned app) {
+  if (app && (d.page == BROWSE || d.page == PREVIEW)) {
+    d.resume = d.page;
+    d.resume_scroll = d.scroll;
+    d.resume_message = d.message;
+  }
+  d.home = app;
+  d.message = 0;
+  if (!app) {
+    if (d.resume == HOME) d.page = VOLUMES;
+    else {
+      d.page = d.resume;
+      d.resume = HOME;
+      d.message = d.resume_message;
+      d.scroll = d.resume_scroll;
+      if (d.page == PREVIEW) wrap(preview, length);
+    }
+  } else if (app == 1) notes();
+  else if (app == 2) {
+    d.page = SYSTEM;
+    ui_number(d.used, ram_used_kib());
+  } else leave();
+}
+
 static void open_selection(void) {
   if (d.page == CHOOSE) {
     if (d.choice == 2) leave();
@@ -171,15 +203,8 @@ static void open_selection(void) {
       d.graphical = d.choice;
       d.page = HOME;
     }
-  } else if (d.page == HOME) {
-    d.message = 0;
-    if (!d.home) d.page = VOLUMES;
-    else if (d.home == 1) notes();
-    else if (d.home == 2) {
-      d.page = SYSTEM;
-      ui_number(d.used, ram_used_kib());
-    } else leave();
-  } else if (d.page == VOLUMES) folder();
+  } else if (d.page == HOME) activate(d.home);
+  else if (d.page == VOLUMES) folder();
   else if (d.page == BROWSE) view();
 }
 
@@ -241,8 +266,7 @@ static void begin(char *note) {
     d.windows[i].x = UI_WIN_X;
     d.windows[i].y = UI_WIN_Y;
   }
-  d.page = HOME;
-  d.message = 0;
+  workspace();
   console_suspend();
   console_overlay(1);
   active = 1;
@@ -257,9 +281,9 @@ static void draw(void) {
 }
 
 static void choose(void) {
+  workspace();
   d.choice = d.graphical;
   d.page = CHOOSE;
-  d.message = 0;
 }
 
 // Do not wait for input during boot. All ordinary shell commands still work.
@@ -358,13 +382,10 @@ int ui_command(const char *line, char *note) {
     d.graphical = same(a, "toggle") ? !d.graphical : *a == 'g';
   } else if (same(a, "files") || same(a, "notes") || same(a, "system")) {
     begin(note);
-    d.page = HOME;
-    d.home = *a == 'f' ? 0 : *a == 'n' ? 1 : 2;
-    open_selection();
+    activate(*a == 'f' ? 0 : *a == 'n' ? 1 : 2);
   } else if (same(a, "home")) {
     begin(note);
-    d.page = HOME;
-    d.message = 0;
+    workspace();
   } else if (!active) { con_puts("Start with ui\r\n"); return 1; }
   else if (same(a, "next") || same(a, "prev")) {
     unsigned old = d.page == HOME ? d.home : d.page == VOLUMES ? d.volume : d.index;
@@ -384,8 +405,7 @@ int ui_command(const char *line, char *note) {
     while (n < UI_NOTE && a[5+n]) ++n;
     if (n == UI_NOTE) { con_puts("Note too long\r\n"); return 1; }
     memcpy(note, a+5, n+1);
-    d.home = 1;
-    notes();
+    activate(1);
   } else {
     con_puts("Use ui menu|tui|gui|toggle|home|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;

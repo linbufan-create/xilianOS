@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Select the read-only local database backend from verified pacman 3.5.4."""
+"""Select the local database and transaction backend from verified pacman 3.5.4."""
 from hashlib import sha256
 from pathlib import Path
+
+import dbops_port
+import trans_port
 
 
 # Inclusive upstream lines, with copyright headers. The digest covers the full
@@ -16,12 +19,13 @@ SELECTION = {
     "log": [(1, 34), (91, 103)],  # Callback only, no log file.
     # Local name, version and files accessors, allocation, cleanup and sorting.
     # No dependencies or deltas are populated by this build.
-    "package": [(1, 43), (167, 175), (267, 270), (364, 373), (426, 446),
-                (449, 451), (457, 461), (496, 501)],
+    "package": [(1, 43), (49, 62), (95, 96), (117, 117),
+                (127, 127), (129, 130), (151, 151), (157, 157), (167, 175), (267, 270), (364, 373), (426, 446),
+                (449, 451), (457, 461), (496, 501), (506, 535)],
     # Trim, split package names and hash strings.
     "util": [(1, 34), (36, 39), (53, 59), (183, 211), (826, 890)],
     # Local ops, directory traversal, BASE and FILES readers, registration.
-    # Leave out changelogs, DESC, scriptlets, database creation and writes.
+    # dbops_port extends these selections with checked writes and removal.
     "be_local": [(1, 48), (74, 84), (208, 221), (300, 300), (302, 303),
                  (323, 323), (329, 329), (351, 546), (671, 697), (706, 718),
                  (932, 1006)],
@@ -137,6 +141,9 @@ def prepare(src: Path, out: Path) -> list[Path]:
                        for first, last in ranges)
         unit = out / f"alpm_{name}.c"
         with unit.open("x", encoding="utf-8", newline="\n") as stream:
-            stream.write(adapt(name, text))
+            text = adapt(name, text)
+            if name == "be_local":
+                text = dbops_port.extend(src, text)
+            stream.write(text)
         units.append(unit)
-    return units
+    return units + trans_port.prepare(src, out)

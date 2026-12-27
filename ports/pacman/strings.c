@@ -65,6 +65,10 @@ char *strerror(int error) {
     case ENOTDIR: return "Not a directory";
     case EISDIR: return "Is a directory";
     case ENAMETOOLONG: return "File name too long";
+    case ENOSPC: return "No space left on device";
+    case EEXIST: return "File exists";
+    case EROFS: return "Read-only file system";
+    case EBUSY: return "Device or resource busy";
     case EINVAL: return "Invalid argument";
     default: return "Unknown error";
   }

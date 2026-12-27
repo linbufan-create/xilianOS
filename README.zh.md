@@ -6,18 +6,35 @@
 
 [内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
 
-[离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。没有连接 Arch 软件源，也不读取其软件包格式。
+[离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。XPM 使用独立的内置目录。
 
-[上游 pacman 移植](docs/pacman.md)将 Arch 3.5.4 的查询前端和 libalpm 本地数据库后端编译为同一个 Linux i386 ELF。完整版内核启动后，在空闲串口上运行以下命令，向 RAMFS 写入程序、配置和自身的软件包记录。
+[上游 pacman 移植](docs/pacman.md)将 Arch 的 pacman 3.5.4 前端和 libalpm 本地事务、数据库代码编译为同一个 Linux i386 ELF。完整版内核启动后，在空闲串口上运行以下命令，向 RAMFS 写入程序、配置和自身的软件包记录。
 
 ```powershell
 pwsh -NoProfile -File scripts/stage_pacman.ps1 -Port COM4
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 ```
 
-在板端输入 `pacman -Q` 查看包名和版本，`pacman -Qq` 只列名称，`pacman -Ql pacman` 列出文件。桌面 System 页面显示可执行文件是否就绪。此版本提供只读查询，数据库与 XPM 分开，暂不支持安装、卸载或同步 Arch 软件源。每次内核重启后需重新装入。已有 `/ram/db`、`/ram/pm.conf` 或 `/ram/bin/pacman` 时，初始化程序会拒绝覆盖。
+在板端输入 `pacman -Q` 查看包名和版本，`pacman -Qq` 只列名称，`pacman -Ql pacman` 列出文件。桌面 System 页面显示可执行文件是否就绪。本地包数据库与 XPM 分开。每次内核重启后需重新装入。已有 `/ram/db`、`/ram/pm.conf` 或 `/ram/bin/pacman` 时，初始化程序会拒绝覆盖。
 
-[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。宽屏界面借鉴 KDE Plasma 的布局，左下角可打开启动菜单，底栏有固定应用按钮和 RAMFS 状态区。串口镜像支持拖动标题栏、点击文件和滚轮翻页。
+[本地安装示例](docs/pacman.md#local-transactions)使用受信任的未压缩 USTAR 包。每个包只含一份 `.PKGINFO` 和一个最多 64 KiB 的普通文件。暂不支持依赖解析、升级、签名验证或软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
+
+```
+python -B scripts/pacman_demo.py
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_deliver.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+在板端安装、查询、执行和卸载。程序通过 Linux i386 系统调用读取机器类型，预期输出 `i386`。示例包归档留在 `/ram/local.pkg.tar`，卸载时只移除对应的程序与记录。
+
+```
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Ql machine
+linux /ram/bin/machine -m
+pacman -R --noconfirm machine
+```
+
+[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。宽屏界面借鉴 KDE Plasma 的布局，左下角可打开启动菜单，底栏有固定应用按钮和 RAMFS 状态区。串口镜像支持拖动标题栏、点击文件和滚轮翻页。阅读时按 F2 切到便笺、F3 切到系统信息，再按 F1 可回到原目录、选中行和预览页。任务栏中 Files 下方的蓝线表示可以恢复之前的阅读位置。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 

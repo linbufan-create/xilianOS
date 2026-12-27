@@ -154,6 +154,7 @@ void ui_tui(const struct desktop *d) {
     text(5,y,on ? NIGHT : MUTED,bg,id,2);
     text(10,y,on ? NIGHT : ICE,bg,menu ? modes[i] : ui_apps[i],12);
   }
+  if (d->resume != HOME) label(18,9,SKY,"F1");
   for (unsigned y = 6; y < 24; ++y) label(25,y,MUTED,"|");
   label(4,22,MINT,"+");
   label(6,22,ICE,"USB serial");

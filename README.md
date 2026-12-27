@@ -17,9 +17,10 @@ The [offline package manager](docs/packages.md) installs standalone i386
 programs into RAMFS. Try `xpm -Ss`, `xpm -S uname` and `uname -a`.
 Installed commands last for the current kernel session.
 
-The [pacman port](docs/pacman.md) runs Arch's 3.5.4 query frontend and the
-local libalpm backend as a Linux i386 ELF. On the full kernel, use an idle
-serial port to stage the executable and its database in fresh RAMFS.
+The [pacman port](docs/pacman.md) runs Arch's pacman 3.5.4 frontend and
+libalpm as a static Linux i386 ELF. It can install, query and remove trusted,
+single-file packages in RAMFS. On the full kernel, use an idle serial port
+to stage the executable and its database once per fresh session.
 
 ```powershell
 pwsh -NoProfile -File scripts/stage_pacman.ps1 -Port COM4
@@ -27,9 +28,12 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 ```
 
 Then enter `pacman -Q`, `pacman -Qq` or `pacman -Ql pacman` at the XilianOS
-prompt. System shows whether the executable is present. This read-only
-client uses a separate database from XPM. It has no install, removal or
-repository sync operations. Staging is needed once per kernel session.
+prompt. System shows whether the executable is present. The
+[local package walkthrough](docs/pacman.md#local-transactions) installs
+a Linux i386 program with `-U`, invokes its uname syscall and removes it
+with `-R`. Use uncompressed ustar packages with no dependencies. The
+database is separate from XPM. There is no repository sync, signature
+verification or support for current Arch Linux binary packages.
 
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#wide-desktop)
@@ -38,6 +42,9 @@ includes a launcher, fixed task buttons and a RAMFS indicator. Other C2 builds u
 160x120 RGB332 plane. The [three-slot boot image](docs/hd_boot.md) can load
 the same HD kernel from SPI Flash or an additional SD file. Use the PC keyboard
 over USB serial. Tab switches views without losing the selected file or note.
+While reading a file, switch to Notes with F2 or System with F3. Press
+F1 to return to the same folder, row and preview page. A blue line under
+Files marks a view you can resume from the panel.
 In the wide USB viewer, drag a title bar, click a file or scroll the preview.
 For a board already running the desktop, run the following in an interactive
 PowerShell terminal to see C2 video RAM or the wide desktop's drawing buffer on the computer.

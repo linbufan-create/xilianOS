@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Trusted, uncompressed POSIX ustar only. Validate the complete stream before
+// returning a single in-memory payload. A tar checksum covers headers, not data.
+#include "archive_port.h"
+#include <fcntl.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+enum { BLOCK = 512, MAX_METADATA = 2048, MAX_ARCHIVE = 128 * 1024 };
+struct header {
+  char name[100], mode[8], uid[8], gid[8], size[12], mtime[12], sum[8];
+  char type, link[100], format[8], user[32], group[32], device[16], prefix[155], pad[12];
+};
+_Static_assert(sizeof(struct header) == BLOCK, "POSIX ustar record");
+
+static int alphanumeric(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+int pm_valid_name(const char *s) {
+  if (!alphanumeric(*s)) return 0;
+  for (++s; *s; ++s)
+    if (!alphanumeric(*s) && !strchr("_.+-", *s)) return 0;
+  return 1;
+}
+
+int pm_valid_version(const char *s) {
+  if (!alphanumeric(*s)) return 0;
+  while (*s && *s != '-') {
+    if (!alphanumeric(*s) && !strchr("_.+", *s)) return 0;
+    ++s;
+  }
+  if (*s != '-' || !s[1]) return 0;
+  for (++s; *s; ++s)
+    if (*s < '0' || *s > '9') return 0;
+  return 1;
+}
+
+static char *trim(char *s) {
+  while (*s == ' ' || *s == '\t') ++s;
+  char *end = s + strlen(s);
+  while (end > s && (end[-1] == ' ' || end[-1] == '\t')) *--end = 0;
+  return s;
+}
+
+static int metadata(char *text, unsigned size, struct pm_archive *out) {
+  // Only ignore descriptive fields from makepkg 3.5.4. Reject dependency,
+  // conflict, replacement, backup and unknown semantics rather than losing them.
+  static const char *const optional[] = {
+    "pkgbase", "pkgdesc", "url", "builddate", "packager", "size", "license", "makepkgopt", NULL
+  };
+  for (unsigned i = 0; i < size; ++i)
+    if ((unsigned char)text[i] < 32 && text[i] != '\n' && text[i] != '\t') return -1;
+  text[size] = 0;
+  int arch = 0;
+  while (*text) {
+    char *line = text;
+    text = strchr(line, '\n');
+    if (text) *text++ = 0;
+    else text = line + strlen(line);
+    line = trim(line);
+    if (!*line || *line == '#') continue;
+    char *value = strchr(line, '=');
+    if (!value) return -1;
+    *value++ = 0;
+    char *key = trim(line);
+    value = trim(value);
+    if (!strcmp(key, "pkgname")) {
+      if (*out->name || strlen(value) >= sizeof out->name || !pm_valid_name(value)) return -1;
+      strcpy(out->name, value);
+    } else if (!strcmp(key, "pkgver")) {
+      if (*out->version || strlen(value) >= sizeof out->version || !pm_valid_version(value))
+        return -1;
+      strcpy(out->version, value);
+    } else if (!strcmp(key, "arch")) {
+      if (arch || (strcmp(value, "i386") && strcmp(value, "any"))) return -1;
+      arch = 1;
+    } else {
+      unsigned i = 0;
+      while (optional[i] && strcmp(key, optional[i])) ++i;
+      if (!optional[i]) return -1;
+    }
+  }
+  return *out->name && *out->version && arch ? 0 : -1;
+}
+
+static int zeros(const void *data, unsigned size) {
+  const unsigned char *p = data;
+  while (size--) if (*p++) return 0;
+  return 1;
+}
+
+static int octal(const char *p, unsigned len, unsigned *value) {
+  const char *end = p + len;
+  while (p < end && *p == ' ') ++p;
+  if (p == end || *p < '0' || *p > '7') return -1;
+  unsigned n = 0;
+  while (p < end && *p >= '0' && *p <= '7') {
+    if (n > (~0u >> 3)) return -1;
+    n = n * 8 + (*p++ - '0');
+  }
+  if (p == end) return -1;
+  for (; p < end; ++p) if (*p && *p != ' ') return -1;
+  *value = n;
+  return 0;
+}
+
+static int check(struct header *h, unsigned *size, unsigned *mode) {
+  if (memcmp(h->format, "ustar\0" "00", 8) || !zeros(h->link, sizeof h->link) ||
+      !zeros(h->prefix, sizeof h->prefix) || !zeros(h->pad, sizeof h->pad)) return -1;
+  // Require one unambiguous, NUL-padded path. No prefix, link or extension headers.
+  if (h->name[sizeof h->name - 1]) return -1;
+  unsigned n = strlen(h->name);
+  if (!zeros(h->name + n, sizeof h->name - n)) return -1;
+  unsigned sum, actual = 0;
+  if (octal(h->sum, sizeof h->sum, &sum) || octal(h->size, sizeof h->size, size) ||
+      octal(h->mode, sizeof h->mode, mode)) return -1;
+  memset(h->sum, ' ', sizeof h->sum);
+  for (unsigned i = 0; i < BLOCK; ++i) actual += ((const unsigned char *)h)[i];
+  return sum == actual ? 0 : -1;
+}
+
+static int exact(int fd, void *data, unsigned size) {
+  unsigned char *p = data;
+  while (size) {
+    int n = read(fd, p, size);
+    if (n <= 0) return -1;
+    p += n;
+    size -= n;
+  }
+  return 0;
+}
+
+static int unpack(int fd, struct pm_archive *out) {
+  struct stat st;
+  if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+      st.st_size > MAX_ARCHIVE || (st.st_size & (BLOCK - 1))) return -1;
+  unsigned left = (unsigned)st.st_size;
+  int directory = 0;
+  struct header h;
+  while (left >= BLOCK) {
+    if (exact(fd, &h, BLOCK)) return -1;
+    left -= BLOCK;
+    if (zeros(&h, BLOCK)) {
+      // Two end records are mandatory. Reject concatenation and trailing data.
+      if (!left || !*out->name || !*out->file) return -1;
+      for (; left; left -= BLOCK)
+        if (exact(fd, &h, BLOCK) || !zeros(&h, BLOCK)) return -1;
+      return read(fd, &h, 1) == 0 ? 0 : -1;
+    }
+    unsigned size, mode;
+    if (check(&h, &size, &mode) || size > left) return -1;
+    if (h.type == '5') {
+      if (directory || size || strcmp(h.name, "bin/")) return -1;
+      directory = 1;
+      continue;
+    }
+    if (h.type && h.type != '0') return -1;
+    if (!strcmp(h.name, ".PKGINFO")) {
+      char text[MAX_METADATA + 1];
+      if (*out->name || size > MAX_METADATA || exact(fd, text, size) ||
+          metadata(text, size, out)) return -1;
+    } else {
+      if (*out->file || size > sizeof out->data || (mode != 0755 && mode != 0644) ||
+          strlen(h.name) >= sizeof out->file || strncmp(h.name, "bin/", 4) ||
+          !pm_valid_name(h.name + 4)) return -1;
+      strcpy(out->file, h.name);
+      out->size = size;
+      out->mode = mode;
+      if (exact(fd, out->data, size)) return -1;
+    }
+    unsigned pad = (BLOCK - (size % BLOCK)) % BLOCK;
+    if (exact(fd, &h, pad) || !zeros(&h, pad)) return -1;
+    left -= size + pad;
+  }
+  return -1;
+}
+
+int pm_read_archive(const char *path, struct pm_archive *out) {
+  if (!path || !out) return -1;
+  out->name[0] = out->version[0] = out->file[0] = 0;
+  struct stat st;
+  if (lstat(path, &st) || !S_ISREG(st.st_mode)) return -1;
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return -1;
+  int rc = unpack(fd, out);
+  return close(fd) ? -1 : rc;
+}

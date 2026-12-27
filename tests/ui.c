@@ -13,9 +13,11 @@ extern unsigned serial_bytes;
 extern uint8_t wide_frame[28800];
 extern int stalled;
 static char note[UI_NOTE];
+static unsigned sd_opens;
 
 static int no_card(struct file *f, const char *path) {
   assert(f->flags == XOS_O_DIRECTORY && !strcmp(path,"/"));
+  ++sd_opens;
   return -5;
 }
 const struct fs_ops fat_ops = {.open = no_card};
@@ -113,6 +115,16 @@ static void graphics(void) {
   key("gui");
   assert(video_showing());
   key("ui toggle");
+  check(30,9,"Cyrene");
+  check(18,9,"F1");
+  key("gui");
+  key("ui system");
+  key("ui files");
+  key("tui");
+  check(30,6,"msg");
+  check(30,9,"H");
+  check(18,9,"  ");
+  key("ui notes");
   check(30,9,"Cyrene");
   key("ui back");
   key("ui next");
@@ -273,6 +285,58 @@ static void wide_windows(void) {
   assert(memcmp(system,wide_frame,sizeof system));
 }
 
+static void switch_tasks(void) {
+  static uint8_t saved[sizeof wide_frame];
+  file("/ram/pages.txt","Page one\n2\n3\n4\n5\n6\n7\nPage two\n9");
+  key("ui files");
+  key("ui move 9 28");
+  key("ui row 1");
+  key("ui row 1");
+  key("ui next");
+  key("tui");
+  check(30,6,"pages.txt");
+  check(30,9,"Page two");
+  key("gui");
+  memcpy(saved,wide_frame,sizeof saved);
+  key("ui note Page two needs review");
+  check_panel(1,0);
+  assert(color_at(wide_frame,60,173) == 12);
+  key("ui system");
+  check_panel(2,0);
+  assert(color_at(wide_frame,60,173) == 12);
+  key("ui notes");
+  key("ui files");
+  assert(!memcmp(saved,wide_frame,sizeof saved));
+  key("ui prev");
+  key("tui");
+  check(30,9,"Page one");
+  key("ui notes");
+  check(30,9,"Page two needs review");
+  key("ui files");
+  check(30,9,"Page one");
+  key("ui back");
+  key("gui");
+  for (unsigned i = 0; i < UI_ROWS; ++i) key("ui next");
+  memcpy(saved,wide_frame,sizeof saved);
+  key("ui system");
+  key("ui files");
+  assert(!memcmp(saved,wide_frame,sizeof saved));
+  wide_move("ui next",1);
+
+  // Choosing the workspace, selector or shell drops the suspended view.
+  const char *reset[] = {"ui home","ui menu","ui exit"};
+  for (unsigned i = 0; i < sizeof reset / sizeof *reset; ++i) {
+    key("ui notes");
+    assert(color_at(wide_frame,60,173) == 12);
+    key(reset[i]);
+    key("tui");
+    key("ui files");
+    check(30,6,"Storage");
+    key("ui open");
+    key("gui");
+  }
+}
+
 static void wide_graphics(const char *dir) {
   set_board(3);
   console_init();
@@ -369,6 +433,7 @@ static void wide_graphics(const char *dir) {
   key("ui system");
   assert(memcmp(staged,wide_frame,sizeof staged));
   wide_windows();
+  switch_tasks();
   key("ui exit");
   assert(!ui_active() && !video_showing() && cursor_on);
 }
@@ -411,6 +476,13 @@ int main(int argc, char **argv) {
   key("ui next");
   key("ui open");
   check(30,22,"Cannot open folder");
+  unsigned attempts = sd_opens;
+  key("ui notes");
+  key("ui files");
+  check(30,22,"Cannot open folder");
+  assert(attempts && sd_opens == attempts);
+  key("ui refresh");
+  assert(sd_opens == attempts+1);
   key("ui back");
   key("ui next");
   key("ui open");

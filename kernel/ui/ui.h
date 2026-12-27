@@ -11,6 +11,10 @@ struct ui_origin { unsigned x, y; };
 
 struct desktop {
   enum ui_page page;
+  // HOME means no suspended file view. Files already owns the listing and bytes.
+  enum ui_page resume;
+  unsigned resume_scroll;
+  const char *resume_message;
   unsigned choice, graphical;
   unsigned home, volume, index, count, scroll, lines, cropped;
   struct ui_origin windows[3];  // Files (including preview), Notes, System.

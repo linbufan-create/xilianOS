@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build a static, query-only pacman for the XilianOS Linux i386 ABI."""
+"""Build a static, local-only pacman for the XilianOS Linux i386 ABI."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,16 +39,26 @@ def build(archive=None):
     alpm, cli = src / "lib/libalpm", src / "src/pacman"
     units = [(p, [alpm]) for p in alpm_port.prepare(src, backend)]
     units += [(p, [cli, alpm]) for p in frontend_port.prepare(src, frontend)]
-    units += [(PORT / name, []) for name in ("entry.s", "getopt.c", "strings.c", "posix.c")]
+    units += [(PORT / name, []) for name in ("entry.s", "getopt.c", "strings.c", "posix.c",
+                                             "archive_port.c")]
+    units.append((PORT / "transaction.c", [alpm]))
     units += [(ROOT / "libc" / (name + ".c"), []) for name in
               ("start", "string", "heap", "files", "stdio", "format")]
+    image = compile_guest(objects, units)
+    output = BUILD / "pacman.elf"
+    shutil.copyfile(image, output)
+    print(output, output.stat().st_size, "bytes")
+
+
+def compile_guest(objects, units):
+    """Compile an isolated i386 Linux guest and check the compact ISA subset."""
     target = ["--target=i386-linux-gnu", "-march=i386"]
     flags = ["-std=c11", "-Oz", "-ffreestanding", "-nostdlibinc", "-msoft-float",
              "-mno-sse", "-mno-mmx", "-fno-pic", "-fno-pie", "-fno-stack-protector",
              "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
              "-ffunction-sections", "-fdata-sections", "-Wall", "-Wextra", "-Werror",
              "-DXOS_PACMAN=1", "-DXLC_LINUX_FS=1", "-DXOS_INT80=1",
-             "-include", PORT / "include/config.h", "-I", PORT / "include",
+             "-include", PORT / "include/config.h", "-I", PORT / "include", "-I", PORT,
              "-I", ROOT / "libc/include", "-I", ROOT / "apps"]
 
     def compile_one(job):
@@ -59,9 +69,9 @@ def build(archive=None):
             # Upstream treats each successful fgets as a complete config or
             # metadata record. Reject a truncated line before interpreting it.
             args.append("-Dfgets=pm_readline")
-        # Clang folds whitespace tests and two switches into BT/BSF at -Oz.
+        # Clang folds whitespace tests, switches and lock flag checks into BT/BSF at -Oz.
         # Keep the upstream logic intact on the compact instruction set.
-        if source.name in ("cli_util.c", "cli_pacman.c", "alpm_util.c"):
+        if source.name in ("cli_util.c", "cli_pacman.c", "alpm_util.c", "alpm_trans.c"):
             args.append("-O0")
         subprocess.run(["clang", *target, *args, "-c", source, "-o", obj], check=True)
         return obj
@@ -79,9 +89,7 @@ def build(archive=None):
         raise ValueError(f"unsupported compact instruction: {bad[0]}")
     if image.stat().st_size > 3145728:
         raise ValueError("pacman exceeds the 3 MiB staging limit")
-    output = BUILD / "pacman.elf"
-    shutil.copyfile(image, output)
-    print(output, output.stat().st_size, "bytes")
+    return image
 
 
 if __name__ == "__main__":

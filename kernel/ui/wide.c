@@ -189,6 +189,7 @@ static void task_button(const struct desktop *d, unsigned i) {
   app_icon(x+2,TASK_Y+5,i);
   text(x+19,TASK_Y+8,selected ? SNOW : PAPER,ui_apps[i],6);
   if (selected) box(x+6,TASK_Y+21,TASK_W-12,2,running ? JADE : PINK);
+  else if (!i && d->resume != HOME) box(x+21,TASK_Y+21,14,2,SKY);
 }
 
 static void taskbar(const struct desktop *d) {
