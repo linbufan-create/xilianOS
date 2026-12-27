@@ -255,6 +255,54 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
   for the archives, installed files, lock and database records. There is
   no remote index, `-Sy`, system upgrade or signature verification.
 
+### Finding offline updates
+
+The following queries take no transaction lock and never change the
+installed packages. They accept exact package names after the options.
+Omit names to scan all installed packages in name order. Add `-q` for
+names alone. With explicit names the client preserves order and repeats.
+
+| Query | Selection |
+|---|---|
+| `-Qu` or `--query --upgrades` | A same-name archive has a strictly newer version or package release. |
+| `-Qm` or `--query --foreign` | The installed name has no archive in the offline directory. |
+| `-Qt` or `--query --unrequired` | No installed package has a declared dependency satisfied by this package. |
+| `-Qut` or `-Qmt` | Apply the unrequired filter to updates or foreign packages respectively. |
+
+`-Qt` works without a repository and checks all installed dependency
+records. It can include manually installed programs and the staged client.
+Review the results before removing anything. A package absent from the
+repository can still be required by another installed package.
+`-Qu` and `-Qm` require a readable `repo` directory in the selected root
+and its own `db/local`. An empty directory makes every installed package
+foreign. A missing directory, duplicate package or malformed archive
+makes the query fail before printing any package, even for named targets.
+
+An empty result returns 1 with no diagnostic. An unknown target also
+returns 1 and names the missing package on stderr. Other matching targets
+still print. Do not combine `-m` with `-u`, or either filter or `-t` with
+`-Qi`, `-Qo`, `-Ql` or `-Qk`.
+
+For example, the [upgrade test](#upgrading-a-local-package) puts two newer
+archives in a private repository. The first query reports both upgrades.
+The second shows just the application because it depends on the data.
+
+```text
+pacman -Qu
+motd 1.0-1 -> 1.1-1
+motd-data 1.10-1 -> 1.11-1
+Exit 0
+pacman -Qutq
+motd
+Exit 0
+```
+
+This is a version comparison. It neither resolves a system upgrade nor
+promises that a candidate can be installed immediately. In this example
+`motd 1.1-1` needs exactly `motd-data=1.11-1`. Use `-U` on the data archive
+first. Now only `motd` appears in `-Qu`. After the program upgrade the
+query prints nothing and returns 1.
+
 ### Checking local dependencies
 
 This example packages the welcome text separately from the [Linux i386
@@ -346,8 +394,11 @@ so a resident query-only client can remain in place.
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
 ```
 
-The test installs `motd 1.0-1` and `motd-data 1.10-1`. The new `motd`
+The test installs `motd 1.0-1` and `motd-data 1.10-1`. It builds an
+offline directory from copies of the newer archives, checks `-Qt`, `-Qm`,
+`-Qu` and `-Qutq` and checks for a leftover database lock. The new `motd`
 requires exactly `motd-data=1.11-1`, so upgrading the program first fails.
+Both updates remain visible after the rejection.
 After upgrading the data and then the program, `motd -n` reads a newly
 installed `news.txt`. The test tries an incompatible data upgrade and a
 program downgrade, checks that the installed pair still works, verifies
@@ -538,6 +589,14 @@ when a dependency has no version. The [local database port](../ports/pacman/dbop
 uses the upstream section delimiters and a bounded list of validated
 dependency strings. Existing dependency-free records keep their format.
 
+The [repository adapter](../ports/pacman/repository.c) creates a libalpm
+package cache from a fully validated offline directory for `-Qu` and `-Qm`.
+The query frontend keeps `is_foreign` from upstream `query.c`. The port
+also includes `alpm_sync_newversion` from libalpm's `sync.c`. It compares
+each installed version once before displaying any updates. This port
+adds the `old -> new` display and reuses the installed dependency graph
+for `-Qt`. No server or remote index is registered.
+
 The [local query adapter](../ports/pacman/local_query.c) validates the
 full path and checks every candidate's libalpm file list against the
 stored record. It uses `alpm_find_satisfier` to compute reverse dependencies
@@ -588,6 +647,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_w
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_updates_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
@@ -649,6 +709,9 @@ guards, malformed records and an eight-dependency, eight-file package.
 
 The [kernel upgrade test](../tests/pacman_upgrade.py) uses the resident
 client and exercises rollback with the old database directory held busy.
+The pending update list must survive this rollback. The [filter tests](../tests/pacman_updates_wsl.py)
+cover locked databases, version and release ordering, dependency cycles,
+empty and damaged repositories, the eight-archive limit and output failures.
 The [WSL tests](../tests/pacman_upgrade_wsl.py) exercise version
 ordering, path changes, file ownership, restrictive permissions, cycles
 and an eight-file upgrade at the payload limit. The [fault injection

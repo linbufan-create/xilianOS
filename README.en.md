@@ -60,6 +60,12 @@ The i386 guest resolves versions, checks all paths and rolls back earlier
 members if a later install fails. The repository holds up to eight archives,
 one per package name.
 
+Run [`pacman -Qu`](docs/pacman.md#finding-offline-updates) to see the
+installed and available versions of packages with newer local archives.
+`pacman -Qm` lists installed names missing from the offline repository.
+`pacman -Qt` lists packages with no installed dependents. It includes
+explicitly installed programs, so review the list before removing anything.
+
 To [upgrade a local package](docs/pacman.md#upgrading-a-local-package),
 use `pacman -U --noconfirm` with a newer archive of the same name. The
 client checks the old files and both directions of the dependency graph
@@ -88,6 +94,8 @@ F6 or a double-click on the title bar maximizes or restores a window.
 In the wide USB viewer, drag a floating title bar to the top to maximize
 or to either side to tile it. Check the shaded target before releasing.
 Press Esc to cancel.
+On the wide desktop, use [Ctrl+Shift and the arrow keys](docs/desktop.md#placing-windows-with-the-keyboard)
+in the USB viewer. Left and Right tile, Up maximizes and Down restores one level.
 Maximized Files shows eight rows with sizes and previews two pages side by side.
 To [read and take notes side by side](docs/desktop.md#working-side-by-side),
 press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.

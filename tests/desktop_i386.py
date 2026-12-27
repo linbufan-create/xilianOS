@@ -88,6 +88,47 @@ def save_previews(switcher, files, split, apps, review, output, hardware):
                         ("Program output", "program-output.png", output)], hardware)
 
 
+def check_placement_frames(hardware, cases, frames, transitions):
+    # Replay the checked i386 responses and the packed frame read at each
+    # prompt. No synthetic panel bytes or hard-coded window positions.
+    from base64 import b64encode
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from types import SimpleNamespace
+    import tkinter as tk
+    sys.path.insert(0, str(IMAGE.parents[1] / "scripts"))
+    from mirror import Viewer
+
+    keys = {"ui maximize": "F6", "ui snap left": "F7", "ui snap right": "F8"}
+    window = tk.Tk()
+    window.withdraw()
+    try:
+        viewer = Viewer(window, hardware)
+        viewer.wide_scale = 1
+
+        def draw(index):
+            data = b64encode(frames[index][0]).decode("ascii")
+            viewer.draw(f"W {data} {cases[index-1][1]}")
+
+        for index, arrow in transitions:
+            draw(index)
+            if not viewer.view or not viewer.view.can_place:
+                raise AssertionError(f"Missing placement controls at prompt {index}")
+            expected = keys[cases[index][0]]
+            event = SimpleNamespace(keysym=arrow, state=5)
+            output = StringIO()
+            with redirect_stdout(output):
+                viewer.key(event)
+                draw(index + 1)
+                viewer.key(event)  # Holding Down must not restore two levels.
+                viewer.key_release(event)
+            if output.getvalue() != expected + "\n" or viewer.busy:
+                raise AssertionError((index, arrow, expected, output.getvalue()))
+    finally:
+        window.destroy()
+    print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
+
+
 def test(kernel, hardware=None):
     video = Wide()
     cases = []
@@ -390,6 +431,11 @@ def test(kernel, hardware=None):
     print("Confirm launch SHA256", sha256(frames[review][0]).hexdigest())
     print("Program output SHA256", sha256(frames[output][0]).hexdigest())
     if hardware is not None:
+        check_placement_frames(hardware, cases, frames, [
+            (stale, "Down"), (floating, "Left"), (inactive, "Left"),
+            (swapped, "Right"), (refocus, "Up"), (tile_restore-1, "Down"),
+            (displaced, "Right"), (normal-1, "Down"),
+        ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")

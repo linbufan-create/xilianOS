@@ -705,6 +705,131 @@ def check_edge_drag(viewer):
             assert out.getvalue() == "MOVE 21 14\nMOVE 0 33\nMOVE 108 33\n" * 2
 
 
+def check_placement_keys(viewer, desktop, legacy):
+    ram = bytearray(28800)
+    ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    prefix = "W " + b64encode(ram).decode("ascii") + " UI GUI "
+    viewer.wide_scale = 1
+    out = StringIO()
+
+    def draw(page):
+        viewer.draw(prefix + page + " [HD]")
+
+    def press(arrow, state=5, stamp=0):
+        assert viewer.key(SimpleNamespace(keysym=arrow, state=state, time=stamp)) == "break"
+
+    def release(arrow, stamp=0):
+        viewer.key_release(SimpleNamespace(keysym=arrow, time=stamp))
+
+    def tap(arrow, state=5):
+        press(arrow, state)
+        release(arrow)
+
+    def expect(*keys):
+        assert out.getvalue().splitlines() == list(keys), out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out):
+        # Actions depend on the foreground status, including a floating
+        # window at x=0 and a maximized window with an unknown prior side.
+        for page, keys in (
+                ("Volumes /ram", ("F7", "F8", "F6", None)),
+                ("Folder 2/9 @0,14", ("F7", "F8", "F6", None)),
+                ("Preview 1/2 @left+Notes", (None, "F8", "F6", "F7")),
+                ("Notes @right+Files", ("F7", None, "F6", "F8")),
+                ("System @max", ("F7", "F8", None, "F6"))):
+            for arrow, key in zip(("Left", "Right", "Up", "Down"), keys):
+                draw(page)
+                assert "Ctrl+Shift+Arrows" in viewer.hint.cget("text")
+                tap(arrow)
+                assert viewer.busy == bool(key)
+                if not key:
+                    tap(arrow)
+                expect(*([key] if key else []))
+
+        # A held Down restores only one level. A second chord started while
+        # reading that response must not execute when it eventually arrives.
+        draw("Notes @max")
+        press("Down")
+        press("Left")
+        draw("Notes @right+Files")
+        for _ in range(20):
+            press("Down")
+            press("Left")
+        press("Down", 0)
+        release("Left")
+        release("Down", 123)
+        press("Down", 5, 123)  # Same-time release/press pair under X11.
+        release("Down", 124)
+        expect("F6")
+        tap("Down", 7)  # Caps Lock does not change the chord.
+        expect("F8")
+        draw("Notes @15,21")
+        tap("Down")
+        expect()
+
+        # Mouse movement and the task switcher own their gestures.
+        viewer.click(SimpleNamespace(x=60*3, y=30*3))
+        assert viewer.drag
+        tap("Up")
+        viewer.focus_out(None)
+        press("Tab", 4)
+        draw("Switcher Files")
+        tap("Left")
+        press("Escape", 0)
+        release("Control_L")
+        draw("Notes")
+        expect("F5", "TASK Files CANCEL")
+
+        # No repeat on focus return. A fresh modifier press recovers even
+        # if a release happened in another application.
+        draw("Notes @max")
+        press("Down")
+        viewer.focus_out(None)
+        draw("Notes @left")
+        press("Down")
+        release("Down")
+        expect("F6")
+        draw("Notes @max")
+        press("Down")
+        viewer.focus_out(None)
+        viewer.key(SimpleNamespace(keysym="Control_L"))
+        draw("Notes @left")
+        tap("Down")
+        release("Control_L")
+        expect("F6", "F7")
+
+        dock = bytearray(28800)
+        dock[147*160+44:147*160+116] = b"\x11"*72
+        old = "W " + b64encode(dock).decode("ascii") + " UI GUI "
+        blocked = [legacy, desktop, "W0 " + prefix[2:] + "Notes [HD]",
+                   "W0 " + prefix[2:] + "Notes @max [HD]",
+                   old + "System [HD]", old + "System @left [HD]",
+                   "T " + b64encode(b" \x07"*2400).decode("ascii") + " UI TUI Home Files"]
+        blocked.extend(prefix + page + " [HD]" for page in (
+            "Home Notes", "Desktop System", "Switcher Files", "Apps 1/3",
+            "Confirm app", "Output app 1/1", "Notes @right+Notes"))
+        for frame in blocked:
+            viewer.draw(frame)
+            assert "Ctrl+Shift+Arrows" not in viewer.hint.cget("text")
+            for arrow in ("Left", "Right", "Up", "Down"):
+                tap(arrow)
+            assert not viewer.busy
+        expect()
+
+        # Normal arrows still repeat. Adding modifiers to an arrow already
+        # held for navigation cannot suddenly move a window.
+        for state in (0, 0, 5):
+            draw("Notes")
+            press("Right", state)
+        release("Right")
+        tap("Up", 1)
+        draw("Notes")
+        tap("Left", 4)
+        expect("RightArrow", "RightArrow", "UpArrow", "LeftArrow")
+
+
 def check_apps(viewer, desktop):
     status = "UI GUI Apps 4/6 [HD]"
     confirm = "UI GUI Confirm test-app [HD]"
@@ -850,6 +975,7 @@ def run(root, hardware):
     check_maximized(viewer, desktop)
     check_snap(viewer)
     check_edge_drag(viewer)
+    check_placement_keys(viewer, desktop, frame)
     check_apps(viewer, desktop)
     check_output(viewer, desktop)
     out = StringIO()
@@ -902,6 +1028,14 @@ def dock_key(root, hardware):
     if not viewer.view or not viewer.view.dock or viewer.view.page not in ("Home", "System"):
         raise SystemExit("Expected an HD kernel without a switcher on Home or System")
     if viewer.view.page == "System":
+        # A placement chord and its repeat after a modifier is released
+        # must not send a stale command on the older board.
+        for key in ("Left", "Right", "Up", "Down"):
+            viewer.key(SimpleNamespace(keysym=key, state=5))
+            viewer.key(SimpleNamespace(keysym=key, state=0))
+            viewer.key_release(SimpleNamespace(keysym=key))
+            if viewer.busy:
+                raise SystemExit("Legacy firmware received a placement command")
         # This verified legacy frame must never advertise a native tile or
         # send a MOVE after a focus change. Only the task key may reach UART.
         unit = viewer.picture.width() // 320

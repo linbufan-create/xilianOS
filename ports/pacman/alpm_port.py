@@ -11,9 +11,9 @@ import trans_port
 # files in this order, so a source change cannot silently shift a selection.
 SELECTION = {
     # Handle lifetime and root, DB path, local database and log options.
-    "handle": [(1, 28), (30, 66), (74, 96), (124, 141), (241, 249),
+    "handle": [(1, 28), (30, 66), (74, 96), (124, 141), (241, 257),
                (259, 267), (295, 375)],
-    # Unregister, lookups, paths and package cache. No sync, group or regex API.
+    # Unregister, lookups, paths and package cache. No remote database updates.
     "db": [(1, 31), (33, 44), (65, 96), (209, 231), (301, 366),
            (454, 490), (492, 525), (580, 596)],
     "log": [(1, 34), (91, 103)],  # Callback only, no log file.
@@ -34,8 +34,10 @@ SELECTION = {
     # We reject provides and repository metadata in the archive reader.
     "deps": [(1, 33), (35, 44), (231, 256), (349, 371), (373, 386), (409, 455)],
     "version": [(1, 272)],
+    # Only alpm_sync_newversion, operating on the offline package cache.
+    "sync": [(1, 28), (36, 41), (46, 48), (54, 83)],
 }
-SOURCE_SHA256 = "3d5bc1a9d839d456ac33b18b42c205197933841a635ae7261b353c98544697f2"
+SOURCE_SHA256 = "30d323b8db44c443d5eedced1e1a8509e00c43f22dad35e6c75e7268fe89aeae"
 
 
 def replace_once(text, old, new):

@@ -47,6 +47,8 @@ and accepts the shell commands below.
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
 | F5 | `ui switch` | Open the wide task switcher or advance to the next card |
 | Ctrl+Tab / Ctrl+Shift+Tab | HD USB mirror only | Hold Ctrl to preview tasks, release to switch, Esc to cancel |
+| Ctrl+Shift+Left / Right | HD USB mirror only | Place the active window on the left or right half |
+| Ctrl+Shift+Up / Down | HD USB mirror only | Maximize or restore one level |
 | F6 | `ui maximize` | Maximize the active HD window or restore its original position |
 | F7 / F8 | `ui snap left` / `ui snap right` | Tile the active HD window on the left or right. Repeat to restore it. |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
@@ -233,7 +235,9 @@ The test reads checksummed frames from the board, injects synthetic Tk
 events, verifies System and Files through the serial bridge and returns
 to Home. On the System frame it cancels three edge drags by moving focus
 away and checks that no placement command escapes the viewer. It does
-not check a physical mouse, keyboard or HDMI output.
+not check a physical mouse, keyboard or HDMI output. It also checks that
+Ctrl+Shift+Arrow and an auto-repeat with released modifiers send no
+placement or navigation command on a known legacy frame.
 
 Use the arrows, WASD, another F5 or the mouse wheel over the cards to move
 the border. Press Enter or click a card to switch. Escape or **Esc Cancel**
@@ -295,6 +299,26 @@ Snapping one tile to the occupied opposite half swaps the two apps.
 Snapping a floating app to an occupied half returns its previous occupant
 to floating placement. Show Desktop hides the pair together. Placement
 lasts until you leave for the shell. Snap controls require the HD GUI.
+
+### Placing windows with the keyboard
+
+In the HD USB mirror, hold **Ctrl+Shift** and press **Left** or **Right**
+to place Files, Notes or System on that side. Press **Up** with the same
+modifiers to maximize. Repeating a direction that already matches the
+window leaves it in place. The underlying F6, F7 and F8 keys still toggle.
+
+**Ctrl+Shift+Down** restores one level. For example, maximize a left tile,
+then press Down with Ctrl+Shift to return to the left half. Release Down,
+wait for the new view and press it again with Ctrl+Shift to float the
+window at its saved position. Down has no effect on a floating window.
+The mirror reads the current placement from each complete frame. The
+kernel remembers which layout was active before maximization.
+
+Each press can send at most one of F6, F7 or F8. A held arrow cannot
+trigger a second placement or become navigation when a modifier is
+released. Presses during a redraw, drag or task switch are discarded.
+The shortcuts are inactive on Home, Show Desktop, launcher and output
+screens, in TUI and on known legacy panels. Plain arrows still navigate.
 
 ### Navigating windows
 
@@ -419,7 +443,13 @@ To export the desktop previews at USB viewer size, supply the path of the
 hardware checkout. This optional step uses Python with Tk and saves
 `task-switcher.png`, `maximized-files.png`, `snapped-windows.png`,
 `applications.png`, `confirm-launch.png` and `program-output.png` in a new
-directory under `build/`.
+directory under `build/`. It also feeds eight captured placement
+transitions through the USB viewer with synthetic key events. Each
+shortcut must select the same command exercised by the kernel. Holding
+the key through a second frame must leave the restored layout alone.
+The desktop regression uses `id` for its application list and confirmation.
+The [package walkthrough](pacman.md#offline-repository) uses `motd`.
+See the separate `motd` preview command below.
 
 ```powershell
 python -B tests/desktop_i386.py build/XilianOS.bin --preview C:/Tools/x86_cpu_from_scratch
@@ -438,7 +468,9 @@ mirror tests cover repeated keys across slow frames, reverse cycling,
 early release, focus loss, cancellation and stale or unsupported replies.
 They also check the three drop targets at both viewer scales, switching
 between targets, cancelling a drag and suppressing an accidental second
-click on a control behind the preview.
+click on a control behind the preview. Keyboard tests cover each layout,
+one-level restore, repeated keys across frame changes, disabled shortcuts
+on older panels and ordinary arrow navigation.
 The maximize tests cover restoring a moved window, paired preview
 pages, opening the eighth entry and crossing into a short final page.
 The split view tests compare the two halves across focus changes and
@@ -455,6 +487,8 @@ the pacman bootstrap and both `motd` package fixtures, then run the
 [offline sync test](../tests/pacman_sync.py) with the desktop enabled.
 
 ```powershell
+pwsh -NoProfile -File scripts/stage_pacman.ps1 -BuildOnly
+python -B scripts/pacman_demo.py --motd
 python -B tests/pacman_sync.py build/XilianOS.bin --desktop --preview C:/Tools/x86_cpu_from_scratch
 ```
 

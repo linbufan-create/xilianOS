@@ -221,6 +221,8 @@ function Test-XosUpgrade {
   $appVersion = $dataVersion = $null
   $checkData = $originalData
   $checkApp = $originalApp
+  $repo = "$base/repo"
+  $folder = $appCopy = $dataCopy = $false
   try {
     foreach ($fixture in $fixtures) {
       Test-XosGuest $fixture "init $($ids[$ready])" "Archive ready`r`nExit 0"
@@ -230,17 +232,31 @@ function Test-XosUpgrade {
     $dataVersion = '1.10-1'
     Test-XosGuest $pm "$install $($paths[1])/a" "installed motd 1.0-1`r`nExit 0"
     $appVersion = '1.0-1'
+    Test-XosGuest $pm "-Qtq -r $base" "motd`r`nExit 0"
+    Test-XosShell "mkdir $repo" @('OK')
+    $folder = $true
+    Test-XosShell "cp $($paths[3])/a $repo/app.pkg.tar.gz" @('OK')
+    $appCopy = $true
+    Test-XosGuest $pm "-Qm -r $base" "motd-data 1.10-1`r`nExit 0"
+    Test-XosShell "cp $($paths[2])/a $repo/data.pkg.tar.gz" @('OK')
+    $dataCopy = $true
+    Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nmotd-data 1.10-1 -> 1.11-1`r`nExit 0"
+    Test-XosGuest $pm "-Qutq -r $base" "motd`r`nExit 0"
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosGuest $pm "$install $($paths[3])/a" $refused
+    Test-XosGuest $pm "-Quq -r $base" "motd`r`nmotd-data`r`nExit 0"
     Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
     Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
     Test-XosGuest $pm "$install $($paths[2])/a" "upgraded motd-data 1.11-1`r`nExit 0"
     $dataVersion = '1.11-1'
     $checkData = $newData
+    Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nExit 0"
     Test-XosShell "linux $base/bin/motd" @('Welcome back to XilianOS, Cyrene!', 'Exit 0')
     Test-XosGuest $pm "$install $($paths[3])/a" "upgraded motd 1.1-1`r`nExit 0"
     $appVersion = '1.1-1'
     $checkApp = $newApp
+    Test-XosGuest $pm "-Qu -r $base" "Exit 1"
     Test-XosGuest $pm "$install $($paths[4])/a" $refused
     Test-XosGuest $pm "$install $($paths[1])/a" "error: '$($paths[1])/a': duplicate target`r`nExit 1"
     Test-XosGuest $pm "-Q -r $base" "motd 1.1-1`r`nmotd-data 1.11-1`r`nExit 0"
@@ -259,6 +275,9 @@ function Test-XosUpgrade {
       Test-XosGuest $checkData "check $token" "Payload verified`r`nExit 0"
       Test-XosGuest $pm "$remove motd-data" "removed motd-data $dataVersion`r`nExit 0"
     }
+    if ($dataCopy) { Test-XosShell "rm $repo/data.pkg.tar.gz" @('OK') }
+    if ($appCopy) { Test-XosShell "rm $repo/app.pkg.tar.gz" @('OK') }
+    if ($folder) { Test-XosShell "rmdir $repo" @('OK') }
     while ($ready -gt 0) {
       --$ready
       Test-XosGuest $fixtures[$ready] "clean $($ids[$ready])" "Fixture removed`r`nExit 0"

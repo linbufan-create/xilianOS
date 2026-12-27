@@ -19,6 +19,8 @@ WIDE_HEADER = b"P6\n960 540\n255\n"
 PANEL_EDGE = b"\x33"*3 + b"\x77"*10 + b"\x33"*147
 APP_KEYS = ("F1", "F2", "F3", "Q")
 TASKS = ("Files", "Notes", "System")
+ARROWS = ("Left", "Right", "Up", "Down")
+CTRL_SHIFT = 0x04 | 0x01
 
 
 def channel(n):
@@ -168,15 +170,35 @@ class WideView(NamedTuple):
         fixed = bool(layout) or (ram is not None and ram[146*160:147*160] == PANEL_EDGE)
         # The expanding dock has two solid inset rows from x=88 to 231.
         # Unknown wide frames must not enable keyboard task selection.
-        dock = (not fixed and ram is not None and
+        dock = (ram is not None and
                 ram[146*160+44:146*160+116] == bytes(72) and
                 ram[147*160+44:147*160+116] == b"\x11"*72)
+        if dock and layout:
+            return None  # A legacy dock cannot report a tiled or maximized window.
         return cls(page, selected, x, y, rows, fixed, layout == "max",
                    layout in ("left", "right"), target, dock=dock)
 
     @property
     def can_cycle(self):
         return (self.panel or self.dock) and self.page not in ("Apps", "Confirm", "Output")
+
+    @property
+    def can_place(self):
+        return (self.panel and not self.dock and
+                self.page in ("Volumes", "Folder", "Preview", "Notes", "System"))
+
+    def placement_key(self, arrow):
+        # These guest keys are toggles. Only aim at a different placement.
+        # @max hides the previous side, so the kernel restores it with F6.
+        if not self.can_place or arrow not in ARROWS:
+            return None
+        side = ("F8" if self.x else "F7") if self.tile else None
+        if arrow == "Up":
+            return None if self.maximized else "F6"
+        if arrow == "Down":
+            return "F6" if self.maximized else side
+        target = "F7" if arrow == "Left" else "F8"
+        return None if target == side else target
 
     def title_bar(self, x, y):
         if self.tile:
@@ -366,6 +388,9 @@ class Viewer:
         self.drop_key = ""
         self.cycle = None
         self.controls = set()
+        self.arrows = {}
+        self.arrow_release = None
+        self.blurred_arrows = set()
         self.block_cycle = False
         self.cancel_click = False
         width, height = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -517,11 +542,19 @@ class Viewer:
 
     def focus_out(self, event):
         self.controls.clear()
+        self.blurred_arrows.update(self.arrows)
+        self.arrows.clear()
+        self.arrow_release = None
         self.drag_escape = False
         self.cancel_drag()
         self.cancel_cycle()
 
     def key_release(self, event):
+        if event.keysym in ARROWS:
+            self.blurred_arrows.discard(event.keysym)
+            consumed = self.arrows.pop(event.keysym, None)
+            stamp = getattr(event, "time", 0)
+            self.arrow_release = (event.keysym, stamp, consumed) if stamp else None
         if event.keysym == "Escape":
             self.drag_escape = False
         if event.keysym in ("Control_L", "Control_R"):
@@ -533,13 +566,36 @@ class Viewer:
                 self.advance_cycle()
                 return "break"
 
+    def placement_chord(self, event, state):
+        arrow = event.keysym
+        held = self.arrows.get(arrow)
+        # X11 may report auto-repeat as a release and press at the same time.
+        if self.arrow_release and self.arrow_release[:2] == (arrow, getattr(event, "time", 0)):
+            held = self.arrow_release[2]
+        self.arrow_release = None
+        chord = state & CTRL_SHIFT == CTRL_SHIFT
+        # Reserve even a rejected chord until the arrow comes up. A delayed
+        # frame or releasing Ctrl first must not turn a repeat into navigation.
+        self.arrows[arrow] = bool(held or chord)
+        if not self.arrows[arrow]:
+            return False
+        if held is None and arrow not in self.blurred_arrows and not self.closing and self.view:
+            key = self.view.placement_key(arrow)
+            if key:
+                self.send(key)  # Rejects busy, dragging and task switching.
+        return True
+
     def key(self, event):
+        if event.keysym in ("Control_L", "Control_R", "Shift_L", "Shift_R"):
+            self.blurred_arrows.clear()
         if event.keysym in ("Control_L", "Control_R"):
             if not self.controls:
                 self.block_cycle = False
             self.controls.add(event.keysym)
             return
         state = getattr(event, "state", 0)
+        if event.keysym in ARROWS and self.placement_chord(event, state):
+            return "break"
         if event.keysym in ("Tab", "ISO_Left_Tab") and state & 4:
             self.cycle_task(bool(state & 1) or event.keysym == "ISO_Left_Tab")
             return "break"
@@ -565,7 +621,7 @@ class Viewer:
         x, y = self.position(event)
         # Older fixed panels tagged W0 and the original dock only support
         # movement. A drop outside the image still clamps the floating window.
-        if self.view.panel and not self.view.dock and 0 <= x < 320:
+        if self.view.can_place and 0 <= x < 320:
             if 0 <= y < 6:
                 return MAXIMIZE
             if 14 <= y < 146 and x != self.drag[0]+self.view.x:
@@ -747,7 +803,9 @@ class Viewer:
                 self.view.page not in ("Desktop", "Switcher")):
             self.view = self.view._replace(dock=True)
         hint = "Arrows / WASD"
-        if self.view and self.view.can_cycle:
+        if self.view and self.view.can_place:
+            hint = "Ctrl+Tab Tasks    Ctrl+Shift+Arrows Layout"
+        elif self.view and self.view.can_cycle:
             hint += "    Ctrl+Tab Tasks"
         self.hint.config(text=hint)
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]

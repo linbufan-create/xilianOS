@@ -63,8 +63,9 @@ def prepare(src: Path, out: Path) -> list[Path]:
            # The library log callback also enters here, bypassing pm_printf.
            # Keep DB errors out of local info, ownership and full-check output.
            """if(!config) return vfprintf(stream, format, args);
-if(config->op == PM_OP_QUERY && (config->op_q_info || config->op_q_owns || config->op_q_check >= 2) &&
-        level == PM_LOG_ERROR) stream = stderr;""",
+if(config->op == PM_OP_QUERY && level == PM_LOG_ERROR &&
+        (config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
+         config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade)) stream = stderr;""",
            (1079, 1121))
     select("callback", (1, 25), (32, 37), (690, 695), 703, 705)
     # Keep local and sync field labels and ordering for available metadata.
@@ -112,6 +113,15 @@ if(pm_query_owner(filename, &info)) {
     continue;
 }
 if(info) {""", 206, "} else {", 229, "ret = 1;", 231, (234, 237),
+           # Preserve the upstream foreign-name lookup and query filters.
+           # Reverse edges and newer candidates are borrowed from a checked
+           # snapshot, including when named targets repeat.
+           (350, 369), (371, 372),
+           """const struct pm_deps *deps;
+alpm_list_t *requiredby;
+if(pm_query_info(pkg, &deps, &requiredby)) return(0);""",
+           (374, 376), (378, 379), (381, 382), (393, 401),
+           "if(config->op_q_upgrade && !pm_query_update(pkg)) {", (403, 406),
            # File names in local metadata must stay relative to the chosen root.
            # lstat checks a leaf symlink itself, but would follow any parent link.
            r"""static int safe_relative_path(char *file, size_t rootlen)
@@ -149,19 +159,26 @@ if(info) {""", 206, "} else {", 229, "ret = 1;", 231, (234, 237),
            (471, 472), "pm_errno = 0;", 473,
            "if(pm_errno == PM_ERR_DB_OPEN) return(1);", 474, (478, 480),
            # Dispatch --owns first, including its missing-target check.
-           (481, 499), (552, 556), (523, 524),
+           (481, 483),
+           r"""if(config->op_q_upgrade) {
+    printf("%s %s -> %s\n", alpm_pkg_get_name(pkg), alpm_pkg_get_version(pkg),
+           alpm_pkg_get_version(pm_query_update(pkg)));
+} else""",
+           (484, 499), (552, 556), (523, 524),
            # A failed cache load must not turn into "package not found" for
            # each requested name. An empty cache without an error is valid.
-           r"""if(config->op_q_info || config->op_q_check == 2) {
+           r"""if(config->op_q_info || config->op_q_check == 2 ||
+        config->op_q_foreign || config->op_q_upgrade || config->op_q_unrequired) {
     pm_errno = 0;
-    (void)alpm_db_get_pkgcache(db_local);
+    alpm_list_t *installed = alpm_db_get_pkgcache(db_local);
     if(pm_errno) {
         pm_fprintf(stderr, PM_LOG_ERROR, "cannot read local package database\n");
         return(1);
     }
+    if(pm_query_prepare(installed, config->op_q_upgrade, config->op_q_foreign,
+                        config->op_q_unrequired)) return(1);
 }""",
-           528, (534, 535), "{", (537, 548),
-           (560, 562), 566, (568, 574), "{", (576, 582), (587, 594))
+           528, (534, 548), (560, 562), 566, (568, 582), (587, 594))
 
     # Retain the upstream -T traversal, reporting order and exit status.
     # Invalid syntax, I/O and allocation errors cannot be reported as a
@@ -232,6 +249,9 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("usage: %s -Q [-klq] [-r ROOT] [-b PATH] [--config FILE] [PACKAGE ...]\n", myname);
     printf("       %s -Qi [PACKAGE ...]      --query --info\n"
            "       %s -Qo [-q] FILE [...]    --query --owns\n", myname, myname);
+    printf("       %s -Qu [-tq] [PACKAGE ...]  --query --upgrades\n"
+           "       %s -Qm [-tq] [PACKAGE ...]  --query --foreign\n"
+           "       %s -Qt [-q]  [PACKAGE ...]  --query --unrequired\n", myname, myname, myname);
     printf("       %s -Qkk [-q] [PACKAGE ...]  check installed files against XOS records\n", myname);
     printf("       %s -T [DEPENDENCY ...]\n", myname);
     printf("       %s -Ss [-q] [TERM ...]    --sync --search\n"
@@ -268,12 +288,12 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
-           543, 545, 547, (551, 554),
+           (543, 545), 547, (549, 554),
            (620, 621), 624,
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
-           (644, 653), 'const char *optstring = "QRSTUVb:hikloqr:s";',
-           (655, 656), (658, 664), (673, 674), (676, 677), 680, (683, 684), 686, (694, 695),
+           (644, 653), 'const char *optstring = "QRSTUVb:hiklmoqr:stu";',
+           (655, 656), (658, 664), (673, 674), (676, 678), 680, (683, 684), (686, 688), (694, 695),
            (709, 753), (757, 759), (763, 765), (769, 788),
            "char *target = strdup(argv[optind]);",
            "size_t count = alpm_list_count(pm_targets);",
@@ -282,7 +302,10 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "if(alpm_list_count(pm_targets) != count + 1) { free(target); return(1); }",
            (790, 792),
            r"""if(config->op == PM_OP_QUERY &&
-        (config->op_q_info + config->op_q_owns > 1 ||
+        ((config->op_q_upgrade && config->op_q_foreign) ||
+         ((config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired) &&
+          (config->op_q_info || config->op_q_owns || config->op_q_check || config->op_q_list)) ||
+         config->op_q_info + config->op_q_owns > 1 ||
          (config->op_q_info && config->quiet) || config->op_q_check > 2 ||
          (config->op_q_check == 2 && config->op_q_list) ||
          ((config->op_q_info || config->op_q_owns) && (config->op_q_list || config->op_q_check)))) {

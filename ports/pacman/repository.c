@@ -9,11 +9,18 @@
 #include <sys/stat.h>
 #include "transaction.h"
 #include "archive_port.h"
+#include "handle.h"
 #include "package.h"
+#include "pkghash.h"
 
 static int ends_with(const char *name, const char *ext) {
   size_t n = strlen(name), k = strlen(ext);
   return n >= k && !strcmp(name + n - k, ext);
+}
+
+static int offline_error(void) {
+  fprintf(stderr, "error: cannot read offline repository\n");
+  return -1;
 }
 
 // Read every candidate before publishing the listing. Package identity
@@ -60,8 +67,68 @@ int pm_repo_scan(alpm_list_t **packages) {
   *packages = list;
   return 0;
 invalid:
-  fprintf(stderr, "error: cannot read offline repository\n");
-  return -1;
+  return offline_error();
+}
+
+// Build a real libalpm cache without registering a downloader. The scan
+// supplies sorted, unique packages. The hash takes its own list nodes.
+static int populate_offline(pmdb_t *db) {
+  alpm_list_t *packages;
+  if (pm_repo_scan(&packages)) {
+    if (!pm_errno) pm_errno = PM_ERR_DB_OPEN;
+    return -1;
+  }
+  // Leave room below the upstream 70% resize threshold, even at the limit.
+  pmpkghash_t *cache = _alpm_pkghash_create(2 * PM_REPO_LIMIT);
+  if (!cache) goto invalid;
+  unsigned count = 0;
+  for (alpm_list_t *p = packages; p; p = p->next) {
+    cache = _alpm_pkghash_add(cache, p->data);
+    // 3.5.4 returns the original table if a node allocation fails.
+    if (cache->entries != ++count) goto invalid;
+  }
+  alpm_list_free(packages);
+  db->pkgcache = cache;
+  return 0;
+invalid:
+  _alpm_pkghash_free(cache);
+  alpm_list_free_inner(packages, (alpm_list_fn_free)_alpm_pkg_free);
+  alpm_list_free(packages);
+  pm_errno = PM_ERR_MEMORY;
+  return offline_error();
+}
+
+int pm_repo_open_view(alpm_list_t **dbs) {
+  static struct db_operations ops = {
+    .populate = populate_offline, .unregister = _alpm_db_unregister
+  };
+  if (dbs) *dbs = NULL;
+  if (!dbs || !handle || handle->trans) {
+    pm_errno = !dbs ? PM_ERR_WRONG_ARGS : !handle ? PM_ERR_HANDLE_NULL : PM_ERR_TRANS_NOT_NULL;
+    return offline_error();
+  }
+  pm_errno = 0;
+  if (!handle->dbs_sync) {
+    pmdb_t *db = _alpm_db_new("offline", 0);
+    if (!db) return offline_error();
+    db->ops = &ops;
+    alpm_list_t *list = alpm_list_add(NULL, db);
+    if (!list) {
+      _alpm_db_free(db);
+      pm_errno = PM_ERR_MEMORY;
+      return offline_error();
+    }
+    if (_alpm_db_load_pkgcache(db)) {
+      alpm_list_free(list);
+      _alpm_db_free(db);
+      return -1;
+    }
+    // Only publish a complete database. The normal unregister path now
+    // owns the database, its cache and the packages, including on errors.
+    handle->dbs_sync = list;
+  }
+  *dbs = handle->dbs_sync;
+  return 0;
 }
 
 static char fold(char c) {

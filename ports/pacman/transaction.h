@@ -5,6 +5,8 @@
 enum { PM_REPO_LIMIT = 8 };
 struct pm_archive;
 int pm_repo_scan(alpm_list_t **packages);
+// Borrow the single offline sync database until alpm_release().
+int pm_repo_open_view(alpm_list_t **dbs);
 int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages);
 int pm_repo_add(const char *name);
 const struct pm_archive *pm_loaded_archive(const pmpkg_t *pkg);

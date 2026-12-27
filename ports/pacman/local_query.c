@@ -182,3 +182,43 @@ int pm_query_info(pmpkg_t *pkg, const struct pm_deps **deps, alpm_list_t **requi
   *required = record->required;
   return 0;
 }
+
+// The offline directory contains at most one candidate per package name.
+// Compare once per installed package, before printing even the first row.
+// A memory error in vercmp must not silently turn an update into a nonmatch.
+static struct {
+  pmpkg_t *local, *candidate;
+} updates[PM_REPO_LIMIT];
+static unsigned update_count;
+
+int pm_query_prepare(alpm_list_t *installed, int upgrades, int foreign, int unrequired) {
+  if (unrequired && installed) {
+    // The first lookup validates the complete reverse dependency graph.
+    const struct pm_deps *deps;
+    alpm_list_t *required;
+    if (pm_query_info(installed->data, &deps, &required)) return -1;
+  }
+  if (!upgrades && !foreign) return 0;
+  alpm_list_t *offline;
+  if (pm_repo_open_view(&offline)) return -1;
+  if (!upgrades) return 0;
+  for (alpm_list_t *p = installed; p; p = p->next) {
+    pm_errno = 0;
+    pmpkg_t *candidate = alpm_sync_newversion(p->data, offline);
+    if (pm_errno || (candidate && update_count == PM_REPO_LIMIT)) {
+      fprintf(stderr, "error: cannot compare offline versions\n");
+      return -1;
+    }
+    if (!candidate) continue;
+    updates[update_count].local = p->data;
+    updates[update_count].candidate = candidate;
+    ++update_count;
+  }
+  return 0;
+}
+
+pmpkg_t *pm_query_update(pmpkg_t *installed) {
+  for (unsigned i = 0; i < update_count; ++i)
+    if (updates[i].local == installed) return updates[i].candidate;
+  return NULL;
+}
