@@ -568,17 +568,28 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 
 ## Separate SPI NOR kernel slot
 
-The [SPI boot build](docs/spi_boot.md) keeps only the first stage and ROM
-in the FPGA configuration. It reads a raw XOS1 image from 0x400000 in
-external Flash, validates the header and CRC32, then starts the kernel in
-SDRAM. An invalid or missing image falls back to SD and then USB serial.
-Use `sdboot` for a manual SD boot or `halt` for serial recovery. The
-temporary installer accepts a blank slot only.
+The [SPI boot build](docs/spi_boot.md) keeps the first stage and ROM in
+the FPGA configuration. The kernel runs in SDRAM. The single-image layout
+accepts an XOS1 payload up to 192 KiB at `0x400000`.
+
+The [paired build](docs/spi_boot.md#pair-layout-for-the-cyrene-desktop)
+prefers desktop B at `0x420000` and preserves recovery A at `0x400000`.
+Each half holds 128 KiB including the 16-byte header. The boot stage checks
+the header and CRC32 before handoff. If both images fail it tries SD and then
+USB serial. During startup, [select](scripts/select_boot.ps1) A, S or U to
+force recovery, SD or the serial ROM. In the running shell use `sdboot` or
+`halt`. The temporary upper-only installer requires an exact copy of A and
+an erased B. It cannot update an occupied slot.
+
+Connect the keyboard bridge to a running desktop build with
+`pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Desktop Menu`.
+Press 1 for TUI, 2 for GUI or 3 for the shell. Replace COM4 with your port.
 
 ## Embedded Flash boot
 
-This build starts the C2 console and the complete kernel directly from the
-FPGA configuration, including when no SD boot file is present. The build
+This build uses `-ShellOnly` to fit the compressed kernel in the FPGA
+configuration. The C2 console and framebuffer work without an SD boot file.
+Use the separate SPI or UART build for the desktop. The build
 commands only produce files. Programming external Flash replaces the startup
 configuration. Test the same bitstream in SRAM first and retain a verified
 copy of the previous configuration.
