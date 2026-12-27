@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Exercise one offline install with two explicit Linux ELF targets."""
+"""Exercise grouped offline install, removal and rollback with two Linux ELFs."""
 from pathlib import Path
 import sys
 
@@ -64,6 +64,32 @@ command(remove + "motd", "removed motd 1.0-1\nExit 0")
 command(f"pacman -Sr{root} --noconfirm --needed motd motd-data",
         "warning: motd-data-1.10-1 is up to date -- skipping\ninstalled motd 1.0-1\nExit 0")
 command(f"pacman -Qqkk -r {root}", "Exit 0")
+command(f"pacman -R -r {root} motd-data motd",
+        "error: invalid option: specify --noconfirm and at least one package name\nExit 1")
+command(remove + "motd motd", "error: 'motd': duplicate target\nExit 1")
+command(remove + "motd-data machine",
+        "error: motd requires motd-data>=1.9\n"
+        "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"pacman -Qqkk -r {root}", "Exit 0")
+
+# Hold the last database directory busy. The other two packages have
+# already been removed when rmdir fails. Both binaries must run again.
+group = remove + "machine motd-data motd"
+command(f"cd {root}/db/local/motd-data-1.10-1", "OK")
+command(group, "error: failed to commit transaction (could not remove database entry)\nExit 1")
+command("cd /ram", "OK")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"pacman -Qkk -r {root}", "machine: 1 total file, 0 altered files\n"
+        "motd: 1 total file, 0 altered files\nmotd-data: 1 total file, 0 altered files\nExit 0")
+command(f"linux {root}/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
+command(f"linux {root}/bin/machine -m", "i386\nExit 0")
+command(group, "removed machine 1.0-1\nremoved motd 1.0-1\nremoved motd-data 1.10-1\nExit 0")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
+command(install + "machine",
+        "installed motd-data 1.10-1\ninstalled motd 1.0-1\ninstalled machine 1.0-1\nExit 0")
 for name in "machine", "motd", "motd-data":
     version = "1.10-1" if name == "motd-data" else "1.0-1"
     command(remove + name, f"removed {name} {version}\nExit 0")
@@ -74,4 +100,5 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
 command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN MULTI-REMOVE ROLLBACK PASS")
 print("XILIANOS PACMAN MULTI-TARGET SYNC PASS")

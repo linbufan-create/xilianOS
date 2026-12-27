@@ -259,11 +259,11 @@ int pm_repo_add(alpm_list_t *targets, int needed) {
       continue;
     }
 
-    // Only single-target transactions can snapshot an old package. In
+    // Only single-target sync can replace an installed package. In
     // a group, --needed may skip an equal version but never replace one.
     if (targets->next) {
       if (!needed) {
-        fprintf(stderr, "error: invalid option: specify --noconfirm and one local target\n");
+        fprintf(stderr, "error: already installed: %s (use --needed to skip equal versions)\n", name);
         return -1;
       }
       pm_errno = 0;

@@ -19,6 +19,7 @@ int pm_db_read_files(pmdb_t *db, pmpkg_t *info, alpm_list_t **out);
 // 0: checked records, 1: valid records without fingerprints, -1: invalid.
 int pm_db_read_checks(pmdb_t *db, pmpkg_t *info, struct pm_checks *out);
 int pm_db_write(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
+int pm_db_verify(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
 int pm_db_remove(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a);
 
 #ifdef XOS_LOCAL_DB_IMPL
@@ -434,5 +435,15 @@ static int pm_db_checked(char *pkgpath, const struct pm_db_records *r, int remov
     return lost ? PM_DB_INCOMPLETE : -1;
   }
   return 0;
+}
+
+// Validate the same complete records as pm_db_remove, without unlinking.
+int pm_db_verify(pmdb_t *db, pmpkg_t *pkg, const struct pm_archive *a) {
+  struct pm_db_records records;
+  char *path = pm_db_path(db, pkg, a, &records);
+  if (!path) return -1;
+  int result = pm_db_checked(path, &records, 0);
+  free(path);
+  return result;
 }
 #endif

@@ -46,6 +46,7 @@ and accepts the shell commands below.
 | F2 / F3 | `ui notes` / `ui system` | Switch directly to Notes or System |
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
 | F5 | `ui switch` | Open the wide task switcher or advance to the next card |
+| Ctrl+1 / Ctrl+2 / Ctrl+3 | HD USB mirror only | Select Files, Notes or System. Toggle the active task on a fixed panel |
 | Ctrl+Tab / Ctrl+Shift+Tab | HD USB mirror only | Hold Ctrl to preview tasks, release to switch, Esc to cancel |
 | Ctrl+Shift+Left / Right | HD USB mirror only | Place the active window on the left or right half |
 | Ctrl+Shift+Up / Down | HD USB mirror only | Maximize or restore one level |
@@ -231,7 +232,17 @@ net move. It waits for the selected card from the kernel before requesting
 Files, Notes or System by name. The gesture cannot confirm a program
 launch. It is disabled in Applications, confirmation and output views.
 
-To switch immediately, scroll over any **Files**, **Notes** or **System**
+Press **Ctrl+1** for Files, **Ctrl+2** for Notes or **Ctrl+3** for
+System. These shortcuts follow the task buttons. When the fixed panel
+marks the selected task as active or hidden, its shortcut sends F4 to
+show the desktop or restore that task. The earlier expanding dock sends
+F1, F2 or F3 even for the current task. Release the digit before pressing
+it again. If focus moved to another window before you released it, you
+may need to tap and release the digit again. The mirror ignores these
+shortcuts during a transfer, in the switcher and on program launch,
+confirmation or output screens.
+
+You can also scroll over any **Files**, **Notes** or **System**
 button on the bottom panel in the focused HD USB viewer. Scrolling down
 cycles from the current task through Files, Notes and System. Scrolling
 up reverses the order. The button under the pointer does not affect this order.
@@ -256,13 +267,14 @@ To check the older firmware, start at `UI GUI Home Files [HD]` with
 the serial port idle, then run
 `pwsh -NoProfile -File tests/desktop_dock_live.ps1 -Port COM4`.
 The test reads checksummed frames from the board, injects synthetic Tk
-events and checks that Ctrl+Tab and the panel wheel independently select
-the same shortcut. It sends the command once, verifies System and Files
-through the serial bridge and returns to Home. A separate click on the
+events and checks that Ctrl+3 at Home and Ctrl+1 in System agree with
+Ctrl+Tab and the panel wheel. For each transition it sends the shortcut's
+command once, verifies the new view over the serial bridge and returns to
+Home after both checks. A separate click on the
 legacy selection must still produce F1 or F3 locally. On the System frame
 the test cancels three edge drags by moving focus away and checks that no
-placement command escapes the viewer. It does
-not check a physical mouse, keyboard or HDMI output. It also checks that
+placement command escapes the viewer. Physical mouse, keyboard and HDMI
+output checks are separate. It also checks that
 Ctrl+Shift+Arrow and an auto-repeat with released modifiers send no
 placement or navigation command on a known legacy frame.
 

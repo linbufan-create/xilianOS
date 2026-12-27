@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Local adapter for libalpm 3.5.4. Group fresh installs or replace one package.
+// Local libalpm adapter. Group fresh installs or removals, replace one package.
 // No external helper, package script, recursive delete or unchecked overwrite.
 #include <errno.h>
 #include <fcntl.h>
@@ -132,11 +132,11 @@ int pm_canonical(const char *path) {
 
 // A second owner is a conflict even if its payload has gone missing.
 // Check every member against each cached file list before creating anything.
-static int shared_file(const struct pm_archive *a) {
+static int shared_file(const struct pm_archive *a, pmpkg_t *owner) {
   pmdb_t *db = alpm_option_get_localdb();
   pm_errno = 0;
   for (alpm_list_t *it = alpm_db_get_pkgcache(db); it; it = it->next) {
-    if (it->data == previous.pkg) continue;
+    if (it->data == owner) continue;
     alpm_list_t *files = alpm_pkg_get_files(it->data);
     if (pm_errno) return 1;
     for (; files; files = files->next) {
@@ -154,18 +154,19 @@ static int shared_file(const struct pm_archive *a) {
 
 // Keep the bytes until commit finishes so a later unlink failure can
 // restore earlier members. No path in this snapshot comes from a script.
-static int read_installed(unsigned i, const struct stat *st, unsigned offset) {
+static int read_installed(struct file_set *set, unsigned i, const struct stat *st,
+                          unsigned offset) {
   if (!S_ISREG(st->st_mode) || st->st_nlink != 1 || st->st_size <= 0 ||
-      st->st_size > (int)(sizeof previous.payload.data - offset)) return -1;
-  struct pm_entry *entry = &previous.payload.entries[i];
+      st->st_size > (int)(sizeof set->payload.data - offset)) return -1;
+  struct pm_entry *entry = &set->payload.entries[i];
   entry->offset = offset;
   entry->size = (unsigned)st->st_size;
   entry->mode = st->st_mode & 07777;
-  int fd = open(previous.targets[i], O_RDONLY);
+  int fd = open(set->targets[i], O_RDONLY);
   if (fd < 0) return -1;
   unsigned n = 0;
   while (n < entry->size) {
-    int count = read(fd, previous.payload.data + offset + n, entry->size - n);
+    int count = read(fd, set->payload.data + offset + n, entry->size - n);
     if (count <= 0) break;
     n += count;
   }
@@ -174,8 +175,7 @@ static int read_installed(unsigned i, const struct stat *st, unsigned offset) {
   return close(fd) || !ok ? -1 : 0;
 }
 
-// Only single-target removals are available. A new edge back to the
-// upgraded package would leave the cycle impossible to remove. Walk the
+// Do not introduce a cycle through the upgraded package. Walk the
 // required packages once each, without recursion on the guest stack.
 static int check_requirements(pmdb_t *db, alpm_list_t *cache) {
   const struct file_set *incoming = batch[0];
@@ -256,14 +256,14 @@ static int owned_before(const char *path) {
   return 0;
 }
 
-static int prepare_files(struct file_set *set) {
+static int prepare_files(struct file_set *set, int snapshot) {
   pmpkg_t *pkg = set->pkg;
   struct pm_archive *a = &set->payload;
   alpm_list_t *files = alpm_pkg_get_files(pkg);
   if (!files || pkg->backup || !pm_valid_name(pkg->name) || !pm_valid_version(pkg->version) ||
       strlen(pkg->name) >= sizeof a->name || strlen(pkg->version) >= sizeof a->version ||
       !strcmp(pkg->name, "pacman")) return fail(PM_ERR_PKG_INVALID);
-  if (set == &previous) {
+  if (snapshot) {
     strcpy(a->name, pkg->name);
     strcpy(a->version, pkg->version);
     a->count = 0;
@@ -280,30 +280,101 @@ static int prepare_files(struct file_set *set) {
     if ((unsigned)snprintf(path, PATH_MAX, "%s%s", alpm_option_get_root(), file)
         >= PATH_MAX) return fail(PM_ERR_PKG_INVALID_NAME);
     struct stat st;
-    if (set != &previous) {
+    if (!snapshot) {
       if (i >= a->count || strcmp(file, entry->file)) return fail(PM_ERR_PKG_INVALID);
       if (!owned_before(file) && (!lstat(path, &st) || errno != ENOENT))
         return fail(PM_ERR_FILE_CONFLICTS);
     } else {
       strcpy(entry->file, file);
-      if (lstat(path, &st) || read_installed(i, &st, total)) return fail(PM_ERR_PKG_CANT_REMOVE);
+      if (lstat(path, &st) || read_installed(set, i, &st, total)) return fail(PM_ERR_PKG_CANT_REMOVE);
       total += entry->size;
       ++a->count;
     }
   }
   if (i != a->count) return fail(PM_ERR_PKG_INVALID);
-  return shared_file(a) ? fail(PM_ERR_FILE_CONFLICTS) : 0;
+  return shared_file(a, snapshot ? pkg : previous.pkg) ? fail(PM_ERR_FILE_CONFLICTS) : 0;
+}
+
+// Return the group size for packages outside the explicit removal set.
+static unsigned removal_index(struct file_set **sets, unsigned count, const pmpkg_t *pkg) {
+  for (unsigned i = 0; i < count; ++i)
+    if (sets[i]->pkg == pkg) return i;
+  return count;
+}
+
+static int prepare_removals(alpm_list_t *list) {
+  pmdb_t *db = alpm_option_get_localdb();
+  struct file_set *sets[PM_REPO_LIMIT];
+  unsigned count = alpm_list_count(list);
+  if (count > PM_REPO_LIMIT) {
+    fprintf(stderr, "error: at most %u removal targets\n", (unsigned)PM_REPO_LIMIT);
+    return fail(PM_ERR_TRANS_TYPE);
+  }
+  // Reuse the one-package snapshot. Only grouped removals pay for more.
+  for (unsigned i = 0; i < count; ++i, list = list->next) {
+    struct file_set *set = i ? malloc(sizeof *set) : &previous;
+    if (!set) return fail(PM_ERR_MEMORY);
+    set->pkg = list->data;
+    if (prepare_files(set, 1)) return -1;
+    if (pm_db_read_deps(db, set->pkg, &set->payload.deps)) return fail(PM_ERR_DB_OPEN);
+    if (pm_db_verify(db, set->pkg, &set->payload)) return fail(PM_ERR_DB_REMOVE);
+    sets[i] = set;
+  }
+
+  // A consumer outside the transaction blocks removal. Within the group
+  // remember consumer -> provider edges for stable dependency ordering.
+  unsigned char needs[PM_REPO_LIMIT][PM_REPO_LIMIT];
+  memset(needs, 0, sizeof needs);
+  pm_errno = 0;
+  alpm_list_t *cache = alpm_db_get_pkgcache(db);
+  if (pm_errno) return -1;
+  for (alpm_list_t *it = cache; it; it = it->next) {
+    pmpkg_t *pkg = it->data;
+    unsigned from = removal_index(sets, count, pkg);
+    struct pm_deps extra;
+    struct pm_deps *deps = from < count ? &sets[from]->payload.deps : &extra;
+    if (from == count && pm_db_read_deps(db, pkg, deps)) return fail(PM_ERR_DB_OPEN);
+    for (unsigned j = 0; j < deps->count; ++j) {
+      const char *spec = deps->items[j];
+      pmpkg_t *provider = alpm_find_satisfier(cache, spec);
+      if (pm_errno) return -1;
+      unsigned to = removal_index(sets, count, provider);
+      if (to == count) continue;
+      if (from == count) {
+        fprintf(stderr, "error: %s requires %s\n", pkg->name, spec);
+        return fail(PM_ERR_UNSATISFIED_DEPS);
+      }
+      needs[from][to] = 1;
+    }
+  }
+
+  // At most eight nodes. Preserve argument order among eligible leaves.
+  batch_count = 0;
+  while (batch_count < count) {
+    unsigned i;
+    for (i = 0; i < count; ++i) {
+      if (!sets[i]) continue;
+      unsigned j = 0;
+      while (j < count && (!sets[j] || !needs[j][i])) ++j;
+      if (j == count) break;
+    }
+    if (i == count) return fail(PM_ERR_UNSATISFIED_DEPS);
+    batch[batch_count++] = sets[i];
+    sets[i] = NULL;
+  }
+  return 0;
 }
 
 int pm_prepare_local(pmtrans_t *trans) {
   alpm_list_t *list = trans->add ? trans->add : trans->remove;
-  if (!list || (trans->remove && (list->next || trans->add))) return fail(PM_ERR_TRANS_TYPE);
+  if (!list || (trans->remove && trans->add)) return fail(PM_ERR_TRANS_TYPE);
+  if (trans->remove && list->next) return prepare_removals(list);
   pmdb_t *db = alpm_option_get_localdb();
   pm_errno = 0;
   previous.pkg = trans->remove ? list->data : alpm_db_get_pkg(db, alpm_pkg_get_name(list->data));
   if (pm_errno) return -1;
   if (previous.pkg && list->next) return fail(PM_ERR_TRANS_TYPE);
-  if (previous.pkg && prepare_files(&previous)) return -1;
+  if (previous.pkg && prepare_files(&previous, 1)) return -1;
 
   // Only the offline resolver can submit multiple targets. It checks every
   // dependency against the installed cache or an earlier member. Validate
@@ -313,7 +384,7 @@ int pm_prepare_local(pmtrans_t *trans) {
     struct file_set *set = find_set(it->data);
     if (!set || batch_count == PM_REPO_LIMIT) return fail(PM_ERR_PKG_INVALID);
     if (list->next && alpm_db_get_pkg(db, set->pkg->name)) return fail(PM_ERR_TRANS_DUP_TARGET);
-    if (pm_errno || prepare_files(set)) return -1;
+    if (pm_errno || prepare_files(set, 0)) return -1;
     for (unsigned i = 0; i < batch_count; ++i)
       for (unsigned j = 0; j < batch[i]->payload.count; ++j)
         for (unsigned k = 0; k < set->payload.count; ++k)
@@ -377,20 +448,21 @@ static int install_files(pmdb_t *db, const struct file_set *set) {
 
 // Restore every removed member even if another one cannot be recreated.
 // Exclusive creates protect any unexpected file that appeared meanwhile.
-static int restore_previous(pmdb_t *db, unsigned count, enum _pmerrno_t cause) {
+static int restore_previous(pmdb_t *db, const struct file_set *set, unsigned count,
+                            enum _pmerrno_t cause) {
   while (count) {
-    if (create_file(&previous, --count)) cause = PM_ERR_TRANS_ABORT;
+    if (create_file(set, --count)) cause = PM_ERR_TRANS_ABORT;
   }
-  if (pm_db_write(db, previous.pkg, &previous.payload)) cause = PM_ERR_TRANS_ABORT;
+  if (pm_db_write(db, set->pkg, &set->payload)) cause = PM_ERR_TRANS_ABORT;
   return fail(cause);
 }
 
-static int remove_files(pmdb_t *db) {
+static int remove_files(pmdb_t *db, const struct file_set *set) {
   // Compare both exact records to the entire fresh snapshot before unlink.
-  int result = pm_db_remove(db, previous.pkg, &previous.payload);
+  int result = pm_db_remove(db, set->pkg, &set->payload);
   if (result) return fail(result == PM_DB_INCOMPLETE ? PM_ERR_TRANS_ABORT : PM_ERR_DB_REMOVE);
-  for (unsigned i = 0; i < previous.payload.count; ++i) {
-    if (unlink(previous.targets[i])) return restore_previous(db, i, PM_ERR_PKG_CANT_REMOVE);
+  for (unsigned i = 0; i < set->payload.count; ++i) {
+    if (unlink(set->targets[i])) return restore_previous(db, set, i, PM_ERR_PKG_CANT_REMOVE);
   }
   return 0;
 }
@@ -430,14 +502,27 @@ static int rollback_batch(pmdb_t *db, unsigned count, enum _pmerrno_t cause) {
 
 int pm_commit_local(pmtrans_t *trans) {
   pmdb_t *db = alpm_option_get_localdb();
-  if (previous.pkg && (check_restore_mode() || remove_files(db))) return -1;
+  if (previous.pkg && check_restore_mode()) return -1;
   if (trans->remove) {
-    printf("removed %s %s\n", previous.pkg->name, previous.pkg->version);
+    if (!trans->remove->next) batch[batch_count++] = &previous;
+    for (unsigned i = 0; i < batch_count; ++i) {
+      if (!remove_files(db, batch[i])) continue;
+      // The failing member has handled its own partial removal. Restore
+      // earlier providers before their consumers, even after another fault.
+      while (i) {
+        const struct file_set *set = batch[--i];
+        restore_previous(db, set, set->payload.count, pm_errno);
+      }
+      return -1;
+    }
+    for (unsigned i = 0; i < batch_count; ++i)
+      printf("removed %s %s\n", batch[i]->pkg->name, batch[i]->pkg->version);
     return 0;
   }
+  if (previous.pkg && remove_files(db, &previous)) return -1;
   for (unsigned i = 0; i < batch_count; ++i) {
     if (!install_files(db, batch[i])) continue;
-    if (previous.pkg) return restore_previous(db, previous.payload.count, pm_errno);
+    if (previous.pkg) return restore_previous(db, &previous, previous.payload.count, pm_errno);
     return rollback_batch(db, i, pm_errno);
   }
   // Never announce a partial install that could still be rolled back.

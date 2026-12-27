@@ -197,14 +197,19 @@ class MultiSync(unittest.TestCase):
         self.query("-Qu", output="lib 2-1 -> 3-1\n")
         self.query("-Qqkk")
 
-    def test_multi_target_is_sync_only(self):
+    def test_named_transactions_accept_multiple_targets_but_archive_upgrade_does_not(self):
         one = self.bundle("one")
         two = self.bundle("two")
         usage = "invalid option: specify --noconfirm and one local target"
         self.call("-U", "--noconfirm", one, two, error=usage)
         self.install("one", "two", output="installed one 1-1\ninstalled two 1-1\n")
-        self.call("-R", "--noconfirm", "one", "two", error=usage)
+        named = "invalid option: specify --noconfirm and at least one package name"
+        self.call("-R", "one", "two", error=named)
+        self.call("-R", "--noconfirm", error=named)
+        self.call("-R", "--noconfirm", "one", "missing", reject=True)
         self.query("-Qqkk")
+        self.call("-R", "--noconfirm", "one", "two", output="removed one 1-1\nremoved two 1-1\n")
+        self.assertFalse(list(self.bin.iterdir()) or list(self.local.iterdir()))
 
 
 if __name__ == "__main__":

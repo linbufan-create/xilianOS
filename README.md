@@ -52,7 +52,10 @@ The [dependency example](docs/pacman.md#checking-local-dependencies) pairs a
 Linux i386 `motd` program with its welcome text. Use `pacman -T motd-data>=1.9`
 at the XilianOS prompt to check the installed version. Each package can
 declare up to eight direct dependencies. Install them before using `-U`.
-Pacman refuses to remove a package that another installed one needs.
+To [remove both packages](docs/pacman.md#removing-several-packages) together,
+run `pacman -R --noconfirm motd-data motd`. Pacman checks both packages,
+then removes the program before its data. If another installed program
+still needs the data, the entire request fails before either is removed.
 
 For a fresh installation by name, place trusted packages in the
 [offline repository](docs/pacman.md#offline-repository) at `/ram/repo`.
@@ -109,7 +112,10 @@ In the wide USB viewer, hold Ctrl and press Tab to cycle through cards.
 Use Shift to reverse direction. Release Ctrl to select or press Esc to cancel.
 On early HD kernels the picker appears only in the USB viewer, and
 Files may reopen at the storage view.
-For a direct switch, scroll over the Files, Notes or System task buttons
+In the wide USB viewer, **Ctrl+1**, **Ctrl+2** and **Ctrl+3** select
+Files, Notes and System. On the fixed panel, press the active task's
+shortcut again to show the desktop. Repeat it to restore that window.
+You can also scroll over the Files, Notes or System task buttons
 in the USB viewer. Scroll down to advance or up to go back. The wheel
 skips Shell so it will not end the desktop session.
 F6 or a double-click on the title bar maximizes or restores a window.

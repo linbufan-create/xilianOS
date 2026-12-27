@@ -281,8 +281,8 @@ If any target cannot be resolved the client leaves the installed tree alone.
 Run `pacman -S --needed --noconfirm motd machine` to skip equal versions.
 Without `--needed` every explicit name in a group must be new. Neither
 mode can change a version in a group. Use a separate single-target
-transaction to upgrade an installed provider. The rollback buffer holds
-one previous package. Fresh packages can be undone in reverse order.
+transaction to upgrade an installed provider. Sync saves one previous
+package for an upgrade. Fresh packages can be undone in reverse order.
 
 The repository holds up to eight packages including dependencies. The
 [XilianOS argument parser](../kernel/app.c) accepts eight words including
@@ -437,6 +437,34 @@ and rejects the operation if it would take away their required provider.
 This checks installed package records. File existence is checked separately
 with `-Qk`. Use only a trusted database and packages.
 
+### Removing several packages
+
+With `motd` and `motd-data` installed, you can remove the program and
+its data in a single transaction. At the XilianOS prompt, run
+
+```text
+pacman -R --noconfirm motd-data motd
+```
+
+The client removes `motd` before `motd-data` even though the data appeared
+first on the command line. Removing `motd` alone keeps its data. If any
+package outside the group still needs a selected provider, the whole
+request fails. Missing or duplicate names, dependency cycles and changed
+or shared files also block removal.
+
+Under one database lock, the client snapshots each selected payload
+and verifies both local records against it. It removes the first eligible
+name in argument order. A provider becomes eligible only after all its
+consumers are gone. Success lines are printed only after the last removal.
+If an operation fails, the client tries to repair the current package and
+restore earlier packages in reverse removal order. See the rollback limits
+below before retrying a failed transaction.
+
+The client accepts up to eight distinct names and needs up to 64 KiB of
+payload memory per package plus metadata. The XilianOS shell allows up to
+five short names after `pacman -R --noconfirm`. Extra options reduce the
+available space. The complete command must fit in 63 characters.
+
 ### Upgrading a local package
 
 Point `-U --noconfirm` at an archive whose name matches an installed package
@@ -519,9 +547,9 @@ dependencies first. There is no automatic multi-package upgrade.
   `pkgdesc` field may occur once. After trimming surrounding spaces and
   tabs, it must contain 1 to 127 printable ASCII bytes. The client rejects
   malformed metadata even if a search would exclude the package.
-- All writes require `--noconfirm`. Only a fresh `-S` install accepts
-  multiple targets, optionally skipping equal versions. `-R` takes one
-  name. `-U` takes one archive and accepts fresh installs and strictly
+- All writes require `--noconfirm`. A fresh `-S` install accepts several
+  targets and can skip equal versions with `--needed`. `-R` accepts one
+  or more names. `-U` takes one archive and accepts fresh installs and strictly
   newer versions. A reinstall or downgrade
   reports `duplicate target`. Install scripts, links and unmanaged file
   collisions are refused. The `pacman` package and
@@ -540,8 +568,8 @@ dependencies first. There is no automatic multi-package upgrade.
   both database records, ownership conflicts, sizes, modes and FNV-1a change detectors.
   The original single-file `%XOSFILE%` record relies on the trusted file
   list for its path. Multi-file `%XOSFILES%` binds each entry to its path.
-  These checks cannot authenticate packages. The previous and incoming
-  payloads occupy separate buffers of up to 64 KiB each. If a later unlink
+  These checks cannot authenticate packages. Each previous or incoming
+  package has its own payload buffer of up to 64 KiB. If a later unlink
   or replacement write fails, the client tries to restore removed files
   and both original database records. Inode numbers and timestamps may change.
   An incomplete rollback reports `transaction aborted`. Preserve the tree
@@ -719,7 +747,10 @@ Installed versions in a group must match exactly under the libalpm
 comparison and require `--needed`. The client resolves fresh targets before
 asking libalpm to process those skips. The [local adapter](../ports/pacman/transaction.c)
 checks all target paths and implements installation, upgrade, removal
-and rollback. This build omits remote sync databases and libarchive.
+and rollback. For grouped removal, the upstream `remove.c` target loop
+populates the transaction. The adapter uses `alpm_find_satisfier` against
+the installed cache to order removals and detect external consumers.
+This build omits remote sync databases and libarchive.
 The [database adapter](../ports/pacman/dbops_port.py)
 selects the 3.5.4 database directory and record writers. The
 [record checks](../ports/pacman/dbops.h) restrict deletion to the two
@@ -748,6 +779,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_deps_m
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_upgrade_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_sync_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_remove_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
@@ -774,6 +806,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi -GroupRemove
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -SelfCheck
 ```
 
@@ -808,6 +841,8 @@ and checks refusal to remove modified or missing members. The separate
 with a test-only unlink fault on the third payload. Held file descriptors
 confirm which files disappeared. The test compares restored contents and
 permissions and uses the regular client to remove the recovered package.
+The grouped variant first unlinks two dependent packages. It requires
+their payloads and both sets of records to be restored too.
 
 `-Dependencies` uses two exclusive temporary RAMFS directories on the board.
 It verifies missing, satisfied and too-new requirements, the two refusal
@@ -877,6 +912,22 @@ record. Both the database and payload directories must be empty before
 retrying. The same run checks a mixed transaction with one fresh target
 and one skipped dependency. Build the `machine` and `--motd` fixtures
 before running it.
+
+The [group removal tests](../tests/pacman_multi_remove_wsl.py) watch
+Linux filesystem events to verify the single lock, reads before deletion
+and stable order. They include eight full 64 KiB snapshots, refusal of a
+ninth target and detection of changed files before the first deletion.
+In kernel emulation, the multi-target test holds the last database
+directory busy, verifies all three packages after rollback, runs both
+restored Linux programs, then retries the same three-name removal.
+
+On the board, `-Sync -Multi -GroupRemove` checks missing confirmation,
+duplicate names and a dependency still required outside the selected
+group. It rechecks all three payloads and removes `machine` separately
+to fit the UART command limit. One request then names `motd-data` before
+`motd` and must report removal in the opposite order. The test checks
+the database, binary directory, lock and cleanup of the private trees.
+Fault injection and the eight-package boundary tests run off board.
 
 ## Version comparison utility
 

@@ -4,7 +4,8 @@
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
       [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
-      [switch]$ByName, [switch]$Multi)
+      [switch]$ByName, [switch]$Multi, [switch]$GroupRemove)
+if ($GroupRemove -and !$Multi) { throw 'Use -GroupRemove with -Sync -Multi.' }
 if ($Multi -and !$Sync) { throw 'Use -Multi with -Sync.' }
 if ($ByName -and !$Upgrade) { throw 'Use -ByName with -Upgrade.' }
 if ($SelfCheck -and ($Sync -or $Dependencies -or $Tools -or $Gzip -or $Upgrade)) {
@@ -208,9 +209,8 @@ function Test-XosSync {
   Test-XosShell "ls $base" @('Not found')
 }
 
-# Five unrelated, exclusive roots keep the input archives intact. Only
-# root 0 receives packages. Confirm exact bytes before removing either one.
-# Keep all three archives and the installation in fresh, private trees.
+# Three separate trees hold the input archives. Only the first receives
+# packages. Check each installed payload against the original before removal.
 # The on-board negative tests never exhaust RAMFS or modify other packages.
 function Test-XosMultiSync {
   $ids = @($token, [guid]::NewGuid().ToString('N').Substring(0,8),
@@ -250,14 +250,29 @@ function Test-XosMultiSync {
     Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
     Test-XosShell "linux $base/bin/machine -m" @('i386', 'Exit 0')
+    if ($GroupRemove) {
+      Test-XosGuest $pm "-R -r $base motd-data motd" (
+          "error: invalid option: specify --noconfirm and at least one package name`r`nExit 1")
+      Test-XosGuest $pm "$remove motd motd" "error: 'motd': duplicate target`r`nExit 1"
+      Test-XosGuest $pm "$remove motd-data machine" ("error: motd requires motd-data>=1.9`r`n" +
+          "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1")
+      Test-XosShell "ls $base/db/db.lck" @('Not found')
+      Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
+    }
   } finally {
     if ($installed) {
       foreach ($verifierFile in $verifier, $checkApp, $provider) {
         Test-XosGuest $verifierFile "check $token" "Payload verified`r`nExit 0"
       }
       Test-XosGuest $pm "$remove machine" "removed machine 1.0-1`r`nExit 0"
-      Test-XosGuest $pm "$remove motd" "removed motd 1.0-1`r`nExit 0"
-      Test-XosGuest $pm "$remove motd-data" "removed motd-data 1.10-1`r`nExit 0"
+      if ($GroupRemove) {
+        Test-XosGuest $pm "$remove motd-data motd" ("removed motd 1.0-1`r`n" +
+            "removed motd-data 1.10-1`r`nExit 0")
+        Test-XosShell "ls $base/db/db.lck" @('Not found')
+      } else {
+        Test-XosGuest $pm "$remove motd" "removed motd 1.0-1`r`nExit 0"
+        Test-XosGuest $pm "$remove motd-data" "removed motd-data 1.10-1`r`nExit 0"
+      }
       Test-XosShell "ls $base/db/local" @('(empty)')
       Test-XosShell "ls $base/bin" @('(empty)')
     }
@@ -448,6 +463,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
     Test-XosShell 'ui status' @($status[1])
   }
   if ($SelfCheck) { Write-Output 'XILIANOS LIVE PACMAN SELF CHECK PASS' }
+  elseif ($GroupRemove) { Write-Output 'XILIANOS LIVE PACMAN MULTI-REMOVE PASS' }
   elseif ($Multi) { Write-Output 'XILIANOS LIVE PACMAN MULTI-TARGET SYNC PASS' }
   elseif ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
   elseif ($ByName) { Write-Output 'XILIANOS LIVE PACMAN NAMED UPGRADE PASS' }

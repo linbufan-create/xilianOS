@@ -89,9 +89,9 @@ class OfflineSync(unittest.TestCase):
                 self.sync(name, reject=True)
         for name in "../alpha", "alpha>=1", "x" * 24:
             self.sync(name, error=f"invalid package name: {name}")
-        usage = "invalid option: specify --noconfirm and one local target"
-        self.call("-S", "alpha", error=usage)
-        self.call("-S", "--noconfirm", "alpha", "zulu", error=usage)
+        self.call("-S", "alpha", error="invalid option: specify --noconfirm and at least one package name")
+        self.call("-S", "--noconfirm", "alpha", "zulu",
+                  error="already installed: zulu (use --needed to skip equal versions)")
         self.call("-Sq", "--noconfirm", "alpha",
                   error="invalid option: --quiet requires --list or --search for offline sync")
         self.call("-Sl", "alpha", error="invalid option: offline list takes no targets")

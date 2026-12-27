@@ -19,6 +19,9 @@ WIDE_HEADER = b"P6\n960 540\n255\n"
 PANEL_EDGE = b"\x33"*3 + b"\x77"*10 + b"\x33"*147
 APP_KEYS = ("F1", "F2", "F3", "Q")
 TASKS = ("Files", "Notes", "System")
+TASK_DIGITS = ("1", "2", "3")
+SHIFTED_DIGITS = {"exclam": "1", "at": "2", "numbersign": "3",
+                  "KP_End": "KP_1", "KP_Down": "KP_2", "KP_Next": "KP_3"}
 ARROWS = ("Left", "Right", "Up", "Down")
 CTRL_SHIFT = 0x04 | 0x01
 
@@ -412,6 +415,8 @@ class Viewer:
         self.drop_key = ""
         self.cycle = None
         self.controls = set()
+        self.held_digits = set()
+        self.digit_release = None
         self.arrows = {}
         self.arrow_release = None
         self.blurred_arrows = set()
@@ -566,6 +571,8 @@ class Viewer:
 
     def focus_out(self, event):
         self.controls.clear()
+        # Keep digit reservations across blur. A held 3 can otherwise exit
+        # to the shell on focus return after Ctrl was released elsewhere.
         self.blurred_arrows.update(self.arrows)
         self.arrows.clear()
         self.arrow_release = None
@@ -574,6 +581,10 @@ class Viewer:
         self.cancel_cycle()
 
     def key_release(self, event):
+        code = getattr(event, "keycode", SHIFTED_DIGITS.get(event.keysym, event.keysym))
+        if code in self.held_digits:
+            self.held_digits.remove(code)
+            self.digit_release = (code, getattr(event, "time", 0))
         if event.keysym in ARROWS:
             self.blurred_arrows.discard(event.keysym)
             consumed = self.arrows.pop(event.keysym, None)
@@ -589,6 +600,31 @@ class Viewer:
                 self.cycle.released = True
                 self.advance_cycle()
                 return "break"
+
+    def task_chord(self, event, state):
+        # Track physical keys even when Shift or Num Lock changes the keysym.
+        # X11 may synthesize a same-time release/press pair on auto-repeat.
+        symbol = SHIFTED_DIGITS.get(event.keysym, event.keysym)
+        code = getattr(event, "keycode", symbol)
+        stamp = getattr(event, "time", 0)
+        repeat = code in self.held_digits or (stamp and self.digit_release == (code, stamp))
+        digit = key_name(symbol)
+        if not repeat and digit not in TASK_DIGITS:
+            return False
+        self.digit_release = None
+        self.held_digits.add(code)
+        # Reserve rejected chords too. Never reinterpret a repeat as a
+        # renderer switch, even after the board sends a fresh frame.
+        if repeat or symbol != event.keysym:
+            return True
+        if not (state & 4 or self.controls):
+            return False
+        if (not state & 1 and not self.closing and self.view and self.view.can_cycle
+                and self.view.page != "Switcher" and self.root.focus_displayof() is not None
+                and self.inbox.empty()):
+            slot = TASK_DIGITS.index(digit)
+            self.send("F4" if self.toggle_slot == slot else APP_KEYS[slot])
+        return True
 
     def placement_chord(self, event, state):
         arrow = event.keysym
@@ -618,6 +654,8 @@ class Viewer:
             self.controls.add(event.keysym)
             return
         state = getattr(event, "state", 0)
+        if self.task_chord(event, state):
+            return "break"
         if event.keysym in ARROWS and self.placement_chord(event, state):
             return "break"
         if event.keysym in ("Tab", "ISO_Left_Tab") and state & 4:
@@ -857,9 +895,11 @@ class Viewer:
             self.view = self.view._replace(dock=True)
         hint = "Arrows / WASD"
         if self.view and self.view.can_place:
-            hint = "Ctrl+Tab Tasks    Ctrl+Shift+Arrows Layout"
+            hint = "Ctrl+1/2/3    Ctrl+Tab    Ctrl+Shift+Arrows"
         elif self.view and self.view.can_cycle:
             hint += "    Ctrl+Tab Tasks"
+            if self.view.page != "Switcher":
+                hint += "    Ctrl+1/2/3"
         self.hint.config(text=hint)
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"

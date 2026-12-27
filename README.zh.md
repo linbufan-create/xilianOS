@@ -42,7 +42,9 @@ pacman -R --noconfirm machine
 
 [多文件安装示例](docs/pacman.md#installing-multiple-programs)将 `echo`、`id`、`uname` 和 `wc` 四个静态 Linux i386 程序打成一个 `xostools` 包。在未安装同名工具的会话中，使用 `python -B scripts/pacman_demo.py --tools` 构建，再用 `build/pm_tools_gzip.elf` 传输。板端执行 `pacman -U --noconfirm /ram/local.pkg.tar.gz` 安装，`pacman -Qk xostools` 检查文件，`linux /ram/bin/uname -m` 运行其中一个程序。`pacman -R --noconfirm xostools` 卸载前会核对全部文件的路径、大小、权限和内容校验值。任何一个被修改，都将阻止整包卸载。
 
-[版本依赖示例](docs/pacman.md#checking-local-dependencies)把欢迎文字和读取它的 Linux i386 程序分成 `motd-data`、`motd` 两个包。板端执行 `pacman -T motd-data>=1.9`，版本满足时返回 0，缺少依赖时列出未满足的条件并返回 127。每个包可声明最多 8 项直接依赖。用 `-U` 安装单个归档时，需要先装好依赖。只要仍有程序依赖 `motd-data`，pacman 就会拒绝卸载它。
+[版本依赖示例](docs/pacman.md#checking-local-dependencies)把欢迎文字和读取它的 Linux i386 程序分成 `motd-data`、`motd` 两个包。板端执行 `pacman -T motd-data>=1.9`，版本满足时返回 0，缺少依赖时列出未满足的条件并返回 127。每个包可声明最多 8 项直接依赖。用 `-U` 安装单个归档时，需要先装好依赖。如果只卸载 `motd-data`，仍依赖它的程序会阻止卸载。
+
+[一起卸载](docs/pacman.md#removing-several-packages)时可以用 `pacman -R --noconfirm motd-data motd`。客户端会先核对两个包的文件和安装记录，再先卸载程序，后卸载数据。如果还有其他程序需要这份数据，两个包都会保留。
 
 [离线软件仓库](docs/pacman.md#offline-repository)使用 `/ram/repo` 下的受信任归档。`pacman -Sl` 列出仓库内的包和已安装状态。用 `pacman -Ss message` 搜索包名和描述，安装前可用 `pacman -Si motd` 查看依赖和解包后的文件总大小。首次安装时，只需执行 `pacman -S --noconfirm motd`，板上的 i386 客户端就会在同一事务中先安装缺少的 `motd-data`，再安装程序。后续安装失败时会尝试逆序回滚。仓库最多容纳 8 个归档，同名包只保留一个版本。
 
@@ -60,7 +62,9 @@ pacman -R --noconfirm machine
 
 在支持显示桌面的宽屏 USB 镜像中，点击当前任务按钮即可隐藏窗口，左右分屏会一起隐藏。再点一次带薄荷绿色短线的按钮，可以恢复原来的布局和阅读位置。点击其他任务仍可直接切换。
 
-在宽屏 USB 镜像中，把指针移到任务栏的 Files、Notes 或 System 按钮上，向下滚动即可从当前窗口切到下一个，向上滚动可反向切换。滚轮会跳过 Shell，避免误退出桌面。文件列表和预览区域仍可正常滚动。
+在宽屏 USB 镜像中，**Ctrl+1**、**Ctrl+2**、**Ctrl+3** 分别切到文件、便笺和系统信息。使用固定任务栏时，再按当前窗口的快捷键可显示桌面，松键后再按一次即可还原。早期伸缩式任务栏只支持切换应用。
+
+把指针移到任务栏的 Files、Notes 或 System 按钮上，向下滚动即可从当前窗口切到下一个，向上滚动可反向切换。滚轮会跳过 Shell，避免误退出桌面。文件列表和预览区域仍可正常滚动。
 
 新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。在新版宽屏 USB 镜像中拖动浮窗标题栏，靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
 

@@ -112,6 +112,20 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
             data = b64encode(frames[index][0]).decode("ascii")
             viewer.draw(f"W {data} {cases[index-1][1]}")
 
+        def check_task_chord(index, digit, expected):
+            draw(index)
+            event = SimpleNamespace(keysym=digit, state=4)
+            output = StringIO()
+            with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
+                viewer.key(event)
+                if not viewer.busy:
+                    raise AssertionError(f"No Ctrl+{digit} at prompt {index}")
+                draw(index + 1)
+                viewer.key(SimpleNamespace(keysym=digit, state=0))
+                viewer.key_release(event)
+            if output.getvalue() != expected + "\n" or viewer.busy or not viewer.view:
+                raise AssertionError((index, digit, expected, output.getvalue()))
+
         for index, arrow in transitions:
             draw(index)
             if not viewer.view or not viewer.view.can_place:
@@ -132,8 +146,9 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
         tasks = {"ui files": "F1", "ui notes": "F2", "ui system": "F3"}
         with patch.object(window, "focus_displayof", return_value=window):
             for index, delta in scrolls:
-                draw(index)
                 expected = tasks[cases[index][0]]
+                check_task_chord(index, expected[-1], expected)
+                draw(index)
                 output = StringIO()
                 with redirect_stdout(output):
                     wheel_at(viewer, 50, 160, delta)
@@ -149,6 +164,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
         for index, x in clicks:
             if cases[index][0] != "ui desktop":
                 raise AssertionError(f"Expected a desktop toggle after prompt {index}")
+            check_task_chord(index, {50: "1", 108: "2", 166: "3"}[x], "F4")
             draw(index)
             unit = viewer.picture.width() // 320
             event = SimpleNamespace(x=x*unit, y=160*unit)
@@ -166,6 +182,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks):
     print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
     print(f"XILIANOS I386 TASK WHEEL REPLAY PASS ({len(scrolls)} transitions)")
     print(f"XILIANOS I386 TASK CLICK REPLAY PASS ({len(clicks)} transitions)")
+    print(f"XILIANOS I386 TASK SHORTCUT REPLAY PASS ({len(scrolls)+len(clicks)} transitions)")
 
 
 def test(kernel, hardware=None):

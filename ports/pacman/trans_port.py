@@ -59,7 +59,9 @@ def prepare(src: Path, out: Path) -> list[Path]:
            "if(!trans->add || alpm_list_last(trans->add)->data != pkg) RET_ERR(PM_ERR_MEMORY, -1);",
            (112, 113))
     select("remove", (1, 70), "trans->remove = alpm_list_add(trans->remove, pkg);",
-           "if(!trans->remove) RET_ERR(PM_ERR_MEMORY, -1);", (72, 73))
+           # Like add, a failed append can return the original list.
+           "if(!trans->remove || alpm_list_last(trans->remove)->data != pkg) RET_ERR(PM_ERR_MEMORY, -1);",
+           (72, 73))
     select("be_package", (1, 27), (32, 37),
            '#include "transaction.h"\n#define pkg_load pm_load_package', (370, 386))
     return units

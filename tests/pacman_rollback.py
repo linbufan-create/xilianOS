@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run python -B tests/pacman_rollback.py to exercise a late -R failure in WSL."""
+"""Run python -B tests/pacman_rollback.py for late single and grouped -R failures."""
 from contextlib import ExitStack
+from functools import partial
+from hashlib import sha256
 import os
 from pathlib import Path
 import stat
@@ -28,23 +30,39 @@ int __wrap_unlink(const char *path) {
     errno = EACCES;
     return -1;
   }
-  return __real_unlink(path);
+  int rc = __real_unlink(path);
+  if (!rc) {
+    write(2, path, n);
+    write(2, "\n", 1);
+  }
+  return rc;
 }
 """
 
 FILES = [("bin/rb1", bytes(range(256)) * 17, 0o755), ("bin/rb2", b"two\0\n", 0o644),
          ("bin/rb3", b"three", 0o755), ("bin/rb4", b"four", 0o644)]
+CONSUMERS = [("reader", "star-tool>=1.2-3", 0o755), ("panel", "reader=1-1", 0o644)]
 
 
 def build(out):
     from pacman_archive import META, package
     import build_pacman as pm  # pacman_archive puts scripts/ on sys.path.
+    import prepare_pacman
 
     (out / "test.pkg.tar").write_bytes(package(META, *reversed(FILES)))
-    # Only redirect the normal builder's output. Do not use or replace a
-    # shared pacman.elf. Relink its exact objects with the test interposer.
-    with patch.object(pm, "BUILD", out):
-        pm.build()
+    for name, dep, mode in CONSUMERS:
+        info = f"pkgname = {name}\npkgver = 1-1\narch = i386\ndepend = {dep}\n"
+        payload = ("bin/" + name, name.encode() + b"\0data\n", mode)
+        (out / (name + ".pkg.tar")).write_bytes(package((".PKGINFO", info.encode()), payload))
+    # Share only the pinned input archives. Extract, compile and relink
+    # the test interposer entirely inside the private build directory.
+    pacman = pm.BUILD / prepare_pacman.ARCHIVE
+    tinf = pm.BUILD / pm.prepare_tinf.CACHE
+    prepare = partial(pm.prepare_tinf.prepare, out, tinf if tinf.exists() else None)
+    with patch.object(pm, "BUILD", out), patch.object(prepare_pacman, "BUILD", out), \
+            patch.object(pm.prepare_tinf, "prepare", prepare):
+        pm.build(pacman if pacman.exists() else None)
+    print("pacman.elf SHA256", sha256((out / "pacman.elf").read_bytes()).hexdigest(), flush=True)
     objects, = out.glob("obj_pacman_*")
     units = sorted(objects.glob("*.o"), key=lambda p: int(p.name.split("_")[0]))
     wrapper = out / "unlink.o"
@@ -69,6 +87,13 @@ def snapshot(root):
 
 
 def exercise(out):
+    check_removal(out, [])
+    print("XILIANOS PACMAN LATE UNLINK ROLLBACK I386 PASS")
+    check_removal(out, CONSUMERS)
+    print("XILIANOS PACMAN MULTI-REMOVE ROLLBACK I386 PASS")
+
+
+def check_removal(out, consumers):
     with TemporaryDirectory(dir="/tmp") as temp:
         root = Path(temp)
         for image in ("pacman.elf", "fault.elf"):
@@ -95,14 +120,30 @@ def exercise(out):
             path = root / name
             if path.read_bytes() != data or (path.stat().st_mode & 0o7777) != mode:
                 raise AssertionError(f"bad initial payload: {name}")
-        installed = snapshot(root)
+        # Request the provider first. Both consumers must be gone before
+        # the provider's third payload triggers the fault.
         remove = ["-R", "--noconfirm", *paths, "star-tool"]
+        success = "removed star-tool 1.2-3\n"
+        earlier = []
+        for name, _, mode in consumers:
+            run("pacman.elf", ["-U", "--noconfirm", *paths, out / (name + ".pkg.tar")],
+                0, f"installed {name} 1-1\n")
+            directory = root / "db/local" / (name + "-1-1")
+            payload = root / "bin" / name
+            if (payload.read_bytes() != name.encode() + b"\0data\n" or
+                    (payload.stat().st_mode & 0o7777) != mode):
+                raise AssertionError(f"bad consumer payload: {name}")
+            earlier.extend([directory / "desc", directory / "files", payload])
+            remove.append(name)
+            success = f"removed {name} 1-1\n" + success
+        installed = snapshot(root)
         records = [root / "db/local/star-tool-1.2-3" / key for key in ("desc", "files")]
         payloads = [root / name for name, _, _ in FILES]
         with ExitStack() as stack:
             # An open reference to each original inode proves which files
             # were deleted, independent of what the client reported.
             held = [stack.enter_context(p.open("rb")) for p in records + payloads]
+            dependents = [stack.enter_context(p.open("rb")) for p in earlier]
             err = run("fault.elf", remove, 1, "")
             if (err.count("injected unlink rb3\n") != 1 or
                     "cannot remove all files for package" not in err):
@@ -110,14 +151,27 @@ def exercise(out):
             links = [os.fstat(f.fileno()).st_nlink for f in held]
             if links != [0, 0, 0, 0, 1, 1]:
                 raise AssertionError(f"unexpected unlink sequence: {links}")
+            # A zero link count proves deletion. The wrapper trace proves
+            # it happened before the fault, not while undoing the failure.
+            trace = [Path(p) for p in err.partition("injected unlink rb3\n")[0].splitlines()]
+            if any(path not in trace for path in earlier):
+                raise AssertionError(f"consumer removed too late: {trace}")
+            # check_restore_mode removes its private probe before any payload.
+            order = [root / "bin/.pm-mode"]
+            order.extend(root / "bin" / name for name, _, _ in reversed(consumers))
+            if [p for p in trace if p.parent == root / "bin"] != order + payloads[:2]:
+                raise AssertionError(f"wrong payload unlink order: {trace}")
+            for original in dependents:
+                if os.fstat(original.fileno()).st_nlink:
+                    raise AssertionError(f"consumer survived fault: {original.name}")
             if snapshot(root) != installed:
                 raise AssertionError("rollback changed payloads or package metadata")
         run("pacman.elf", ["-Qql", *paths, "star-tool"], 0,
             "".join(f"{p}\n" for p in payloads))
-        run("pacman.elf", remove, 0, "removed star-tool 1.2-3\n")
+        run("pacman.elf", ["-Qqkk", *paths], 0, "")
+        run("pacman.elf", remove, 0, success)
         if snapshot(root) != empty:
             raise AssertionError("unwrapped removal did not restore the empty tree")
-        print("XILIANOS PACMAN LATE UNLINK ROLLBACK I386 PASS")
 
 
 def main():

@@ -202,7 +202,7 @@ pm_errno = 0;""",
     return(1);
 }""", (47, 60))
 
-    # Single explicit target only. No downloads or interactive prompts.
+    # One archive for -U. The upstream removal loop accepts several names.
     # Require explicit --noconfirm before taking a database lock.
     select("upgrade", (1, 51), (68, 97), (136, 142), (165, 167), (198, 207))
     select("remove", (1, 37), (40, 47), (51, 52), 62,
@@ -262,7 +262,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
            "       %s -S --noconfirm [--needed] PACKAGE [...]   (offline install or single upgrade)\n", myname, myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
-           "       %s -R --noconfirm PACKAGE\n", myname, myname);
+           "       %s -R --noconfirm PACKAGE [...]\n", myname, myname);
     printf("  -Q --query    local database only    -T --deptest\n"
            "  -q --quiet    -l --list    -k --check    -b --dbpath PATH\n"
            "  -r --root ROOT    -h --help    -V --version\n");
@@ -347,19 +347,21 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
         }
     }
     if(!config->op_s_info && (!config->noconfirm || !pm_targets ||
-            (config->op != PM_OP_SYNC && pm_targets->next) || !*(char *)pm_targets->data)) {
-        pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: specify --noconfirm and one local target\n");
+            (config->op == PM_OP_UPGRADE && pm_targets->next) || !*(char *)pm_targets->data)) {
+        pm_fprintf(stderr, PM_LOG_ERROR, "%s\n", config->op == PM_OP_UPGRADE ?
+                "invalid option: specify --noconfirm and one local target" :
+                "invalid option: specify --noconfirm and at least one package name");
         return(1);
     }
-    if(config->op == PM_OP_SYNC) {
-        if(config->quiet) {
+    if(config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE) {
+        if(config->op == PM_OP_SYNC && config->quiet) {
             pm_printf(PM_LOG_ERROR, "invalid option: --quiet requires --list or --search for offline sync\n");
             return(1);
         }
         for(alpm_list_t *i = pm_targets; i; i = alpm_list_next(i)) {
             const char *name = i->data;
             if(strlen(name) >= sizeof(((struct pm_archive *)0)->name) || !pm_valid_name(name)) {
-                pm_printf(PM_LOG_ERROR, "invalid package name: %s\n", name);
+                pm_fprintf(stderr, PM_LOG_ERROR, "invalid package name: %s\n", name);
                 return(1);
             }
         }

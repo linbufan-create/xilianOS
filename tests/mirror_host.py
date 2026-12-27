@@ -136,22 +136,23 @@ def check_panel(viewer):
     assert wide_key(home, 160, 7, ram) is None
 
 
-def check_task_clicks(viewer):
+def panel(status, slot, hidden=False, tag="W", torn=False):
     # Sample the guest's taskbar at both zoom levels, including the short
     # underline on the hidden window. One logical pixel is one hex digit.
-    def panel(status, slot, hidden=False, tag="W", torn=False):
-        ram = bytearray(28800)
-        ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
-        for row in (173, 174):
-            bar = ["3"] * 320
-            first = (53, 111, 169)[slot] if hidden else (38, 96, 154)[slot]
-            for x in range(first, first + (14 if hidden else 44)):
-                bar[x] = "b"
-            if torn and row == 174:
-                bar[first] = "3"
-            ram[row*160:(row+1)*160] = bytes.fromhex("".join(bar))
-        return f"{tag} " + b64encode(ram).decode("ascii") + f" UI GUI {status} [HD]"
+    ram = bytearray(28800)
+    ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    for row in (173, 174):
+        bar = ["3"] * 320
+        first = (53, 111, 169)[slot] if hidden else (38, 96, 154)[slot]
+        for x in range(first, first + (14 if hidden else 44)):
+            bar[x] = "b"
+        if torn and row == 174:
+            bar[first] = "3"
+        ram[row*160:(row+1)*160] = bytes.fromhex("".join(bar))
+    return f"{tag} " + b64encode(ram).decode("ascii") + f" UI GUI {status} [HD]"
 
+
+def check_task_clicks(viewer):
     def point(x, y=160):
         unit = viewer.picture.width() // 320
         return SimpleNamespace(x=x*unit, y=y*unit)
@@ -225,6 +226,127 @@ def check_task_clicks(viewer):
             viewer.click(point(108))
             expect()
             viewer.draw(viewer.inbox.get_nowait())
+
+
+def check_task_keys(viewer, desktop, legacy):
+    viewer.wide_scale = 1
+    out = StringIO()
+
+    def press(key, state=4, stamp=0):
+        assert viewer.key(SimpleNamespace(keysym=key, state=state, time=stamp)) == "break"
+
+    def release(key, stamp=0):
+        viewer.key_release(SimpleNamespace(keysym=key, time=stamp))
+
+    def expect(*keys):
+        assert out.getvalue().splitlines() == list(keys), out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
+                                            return_value=viewer.root) as focus:
+        home = panel("Home Shell", 0)
+        for slot, (page, task) in enumerate((("Folder 2/4 @max", "Files"),
+                                             ("Notes @right+Files", "Notes"), ("System", "System"))):
+            digit = str(slot+1)
+            # Follow the same active, hidden and uncertain marks as a click.
+            for line, key in ((home, "F"+digit),
+                              (panel(page, slot), "F4"),
+                              (panel("Desktop "+task, slot, hidden=True), "F4"),
+                              (panel(page, slot, torn=True), "F"+digit),
+                              (panel(page, slot, tag="W0"), "F"+digit)):
+                viewer.draw(line)
+                assert "Ctrl+1/2/3" in viewer.hint.cget("text")
+                press(digit, 6)  # Caps Lock
+                assert viewer.busy
+                viewer.draw(home)
+                press(digit)
+                press(digit, 0)
+                release(digit)
+                expect(key)
+            press("KP_"+digit)
+            release("KP_"+digit)
+            expect("F"+digit)
+            viewer.draw(home)
+            press(digit, 0)
+            viewer.draw(home)
+            press(digit)
+            release(digit)
+            expect(digit)  # A fresh plain press keeps its usual mode action.
+
+        text = b64encode(b" \x07"*2400).decode("ascii")
+        blocked = [desktop, legacy, "T " + text + " UI TUI Home Files"]
+        blocked.extend(panel(page, 0) for page in
+                       ("Apps 1/1", "Confirm id", "Output id 1/1", "Switcher Files", "Unknown"))
+        for line in blocked:
+            viewer.draw(line)
+            assert "Ctrl+1/2/3" not in viewer.hint.cget("text")
+            press("3")
+            viewer.draw(home)
+            press("3", 0)
+            release("3")
+            expect()
+
+        # Reserve keys rejected while reading, dragging or losing focus.
+        viewer.inbox.put(panel("System", 2))
+        press("1")
+        viewer.draw(viewer.inbox.get_nowait())
+        viewer.click(SimpleNamespace(x=60*3, y=30*3))
+        assert viewer.drag
+        press("2")
+        viewer.focus_out(None)
+        focus.return_value = None
+        press("3")
+        focus.return_value = viewer.root
+        for digit in "123":
+            press(digit, 0)
+            release(digit)
+        expect()
+
+        viewer.key(SimpleNamespace(keysym="Control_R"))
+        press("1")
+        press("2")  # Busy before this press.
+        viewer.draw(home)
+        release("Control_R")
+        viewer.focus_out(None)
+        press("1", 0)
+        press("2", 0)
+        release("1")
+        release("2")
+        expect("F1")
+        press("numbersign", 5)
+        press("3", 0)
+        release("3", 150)
+        press("3", 0, 150)  # X11 repeat after releasing the modifiers.
+        release("3", 151)
+        press("1", 5)
+        press("1", 0)
+        release("exclam")
+        # A non-US layout can report a different keysym on release.
+        press_key = SimpleNamespace(keysym="2", keycode=50, state=4)
+        viewer.key(press_key)
+        viewer.draw(home)
+        viewer.key(SimpleNamespace(keysym="quotedbl", keycode=50, state=1))
+        viewer.key(SimpleNamespace(keysym="2", keycode=50, state=0))
+        viewer.key_release(SimpleNamespace(keysym="quotedbl", keycode=50))
+        expect("F2")
+        viewer.closing = True
+        press("3")
+        viewer.closing = False
+        press("3", 0)
+        release("3")
+        expect()
+
+        viewer.draw(panel("Notes", 1, tag="W0"))
+        press("Tab")
+        assert viewer.cycle
+        press("2")
+        press("Escape", 0)
+        release("Control_L")
+        press("2", 0)
+        release("2")
+        assert not viewer.cycle
+        expect()
 
 
 def wheel_at(viewer, x, y, delta=0, num=0, state=0):
@@ -1140,6 +1262,7 @@ def run(root, hardware):
     check_actions(viewer, desktop, frame)
     check_panel(viewer)
     check_task_clicks(viewer)
+    check_task_keys(viewer, desktop, frame)
     check_task_wheel(viewer, desktop, frame)
     check_switcher(viewer, desktop)
     check_task_cycle(viewer, desktop, frame)
@@ -1233,6 +1356,24 @@ def dock_key(root, hardware):
             if viewer.drag or viewer.busy or viewer.panel.find_withtag("outline"):
                 raise SystemExit("Cancelled drag left a pending desktop action")
     with patch.object(root, "focus_displayof", return_value=root):
+        # Replay all three shortcuts against this capture, including the
+        # active task. Forward the requested chord only after checking
+        # that all three ways of switching agree on this exact frame.
+        number = "3" if viewer.view.page == "System" else "1"
+        destination = "1" if viewer.view.page == "System" else "3"
+        command = None
+        for digit in "123":
+            shortcut = StringIO()
+            with redirect_stdout(shortcut):
+                viewer.key(SimpleNamespace(keysym=digit, state=4))
+                viewer.draw(line)
+                viewer.key(SimpleNamespace(keysym=digit, state=0))
+                viewer.key_release(SimpleNamespace(keysym=digit))
+            expected = click.getvalue() if digit == number else f"F{digit}\n"
+            if viewer.busy or shortcut.getvalue() != expected:
+                raise SystemExit(f"Unexpected legacy Ctrl+{digit} action")
+            if digit == destination:
+                command = shortcut.getvalue()
         viewer.key(SimpleNamespace(keysym="Control_L"))
         state = 5 if viewer.view.page == "Home" else 4
         viewer.key(SimpleNamespace(keysym="Tab", state=state))
@@ -1250,7 +1391,9 @@ def dock_key(root, hardware):
             wheel_at(viewer, 120, 160, 120 if viewer.view.page == "Home" else -120)
         if not viewer.busy or keyboard.getvalue() != mouse.getvalue():
             raise SystemExit("Task wheel disagrees with Ctrl+Tab")
-        print(mouse.getvalue(), end="")
+        if command != keyboard.getvalue():
+            raise SystemExit("Task shortcut disagrees with Ctrl+Tab")
+        print(command, end="")
 
 
 if __name__ == "__main__":
