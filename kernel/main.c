@@ -20,7 +20,7 @@ static int equal(const char *a, const char *b) {
 static int dispatch(char *line) {
   if (!*line || ui_command(line, note)) return 0;
   if (equal(line, "help")) {
-    con_puts("help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt\r\nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT\r\nscreen info|test|demo|dump  clear  cursor X Y  color FG BG\r\nfb demo|show|text|test|dump  run :fb  linux :fb\r\n");
+    con_puts("help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt\r\npwd  cd [PATH|-]  mounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT\r\nscreen info|test|demo|dump  clear  cursor X Y  color FG BG\r\nfb demo|show|text|test|dump  run :fb  linux :fb\r\n");
     ui_help();
   } else if (equal(line, "info")) {
     con_puts("XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM\r\n");

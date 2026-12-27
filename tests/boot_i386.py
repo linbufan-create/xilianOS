@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise a built flat kernel, its UART shell and its embedded ELF32 probes.
+
+Run python tests/boot_i386.py [path/to/XilianOS.bin] with Unicorn 2.1.4.
+The host supplies flat segments, serial bytes and same-level interrupt entry.
+The guest runs LIDT, the installed handlers, syscall code and IRETD. This
+checks software only. There is no FPGA timing, compact ISA, video or SD model.
+"""
+from collections import deque
+from hashlib import sha256
+from pathlib import Path
+import argparse
+import struct
+
+try:
+    import unicorn as uc
+    from unicorn import x86_const as x86
+except ModuleNotFoundError as exc:
+    raise SystemExit("This optional test needs the Python unicorn package (tested with 2.1.4).") from exc
+
+
+IMAGE = Path(__file__).resolve().parents[1] / "build/XilianOS.bin"
+ENTRY, RAM_END = 0x2000, 0x800000
+PROMPT = b"\x1exos> "
+SMOKE = (
+    ("info", "XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM"),
+    ("mkdir /ram/d", "OK"),
+    ("write /ram/d/f Hi", "OK"),
+    ("ls /ram/d", "2 f"),
+    ("cat /ram/d/f", "Hi"),
+    ("rm /ram/d/f", "OK"),
+    ("rmdir /ram/d", "OK"),
+    ("run :int80", "INT 80h OK\r\nstderr\r\nbrk OK\r\nExit 42"),
+    ("run :idt", "IDT OK: INT3 INTO 80 81 FF\r\nExit 0"),
+    ("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37"),
+    ("linux :files /ram", "i386 files OK\r\nExit 0"),
+    ("linux :memory /ram", "i386 memory OK\r\nExit 0"),
+    ("ls /ram", "(empty)"),
+)
+CWD = (
+    ("pwd", "/sd"),
+    ("cd /ram", "OK"),
+    ("mkdir work", "OK"),
+    ("cd work", "OK"),
+    ("write log hello", "OK"),
+    ("cat ./log", "hello"),
+    ("cd log/..", "Not a directory"),
+    ("cd missing/..", "Not found"),
+    ("pwd", "/ram/work"),
+    ("cp log ./copy", "OK"),
+    ("append copy !", "OK"),
+    ("cat copy", "hello!"),
+    ("cat log", "hello"),
+    ("rm copy", "OK"),
+    ("rm log", "OK"),
+    ("ls", "(empty)"),
+    ("rmdir /ram//work/", "Busy"),
+    ("rmdir .", "Invalid path"),
+    ("cd /dev", "OK"),
+    ("cat console", "Access denied"),
+    ("cd -", "/ram/work"),
+    ("cd ..", "OK"),
+    ("pwd", "/ram"),
+    ("rmdir work", "OK"),
+    ("linux :cwd /ram", "i386 cwd OK\r\nExit 0"),
+    ("pwd", "/ram"),
+    ("ls", "(empty)"),
+    ("cd /../../", "OK"),
+    ("pwd", "/"),
+    ("cd", "OK"),
+    ("pwd", "/ram"),
+)
+
+# tests/board.ps1 -BuildOnly links the production FAT reader with a
+# synthetic partition. Include an stdin line in the native libc test.
+FAT = (
+    ("cd /sd", "OK"),
+    ("run ./HELLO.ELF fixture", "Hello from ELF32 fixture\r\nExit 0"),
+    ("cp hello.elf /ram/app", "OK"),
+    ("cd /ram", "OK"),
+    ("run app RAMFS", "Hello from ELF32 RAMFS\r\nExit 0"),
+    ("rm app", "OK"),
+    ("linux :files /sd fixture", "i386 FAT32 OK\r\nExit 0"),
+    ("run ../sd/libtest.elf\rlibc input",
+     "VFS RAMFS PASS\r\n\x1eread> stdin libc input\r\nLIBC PASS\r\nExit 0"),
+    ("cat persist", "across launches"),
+    ("rm persist", "OK"),
+    ("cd -", "/sd"),
+    ("write hello.elf changed", "Read-only filesystem"),
+    ("cat ./message.txt", "A" * 511 + "\r\nxos> ?hello"),
+)
+
+
+def enter_gate(cpu, vector, vectors):
+    # Unicorn reports the vector and the return EIP. Use the descriptor
+    # written by the guest rather than assuming a handler address.
+    _, base, limit, _ = cpu.reg_read(x86.UC_X86_REG_IDTR)
+    if vector not in (3, 4, 0x80, 0x81, 0xff) or vector * 8 + 7 > limit:
+        raise AssertionError(f"Unexpected interrupt {vector:#x}, IDTR {base:#x}/{limit:#x}")
+    gate = cpu.mem_read(base + vector * 8, 8)
+    low, cs, attr, high = struct.unpack("<HHHH", gate)
+    if cs != 8 or attr not in (0x8e00, 0x8f00):
+        raise AssertionError(f"Invalid gate {vector:#x} {gate.hex()}")
+    flags = cpu.reg_read(x86.UC_X86_REG_EFLAGS)
+    esp = cpu.reg_read(x86.UC_X86_REG_ESP) - 12
+    cpu.mem_write(esp, struct.pack("<III", cpu.reg_read(x86.UC_X86_REG_EIP), cs, flags))
+    cpu.reg_write(x86.UC_X86_REG_ESP, esp)
+    cpu.reg_write(x86.UC_X86_REG_EFLAGS, flags & ~(0x100 | (0x200 if attr == 0x8e00 else 0)))
+    cpu.reg_write(x86.UC_X86_REG_EIP, high << 16 | low)
+    vectors[-1].add(vector)
+
+
+def boot(image, cases):
+    cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
+    cpu.mem_map(0, RAM_END)
+    cpu.mem_write(ENTRY, image)
+    # Synthetic flat code and data descriptors allow native IRETD.
+    cpu.mem_write(0x1000, struct.pack("<QQQ", 0, 0x00cf9a000000ffff, 0x00cf92000000ffff))
+    cpu.reg_write(x86.UC_X86_REG_GDTR, (0, 0x1000, 23, 0))
+    for reg in (x86.UC_X86_REG_DS, x86.UC_X86_REG_ES, x86.UC_X86_REG_SS):
+        cpu.reg_write(reg, 16)
+    cpu.reg_write(x86.UC_X86_REG_CS, 8)
+    cpu.reg_write(x86.UC_X86_REG_ESP, RAM_END)
+    cases = cases + (("halt", "Returning to ROM"),)
+    rx = deque("".join(cmd + "\r" for cmd, _ in cases).encode("ascii"))
+    tx = bytearray()
+    vectors = []
+
+    def read_port(cpu, port, size, _):
+        if port == 0x3f8:
+            value = rx.popleft()
+            if value == 13 and not tx.endswith(b"\x1eread> "):
+                vectors.append(set())
+            return value
+        # COM1, INT 80h and LIDT present. Video and SD absent.
+        return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0x3d0: 255, 0x90: 255}[port]
+
+    def write_port(cpu, port, size, value, _):
+        if port != 0x3f8 or size != 1:
+            raise AssertionError(f"Unexpected OUT {port:#x}/{size}")
+        tx.append(value)
+
+    cpu.hook_add(uc.UC_HOOK_INSN, read_port, None, 1, 0, x86.UC_X86_INS_IN)
+    cpu.hook_add(uc.UC_HOOK_INSN, write_port, None, 1, 0, x86.UC_X86_INS_OUT)
+    cpu.hook_add(uc.UC_HOOK_INTR, enter_gate, vectors)
+    cpu.emu_start(ENTRY, RAM_END, timeout=10_000_000)
+    pc = cpu.reg_read(x86.UC_X86_REG_EIP)
+    if rx or cpu.query(uc.UC_QUERY_TIMEOUT) or cpu.mem_read(pc - 1, 1) != b"\xf4":
+        raise AssertionError(f"Kernel did not finish at HLT, EIP={pc:#x}, UART tail={tx[-120:]!r}")
+    banner, *replies = tx.split(PROMPT)
+    if banner != b"XilianOS 0.3-dev\r\nType help for commands.\r\n":
+        raise AssertionError(f"Unexpected boot banner {banner!r}")
+    if len(replies) != len(cases) or len(vectors) != len(cases):
+        raise AssertionError(f"Expected {len(cases)} commands, saw {len(vectors)} and {len(replies)} replies")
+    for (cmd, expected), reply, seen in zip(cases, replies, vectors):
+        if reply != b"\r\n" + expected.encode("ascii") + b"\r\n":
+            raise AssertionError(f"{cmd!r} expected {expected!r}, got {reply!r}")
+        if cmd.startswith(("linux ", "run :int80")) and 0x80 not in seen:
+            raise AssertionError(f"{cmd!r} did not use INT 80h")
+        if cmd == "run :idt" and seen != {3, 4, 0x80, 0x81, 0xff}:
+            raise AssertionError(f"Unexpected IDT vectors {seen}")
+        print("ok", cmd.split("\r")[0])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture", action="store_true", help="Exercise the synthetic FAT32 build")
+    parser.add_argument("kernel", nargs="?", type=Path)
+    args = parser.parse_args()
+    default = IMAGE.with_name("fixture.bin") if args.fixture else IMAGE
+    image = (args.kernel or default).read_bytes()
+    print("Kernel", len(image), sha256(image).hexdigest(), "Unicorn", uc.__version__)
+    boot(image, SMOKE + CWD + (FAT if args.fixture else ()))
+    print("XILIANOS I386 BOOT PASS")

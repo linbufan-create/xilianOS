@@ -9,6 +9,7 @@ $root = Split-Path -Parent $PSScriptRoot
 & "$root/scripts/demo.ps1" -Idt
 & "$root/scripts/demo.ps1" -LinuxAbi
 & "$root/scripts/demo.ps1" -LinuxFiles
+& "$root/scripts/demo.ps1" -LinuxCwd
 & "$root/scripts/demo.ps1" -LinuxMemory
 & "$root/scripts/demo.ps1" -LinuxFb
 & "$root/scripts/demo.ps1" -FbDemo
@@ -16,7 +17,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
              "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
-             "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
+             "$root/kernel/path.c", "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 if ($ShellOnly) {
   $sources += "$root/kernel/ui/none.c"

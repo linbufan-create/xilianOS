@@ -22,6 +22,10 @@ static const uint8_t memory_demo[] = {
 #include "../build/linux_memory.inc"
 };
 
+static const uint8_t cwd_demo[] = {
+#include "../build/linux_cwd.inc"
+};
+
 static const uint8_t files_demo[] = {
 #include "../build/linux_files.inc"
 };
@@ -235,6 +239,9 @@ void run_app(char *args, int linux_abi) {
   } else if (linux_abi && named(argv[0], ":memory")) {
     image = memory_demo;
     size = sizeof memory_demo;
+  } else if (linux_abi && named(argv[0], ":cwd")) {
+    image = cwd_demo;
+    size = sizeof cwd_demo;
   } else if (linux_abi && named(argv[0], ":files")) {
     image = files_demo;
     size = sizeof files_demo;

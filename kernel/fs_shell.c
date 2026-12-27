@@ -2,6 +2,7 @@
 // Shell and loader use the same descriptors and mount policy as applications.
 #include "console.h"
 #include "vfs.h"
+#include "path.h"
 #include <string.h>
 
 static void number(uint32_t n) {
@@ -99,8 +100,12 @@ void fs_command(enum action op, const char *path) {
     con_puts("Usage: cat PATH\r\n");
     return;
   }
+  char resolved[XOS_PATH_MAX];
+  int error = path_resolve(shell_cwd, *path ? path : ".", resolved);
+  if (error) { report(error); return; }
+  path = resolved;
   if (op == SHOW && xos_dev_path(path)) { report(-13); return; }
-  int fd = fs_open(*path ? path : "/", op == LIST ? XOS_O_DIRECTORY : 0);
+  int fd = fs_open(path, op == LIST ? XOS_O_DIRECTORY : 0);
   if (fd < 0) {
     report(fd);
     return;
@@ -162,9 +167,43 @@ static int save(const char *path, const char *name) {
   return pos == size ? fs_publish(name, buf, size) : -22;
 }
 
+static void change_dir(const char *name) {
+  static char previous[XOS_PATH_MAX];
+  char next[XOS_PATH_MAX];
+  int swap = name[0] == '-' && !name[1];
+  if (swap && !*previous) { con_puts("No previous directory\r\n"); return; }
+  memcpy(next, shell_cwd, path_size(shell_cwd));
+  int rc = path_cd(next, swap ? previous : *name ? name : "/ram");
+  if (rc) { report(rc); return; }
+  memcpy(previous, shell_cwd, path_size(shell_cwd));
+  memcpy(shell_cwd, next, path_size(next));
+  if (swap) { con_puts(shell_cwd); con_puts("\r\n"); }
+  else report(0);
+}
+
+enum operation { MKDIR, RMDIR, REMOVE, WRITE, APPEND, COPY, SAVE, MOUNTS, CD, PWD };
+
+static int mutate(unsigned op, char *name, char *rest) {
+  char path[XOS_PATH_MAX], dest[XOS_PATH_MAX];
+  int rc = path_resolve(shell_cwd, name, path);
+  if (rc) return rc;
+  switch (op) {
+    case MKDIR: return fs_mkdir(path);
+    case RMDIR: return path_rmdir(shell_cwd, name, path);
+    case REMOVE: return fs_remove(path, 0);
+    case COPY:
+      rc = path_resolve(shell_cwd, rest, dest);
+      return rc ? rc : copy(path, dest);
+    // Keep the card filename outside cwd resolution. Only save may publish.
+    case SAVE: return save(path, rest);
+    default: return text(path, rest, op == APPEND);
+  }
+}
+
 int fs_shell(char *line) {
-  enum { MKDIR, RMDIR, REMOVE, WRITE, APPEND, COPY, SAVE, MOUNTS };
-  static const char *const words[] = {"mkdir", "rmdir", "rm", "write", "append", "cp", "save", "mounts"};
+  static const char *const words[] = {
+    "mkdir", "rmdir", "rm", "write", "append", "cp", "save", "mounts", "cd", "pwd"
+  };
   for (unsigned i = 0; i < sizeof words / sizeof *words; ++i) {
     char *p = line;
     const char *q = words[i];
@@ -172,18 +211,17 @@ int fs_shell(char *line) {
     if (*q || (*p && *p != ' ')) continue;
     while (*p == ' ') ++p;
     if (i == MOUNTS) con_puts("/ram RAMFS rw volatile\r\n/sd FAT32 ro (also /)\r\n/dev DEVFS devices\r\n");
+    else if (i == PWD) {
+      if (*p) con_puts("Usage: pwd\r\n");
+      else { con_puts(shell_cwd); con_puts("\r\n"); }
+    } else if (i == CD) change_dir(p);
     else if (!*p) con_puts("Missing path\r\n");
-    else if (i == MKDIR) report(fs_mkdir(p));
-    else if (i == RMDIR || i == REMOVE) report(fs_remove(p, i == RMDIR));
+    else if (i <= REMOVE) report(mutate(i, p, NULL));
     else {
       char *s = p;
       while (*s && *s != ' ') ++s;
       if (!*s || !s[1]) con_puts("Missing text or destination\r\n");
-      else {
-        *s++ = 0;
-        if (i == SAVE) report(save(p, s));
-        else report(i == COPY ? copy(p, s) : text(p, s, i == APPEND));
-      }
+      else { *s++ = 0; report(mutate(i, p, s)); }
     }
     return 1;
   }
@@ -191,6 +229,10 @@ int fs_shell(char *line) {
 }
 
 int fs_read_image(const char *path, uint8_t *buf, uint32_t limit, uint32_t *size) {
+  char resolved[XOS_PATH_MAX];
+  int rc = path_resolve(shell_cwd, path, resolved);
+  if (rc) { report(rc); return 0; }
+  path = resolved;
   if (xos_dev_path(path)) { report(-13); return 0; }
   int fd = fs_open(path, 0);
   if (fd < 0) {

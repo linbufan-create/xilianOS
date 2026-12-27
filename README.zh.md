@@ -47,7 +47,9 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | cp /sd/HELLO.ELF /ram/hello | 复制到新 RAM 文件 |
 | rm /ram/note | 删除 RAM 文件 |
 | rmdir /ram/docs | 删除空 RAM 目录 |
-| ls | 列出 SD 根目录 |
+| pwd | 查看当前目录，初始为 /sd |
+| cd /ram | 切换到内存盘。单独输入 cd 回到 /ram，cd - 返回上次目录 |
+| ls | 列出当前目录 |
 | ls /DOCS | 列出目录，显示文件大小（字节）和可用的短别名 |
 | cat /DOCS/README.TXT | 打印文件中的文本 |
 | run :demo World | 加载并调用捆绑的 ELF32 演示程序 |
@@ -124,13 +126,16 @@ pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Pixels -Demo -Render
 | /dev | [设备文件](kernel/devfs.c)，按硬件能力提供 | 当前内核运行期间 |
 | /ram | [RAMFS](kernel/ramfs.c)，无卡时读写 | 直到内核重启 |
 | /sd | [FAT32](kernel/fs.c)，只读 | 物理 microSD |
-| / 和未加前缀的路径 | FAT32 根的传统别名 | 物理 microSD |
+| / | FAT32 根的传统别名 | 物理 microSD |
 
-绝对挂载名称匹配完整组件，区分大小写。根枚举保留 SD 内容。使用 `ls /ram` 查看易失性文件。使用 `/sd/ram` 或 `/sd/dev` 访问 SD 卡上的同名目录。没有工作目录。RAMFS 接受嵌套目录和区分大小写的可打印 ASCII 名称，每个组件最多 63 字节，排除斜杠、反斜杠、点和点点组件。命令行仍有 63 字节总限制。对于 write、append 和 cp，第一个路径在第一个空格处结束。文本存储时不添加换行符。
+绝对挂载名称匹配完整组件，区分大小写。根枚举保留 SD 内容。使用 `ls /ram` 查看易失性文件。使用 `/sd/ram` 或 `/sd/dev` 访问 SD 卡上的同名目录。[命令行](docs/shell.md)从 `/sd` 开始，按当前目录解析相对路径，包括 `cp` 的两端、`save` 的源文件、`run` 和 `linux` 的程序路径。Linux 程序继承独立的工作目录副本。原生程序的文件调用保留原有规则，无前缀路径仍访问 SD 卡。RAMFS 接受嵌套目录和区分大小写的可打印 ASCII 名称，每个组件最多 63 字节，排除斜杠、反斜杠、点和点点组件。命令行仍有 63 字节总限制。对于 write、append 和 cp，第一个路径在第一个空格处结束。文本存储时不添加换行符。
 
 ```text
-mkdir /ram/work
-write /ram/work/note Xilian
+cd /ram
+linux :cwd /ram
+pwd
+mkdir work
+write work/note Xilian
 append /ram/work/note OS
 cat /ram/work/note
 run :libc /ram/work/note
@@ -250,6 +255,7 @@ linux /sd/ABI.ELF alpha "two words"
 | 19、140 | lseek、_llseek | 常规文件支持 SET、CUR、END，_llseek 写回 8 字节结果。位置仍限 0 至 INT32_MAX |
 | 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
 | 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
+| 12、183 | chdir、getcwd | Linux 程序可切换工作目录，返回长度包含末尾的 NUL |
 | 141、220 | getdents、getdents64 | 按 4 或 8 字节对齐的变长记录，包含点目录、类型和下一项位置 |
 | 41、63、330 | dup、dup2、dup3 | 复制的描述符共享偏移和追加状态。独立 open 各有偏移 |
 | 54 | ioctl | /dev/fb0 支持 FBIOGET_VSCREENINFO 和 FBIOGET_FSCREENINFO |

@@ -58,7 +58,9 @@ Commands take at most 63 printable ASCII characters including the command itself
 | cp /sd/HELLO.ELF /ram/hello | Copy into a new RAM file |
 | rm /ram/note | Remove a RAM file |
 | rmdir /ram/docs | Remove an empty RAM directory |
-| ls | List the SD root directory |
+| pwd | Show the working directory, initially /sd |
+| cd /ram | Enter RAMFS. Bare cd goes to /ram and cd - swaps to the previous directory |
+| ls | List the current directory |
 | ls /DOCS | List a directory, showing file sizes in bytes and available short aliases |
 | cat /DOCS/README.TXT | Print text from a file |
 | run :demo World | Load and call the bundled ELF32 demo |
@@ -182,19 +184,29 @@ show the fixed routes. The `sd` command probes whether the card is present.
 | /dev | [Device files](kernel/devfs.c), based on hardware capabilities | Current kernel session |
 | /ram | [RAMFS](kernel/ramfs.c), read/write without a card | Until the kernel restarts |
 | /sd | [FAT32](kernel/fs.c), read-only | Physical microSD |
-| / and unprefixed paths | Legacy aliases for the FAT32 root | Physical microSD |
+| / | Legacy alias for the FAT32 root | Physical microSD |
 
 Absolute mount names match whole components, case sensitively.
 Root enumeration retains SD contents. Use `ls /ram` to see volatile files.
-Use `/sd/ram` or `/sd/dev` for SD directories with those names. There is no working directory.
+Use `/sd/ram` or `/sd/dev` for SD directories with those names. The
+[shell](kernel/fs_shell.c) resolves relative paths from `pwd`, including
+both sides of `cp`, the source of `save` and the executable for `run` or
+`linux`. The initial directory is `/sd`. The [path walker](kernel/path.c)
+checks directories before traversing `..`. Native guest file calls retain
+their original raw paths and bare names on SD. Linux guests inherit a private
+copy of the shell directory. A live RAM working directory is busy until
+both the shell and the Linux guest have left it.
 RAMFS accepts nested directories and case-sensitive printable ASCII names up to
 63 bytes per component, excluding slash, backslash, dot and dot-dot components.
 The command line still has a 63-byte total limit. For write, append and cp, the
 first path ends at the first space. Text is stored without an added newline.
 
 ```text
-mkdir /ram/work
-write /ram/work/note Xilian
+cd /ram
+linux :cwd /ram
+pwd
+mkdir work
+write work/note Xilian
 append /ram/work/note OS
 cat /ram/work/note
 run :libc /ram/work/note
@@ -402,6 +414,7 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | 19, 140 | lseek, _llseek | SET, CUR and END for regular files. _llseek writes an eight-byte result. Positions remain limited to 0 through INT32_MAX |
 | 106, 107, 108 | stat, lstat, fstat | 64-byte i386 records. With no symbolic links, lstat matches stat |
 | 195, 196, 197 | stat64, lstat64, fstat64 | 96-byte i386 records with wide size and inode fields |
+| 12, 183 | chdir, getcwd | Private directory per Linux launch. The returned byte count includes the final NUL |
 | 141, 220 | getdents, getdents64 | Variable records aligned to four or eight bytes, with dot entries, type and next cookie |
 | 41, 63, 330 | dup, dup2, dup3 | Duplicates share offset and append state. Separate opens have independent offsets |
 | 54 | ioctl | FBIOGET_VSCREENINFO and FBIOGET_FSCREENINFO on /dev/fb0 |
@@ -734,6 +747,7 @@ These are synthetic FAT32 sectors on the actual CPU. Run `pwsh -NoProfile -File 
 with host GCC for independent header mutations and segment-copy checks.
 The board fixture also exercises mixed mounts, append and cross-block writes,
 descriptor cleanup, failed copy cleanup and ELF execution from RAMFS.
+Run [the working directory checks](docs/shell.md) for the shell and i386 ABI.
 Run `pwsh -NoProfile -File tests/ramfs.ps1` with GCC for full-pool and node
 exhaustion, rollback, zero filling and reuse in a host memory array.
 After `scripts/build.ps1 -Pack`, run `pwsh -NoProfile -File tests/publish.ps1`

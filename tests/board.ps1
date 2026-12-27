@@ -1,5 +1,7 @@
 # Board must be at XL32 READY. Use a sparse synthetic disk instead of the SD card.
-param([Parameter(Mandatory)][string]$Port, [switch]$Int80, [switch]$Idt, [switch]$LinuxProbe,
+[CmdletBinding(DefaultParameterSetName='Hardware')]
+param([Parameter(Mandatory,ParameterSetName='Hardware')][string]$Port,
+      [Parameter(Mandatory,ParameterSetName='Offline')][switch]$BuildOnly, [switch]$Int80, [switch]$Idt, [switch]$LinuxProbe,
       [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -14,6 +16,7 @@ if ($Idt) { $Int80 = $true }
 & "$root/scripts/demo.ps1" -Idt
 & "$root/scripts/demo.ps1" -LinuxAbi
 & "$root/scripts/demo.ps1" -LinuxFiles
+& "$root/scripts/demo.ps1" -LinuxCwd
 & "$root/scripts/demo.ps1" -LinuxMemory
 & "$root/scripts/demo.ps1" -LinuxFb
 & "$root/scripts/demo.ps1" -FbDemo
@@ -22,9 +25,14 @@ $sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", 
              "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
              "$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/wide.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c",
-             "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/tests/fixture.c",
+             "$root/kernel/path.c", "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/tests/fixture.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
+if ($BuildOnly) {
+  Copy-Item -LiteralPath $image -Destination "$root/build/fixture.bin"
+  Write-Output "$root/build/fixture.bin"
+  return
+}
 & pwsh -NoProfile -File "$Hardware/scripts/send_tn20.ps1" -Port $Port -File $image -Mode32
 if ($LASTEXITCODE) { throw 'Upload failed' }
 $commands = 'sd','ls','cat message.txt','cat empty.txt','cat broken.txt','cat absent',

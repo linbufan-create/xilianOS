@@ -5,6 +5,7 @@
 #include "syscall.h"
 #include "elf32.h"
 #include "vfs.h"
+#include "path.h"
 #include "linux_fs.h"
 #include "linux_memory.h"
 #include "tn20.h"
@@ -12,6 +13,7 @@
 #include <string.h>
 
 static uint32_t heap_base, heap_end;
+static char guest_cwd[XOS_PATH_MAX];
 // A variable-index bit mask can compile to BT, absent on the compact core.
 static uint8_t closed[3];
 static char line[64];
@@ -21,6 +23,7 @@ static unsigned pos, used;
 int linux_mode;
 void syscall_begin(uint32_t end, int linux_abi) {
   linux_mode = linux_abi;
+  memcpy(guest_cwd, shell_cwd, path_size(shell_cwd));
   if (linux_mode) {
     linux_fd_begin();
     linux_maps_begin();
@@ -134,6 +137,40 @@ static int get_limit(unsigned resource, uint32_t addr, int wide) {
   return 0;
 }
 
+// Validate the whole user string before any filesystem operations.
+static int user_path(uint32_t addr) {
+  for (unsigned i = 0; i < XOS_PATH_INPUT; ++i) {
+    if (!valid(addr + i, 1)) return -14;
+    if (!((const char *)addr)[i]) return i ? 0 : -2;
+  }
+  return -36;
+}
+
+static int file_call(unsigned nr, uint32_t addr, unsigned b, unsigned c, unsigned stat_bytes) {
+  if (nr == XOS_STAT && !valid(b, stat_bytes)) return -14;
+  int rc = user_path(addr);
+  if (rc) return rc;
+  const char *name = (const char *)addr;
+  // Native applications use the original raw mount rules, including
+  // rejection of dot components in RAMFS. Only Linux inherits shell paths.
+  const char *path = name;
+  char resolved[XOS_PATH_MAX];
+  if (linux_mode) {
+    rc = path_resolve(guest_cwd, name, resolved);
+    if (rc) return rc;
+    path = resolved;
+    if (nr == XOS_STAT) return linux_stat(path, 0, (void *)b, stat_bytes == 96);
+    if (nr == XOS_OPEN) return linux_open(path, b, c);
+    if (nr == XOS_UNLINK && xos_ram_path(path))
+      return ram_unlink(path[4] ? path + 4 : "/");
+  }
+  if (nr == XOS_STAT) return fs_stat(path, (struct xos_stat *)b);
+  if (nr == XOS_MKDIR) return fs_mkdir(path);
+  if (nr == XOS_RMDIR) return path_rmdir(guest_cwd, name, path);
+  if (nr == XOS_UNLINK) return fs_remove(path, 0);
+  return fs_open(path, b);
+}
+
 // exit is handled directly in the gate to abandon the entire application stack.
 int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
                      uint32_t d, uint32_t e, uint32_t f) {
@@ -149,6 +186,17 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       case 132: case 147: return a <= 1 ? 1 : -3; // getpgid, getsid
       case 47: case 49: case 50:
       case 199: case 200: case 201: case 202: return LINUX_ID;
+      case 12: { // chdir
+        int rc = user_path(a);
+        return rc ? rc : path_cd(guest_cwd, (const char *)a);
+      }
+      case 183: { // getcwd returns the number of bytes including the terminating NUL.
+        unsigned n = path_size(guest_cwd);
+        if (n > b) return -34;
+        if (!valid(a, n)) return -14;
+        memcpy((void *)a, guest_cwd, n);
+        return (int)n;
+      }
       case 122: return uname32(a);
       case 76: case 191: return get_limit(a, b, 0);
       case 340: // prlimit64(pid, resource, new_limit, old_limit)
@@ -225,25 +273,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     case XOS_RMDIR:
     case XOS_STAT:
     case XOS_OPEN:
-      if (nr == XOS_STAT && !valid(b, stat_bytes)) return -14;
-      for (unsigned i = 0; i < 256; ++i) {
-        if (!valid(a + i, 1)) return -14;
-        if (!((const char *)a)[i]) {
-          if (!i) return -2;
-          if (linux_mode) {
-            const char *path = (const char *)a;
-            if (nr == XOS_STAT) return linux_stat(path, 0, (void *)b, stat_bytes == 96);
-            if (nr == XOS_OPEN) return linux_open(path, b, c);
-            if (nr == XOS_UNLINK && xos_ram_path(path))
-              return ram_unlink(path[4] ? path + 4 : "/");
-          }
-          if (nr == XOS_STAT) return fs_stat((const char *)a, (struct xos_stat *)b);
-          if (nr == XOS_MKDIR) return fs_mkdir((const char *)a);
-          if (nr != XOS_OPEN) return fs_remove((const char *)a, nr == XOS_RMDIR);
-          return fs_open((const char *)a, b);
-        }
-      }
-      return -36;
+      return file_call(nr, a, b, c, stat_bytes);
     case XOS_CLOSE:
       if (a >= 3) return fs_close(a);
       if (closed[a]) return -9;

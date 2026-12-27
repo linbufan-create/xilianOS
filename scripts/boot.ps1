@@ -92,8 +92,12 @@ try {
   }
   Write-Output $info
   if ($Test) {
-    $expectedHelp = "help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo|dump  clear  cursor X Y  color FG BG`r`nfb demo|show|text|test|dump  run :fb  linux :fb"
+    $expectedHelp = "help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`npwd  cd [PATH|-]  mounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo|dump  clear  cursor X Y  color FG BG`r`nfb demo|show|text|test|dump  run :fb  linux :fb"
     if (!$ShellOnly) { $expectedHelp += "`r`nui menu|tui|gui|toggle|home|prev|next|open|back|refresh|note TEXT|status|exit" }
+    # Earlier 0.3 HD installations use the same banner without cwd support.
+    if ($Attach -and (Invoke-XosCommand 'pwd') -ceq 'Unknown command') {
+      $expectedHelp = $expectedHelp.Replace('pwd  cd [PATH|-]  mounts', 'mounts')
+    }
     Assert-XosReply 'help' $expectedHelp
     if (!$Attach) {
       Assert-XosReply 'get' ''
