@@ -39,6 +39,13 @@ Test-DesktopKeys 'Menu' @('DownArrow','Enter','Enter','Tab','Tab','UpArrow','Ent
   'UI TUI Volumes /ram', 'UI GUI Volumes /ram', 'UI GUI Volumes /dev', 'UI GUI Folder 1/2',
   'UI TUI Folder 1/2', 'UI TUI Folder 2/2', 'UI GUI Folder 2/2', 'UI GUI Home Files',
   'UI GUI Home Notes', 'UI GUI Home System', 'UI GUI System', 'UI Shell')
+# Returning to the shell must keep the same serial session open. The two
+# explicit status probes below must be answered by the kernel after exit.
+Test-DesktopKeys 'Menu' @('D3','ui status','gui','Tab','Q','ui status',
+                          'ui','2','M','1','Q') @(
+  'UI Menu TUI', 'UI Shell', 'UI Shell', 'UI GUI Home Files', 'UI TUI Home Files',
+  'UI Shell', 'UI Shell', 'UI Menu TUI', 'UI GUI Home Files', 'UI Menu GUI',
+  'UI TUI Home Files', 'UI Shell')
 if ($CheckPixels) {
   $capture = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/capture.ps1'
   function Get-FrameHash([string[]]$Commands) {

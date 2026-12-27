@@ -149,15 +149,23 @@ try {
     }
     Assert-XosReply 'halt' "Returning to ROM`r`nXL32 DONE"
     Write-Output 'XILIANOS BOOT PASS'
-  } elseif ($Desktop) {
-    . "$PSScriptRoot/desktop.ps1"
-    Invoke-XosDesktop $Desktop
   } else {
+    if ($Desktop) {
+      . "$PSScriptRoot/desktop.ps1"
+      Invoke-XosDesktop $Desktop
+    }
     Write-Host 'Type help for commands. Ctrl+C detaches.'
+    if ($Desktop) { Write-Host 'Type ui, tui or gui to return to keyboard navigation.' }
     while ($true) {
       $line = Read-XosLine 'xos>'
       if ($null -eq $line) { break }
       if ($line -cmatch '[^ -~]') { Write-Warning 'Printable ASCII only'; continue }
+      # Only the interactive bridge takes over keys. Plain attach stays line-based.
+      if ($Desktop -and $line -cmatch '^(ui|tui|gui|ui (menu|tui|gui))$') {
+        $mode = if ($line -ceq 'ui') { 'Menu' } else { $line -creplace '^ui ', '' }
+        Invoke-XosDesktop $mode
+        continue
+      }
       Write-Output (Invoke-XosCommand $line)
       if ($line -ceq 'halt') { break }
     }

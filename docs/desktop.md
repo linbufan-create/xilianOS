@@ -30,8 +30,12 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Desktop Menu
 pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Desktop Menu
 ```
 
-Use `-Desktop TUI` or `-Desktop GUI` to skip the selector. Use the actual serial port on your computer. In a plain serial shell type
-`tui` to open the text interface and use the line commands below.
+Use `-Desktop TUI` or `-Desktop GUI` to skip the selector. Replace COM4 with
+the actual serial port. In a desktop session press 1, 2 or 3 directly.
+Choosing Shell or pressing Q keeps the connection open at the shell prompt.
+Type `ui`, `tui` or `gui` and press Enter to resume keyboard navigation.
+Ctrl+C detaches. Plain `-Attach` without `-Desktop` stays in line mode
+and accepts the shell commands below.
 
 | Key | Shell command | Action |
 | --- | --- | --- |
