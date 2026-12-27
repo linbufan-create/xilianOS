@@ -237,7 +237,15 @@ int pm_repo_add(const char *name) {
     return -1;
   }
   if (_alpm_pkg_find(plan.local, name)) {
-    fprintf(stderr, "error: already installed: %s\n", name);
+    // Use the same single-target transaction as -U. libalpm checks for
+    // a strictly newer version. Preparation checks installed providers
+    // and reverse dependencies before the old files can be removed.
+    // Never enqueue the resolver's fresh dependencies in an upgrade.
+    if (!alpm_add_pkg(target)) return 0;
+    if (pm_errno == PM_ERR_TRANS_DUP_TARGET)
+      fprintf(stderr, "error: already installed: %s\n", name);
+    else
+      fprintf(stderr, "error: cannot upgrade %s (%s)\n", name, alpm_strerrorlast());
     return -1;
   }
   return resolve(&plan, target);

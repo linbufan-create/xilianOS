@@ -219,6 +219,18 @@ net move. It waits for the selected card from the kernel before requesting
 Files, Notes or System by name. The gesture cannot confirm a program
 launch. It is disabled in Applications, confirmation and output views.
 
+To switch immediately, scroll over any **Files**, **Notes** or **System**
+button on the bottom panel in the focused HD USB viewer. Scrolling down
+cycles from the current task through Files, Notes and System. Scrolling
+up reverses the order. The button under the pointer does not affect this order.
+At Home, cycling starts from the highlighted item. From Shell, scrolling
+down selects Files and scrolling up selects System. The wheel never
+selects Shell. Wait for the new frame before scrolling again.
+
+This also works on the early expanding dock. It does not change scrolling
+inside a window or the card picker. Dragging, holding Ctrl or Shift,
+losing focus or waiting for a new frame disables panel scrolling.
+
 With an early HD desktop the viewer can draw its own Files, Notes and
 System picker. It recognizes the expanding dock in a verified frame or
 learns that a fixed panel lacks the switcher when `ui switch` returns
@@ -232,8 +244,9 @@ To check the older firmware, start at `UI GUI Home Files [HD]` with
 the serial port idle, then run
 `pwsh -NoProfile -File tests/desktop_dock_live.ps1 -Port COM4`.
 The test reads checksummed frames from the board, injects synthetic Tk
-events, verifies System and Files through the serial bridge and returns
-to Home. On the System frame it cancels three edge drags by moving focus
+events and checks that Ctrl+Tab and the panel wheel independently select
+the same shortcut. It sends the command once, verifies System and Files
+through the serial bridge and returns to Home. On the System frame it cancels three edge drags by moving focus
 away and checks that no placement command escapes the viewer. It does
 not check a physical mouse, keyboard or HDMI output. It also checks that
 Ctrl+Shift+Arrow and an auto-repeat with released modifiers send no
@@ -447,6 +460,9 @@ directory under `build/`. It also feeds eight captured placement
 transitions through the USB viewer with synthetic key events. Each
 shortcut must select the same command exercised by the kernel. Holding
 the key through a second frame must leave the restored layout alone.
+Nine task changes use the same frame replay with synthetic wheel events,
+including a hidden window, a maximized folder and paired views. Each
+pair of scroll events before readback must send exactly one command.
 The desktop regression uses `id` for its application list and confirmation.
 The [package walkthrough](pacman.md#offline-repository) uses `motd`.
 See the separate `motd` preview command below.

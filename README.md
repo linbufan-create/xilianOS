@@ -70,7 +70,13 @@ installed and available versions of packages with newer local archives.
 `pacman -Qt` lists packages with no installed dependents. It includes
 explicitly installed programs, so review the list before removing anything.
 
-To [upgrade a local package](docs/pacman.md#upgrading-a-local-package),
+To [upgrade by name](docs/pacman.md#upgrading-by-name), put the new versions
+in the offline repository. Run `pacman -S --needed --noconfirm motd-data`
+before `pacman -S --needed --noconfirm motd`. Each command replaces one
+package, skips an equal version and rejects a downgrade. Install any new
+requirements separately before upgrading a program.
+
+To [upgrade from an archive](docs/pacman.md#upgrading-a-local-package),
 use `pacman -U --noconfirm` with a newer archive of the same name. The
 client checks the old files and both directions of the dependency graph
 before replacing anything. If installation fails, it attempts to restore
@@ -94,6 +100,9 @@ In the wide USB viewer, hold Ctrl and press Tab to cycle through cards.
 Use Shift to reverse direction. Release Ctrl to select or press Esc to cancel.
 On early HD kernels the picker appears only in the USB viewer, and
 Files may reopen at the storage view.
+For a direct switch, scroll over the Files, Notes or System task buttons
+in the USB viewer. Scroll down to advance or up to go back. The wheel
+skips Shell so it will not end the desktop session.
 F6 or a double-click on the title bar maximizes or restores a window.
 In the wide USB viewer, drag a floating title bar to the top to maximize
 or to either side to tile it. Check the shaded target before releasing.

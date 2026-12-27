@@ -136,6 +136,85 @@ def check_panel(viewer):
     assert wide_key(home, 160, 7, ram) is None
 
 
+def wheel_at(viewer, x, y, delta=0, num=0, state=0):
+    # MouseWheel can be delivered to another widget. Only the screen
+    # coordinates locate the pointer relative to the board image.
+    unit = viewer.picture.width() // 320
+    viewer.wheel(SimpleNamespace(x_root=viewer.panel.winfo_rootx()+x*unit,
+                                 y_root=viewer.panel.winfo_rooty()+y*unit,
+                                 delta=delta, num=num, state=state))
+
+
+def check_task_wheel(viewer, desktop, legacy):
+    ram = bytearray(28800)
+    ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    panel = "W " + b64encode(ram).decode("ascii") + " UI GUI "
+    old_panel = "W0 " + panel[2:]
+    dock = bytearray(28800)
+    dock[147*160+44:147*160+116] = b"\x11"*72
+    old = "W " + b64encode(dock).decode("ascii") + " UI GUI "
+    out = StringIO()
+
+    def step(line, key, *event):
+        viewer.draw(line + " [HD]")
+        wheel_at(viewer, *event)
+        wheel_at(viewer, *event)
+        assert viewer.busy and out.getvalue() == key+"\n", out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with patch.object(viewer.root, "focus_displayof", return_value=viewer.root) as focus, \
+            redirect_stdout(out):
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            # Down moves forward, up moves backward, one step per readback.
+            step(panel+"Home Files", "F2", 148, 152, -360)
+            step(panel+"Notes @left+Files", "F3", 87, 174, 0, 5)
+            step(panel+"System @max", "F1", 90, 152, -120)
+            step(panel+"Preview 1/3 @108,33", "F3", 203, 174, 120)
+            step(panel+"Desktop System", "F2", 145, 174, 0, 4)
+            step(panel+"Home Notes", "F1", 32, 152, 120)
+            step(panel+"Home Shell", "F1", 44, 155, -120)
+            step(panel+"Home Shell", "F3", 44, 155, 120)
+            step(old_panel+"Home Files", "F3", 32, 160, 120)
+            step(old_panel+"System", "F1", 148, 160, -120)
+            step(old+"Home Files", "F3", 90, 150, 120)
+            step(old+"System", "F1", 205, 170, -120)
+            for line in (desktop, legacy, panel+"Switcher System [HD]", panel+"Apps 1/2 [HD]",
+                         panel+"Confirm motd [HD]", panel+"Output motd 1/3 [HD]"):
+                viewer.draw(line)
+                wheel_at(viewer, 120, 160, 120)
+                assert not viewer.busy
+            viewer.draw(old+"Home Shell [HD]")
+            wheel_at(viewer, 162, 160, 120)  # Shell starts earlier on this dock.
+            wheel_at(viewer, 89, 160, 120)
+            viewer.draw(panel+"Home Files [HD]")
+            for x, y in ((32, 151), (32, 175), (31, 160), (88, 160), (147, 160), (204, 160),
+                         (206, 160), (16, 160), (280, 160), (310, 160), (56, 62)):
+                wheel_at(viewer, x, y, -120)
+            wheel_at(viewer, 50, 160)
+            wheel_at(viewer, 50, 160, 120, state=4)
+            focus.return_value = None
+            wheel_at(viewer, 50, 160, 120)
+            focus.return_value = viewer.root
+            viewer.inbox.put(panel+"Notes [HD]")
+            wheel_at(viewer, 50, 160, 120)
+            viewer.draw(viewer.inbox.get_nowait())
+            viewer.click(SimpleNamespace(x=60*scale*3, y=32*scale*3))
+            assert viewer.drag
+            wheel_at(viewer, 50, 160, 120)
+            viewer.cancel_drag()
+            viewer.draw(old_panel+"Notes [HD]")
+            viewer.key(SimpleNamespace(keysym="Control_L"))
+            viewer.key(SimpleNamespace(keysym="Tab", state=4))
+            assert viewer.cycle and not viewer.busy
+            wheel_at(viewer, 50, 160, 120)
+            viewer.key(SimpleNamespace(keysym="Escape"))
+            viewer.key_release(SimpleNamespace(keysym="Control_L"))
+            viewer.root.update_idletasks()
+            assert not viewer.cycle and not viewer.busy and not out.getvalue()
+
+
 def check_switcher(viewer, desktop):
     for task in ("Files", "Notes", "System"):
         status = f"UI GUI Switcher {task} [HD]"
@@ -969,6 +1048,7 @@ def run(root, hardware):
     desktop = "W " + b64encode(wide).decode("ascii") + " UI GUI Home Files [HD]"
     check_actions(viewer, desktop, frame)
     check_panel(viewer)
+    check_task_wheel(viewer, desktop, frame)
     check_switcher(viewer, desktop)
     check_task_cycle(viewer, desktop, frame)
     check_windows(viewer, desktop, frame)
@@ -1024,7 +1104,8 @@ def dock_key(root, hardware):
     # Input is a checksum-verified board frame from desktop_dock_live.ps1.
     # Inject synthetic pointer, keyboard and focus events into a hidden viewer.
     viewer = Viewer(root, hardware)
-    viewer.draw(input())
+    line = input()
+    viewer.draw(line)
     if not viewer.view or not viewer.view.dock or viewer.view.page not in ("Home", "System"):
         raise SystemExit("Expected an HD kernel without a switcher on Home or System")
     if viewer.view.page == "System":
@@ -1056,8 +1137,19 @@ def dock_key(root, hardware):
         viewer.key(SimpleNamespace(keysym="Tab", state=state))
         if viewer.busy or not viewer.panel.find_withtag("dock-tasks"):
             raise SystemExit("Task selection must remain local until release")
-        viewer.key_release(SimpleNamespace(keysym="Control_L"))
-        root.update_idletasks()
+        keyboard = StringIO()
+        with redirect_stdout(keyboard):
+            viewer.key_release(SimpleNamespace(keysym="Control_L"))
+            root.update_idletasks()
+        # The same verified frame must produce the same single command
+        # with the wheel before the harness sends it over the serial port.
+        viewer.draw(line)
+        mouse = StringIO()
+        with redirect_stdout(mouse):
+            wheel_at(viewer, 120, 160, 120 if viewer.view.page == "Home" else -120)
+        if not viewer.busy or keyboard.getvalue() != mouse.getvalue():
+            raise SystemExit("Task wheel disagrees with Ctrl+Tab")
+        print(mouse.getvalue(), end="")
 
 
 if __name__ == "__main__":

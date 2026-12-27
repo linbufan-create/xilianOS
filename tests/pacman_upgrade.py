@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Upgrade resident packages on an emulated kernel. Use pacman_demo.py --upgrade."""
+import argparse
 from pathlib import Path
-import sys
 
 from boot_i386 import IMAGE, boot
 from uart_elf import cases, packets, transfer
@@ -17,7 +17,11 @@ def command(text, output):
     cases.append((text, output.replace("\n", "\r\n")))
 
 
-kernel = Path(sys.argv[1] if len(sys.argv) > 1 else IMAGE).read_bytes()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("kernel", nargs="?", type=Path, default=IMAGE)
+parser.add_argument("--named", action="store_true", help="upgrade by name from the offline repository")
+args = parser.parse_args()
+kernel = args.kernel.read_bytes()
 bootstrap = image("pacman_bootstrap")
 if bootstrap.count(image("pacman")) != 1:
     raise AssertionError("Rebuild pacman_bootstrap.elf")
@@ -27,6 +31,8 @@ archives = ["pm_motd_data", "pm_motd_gzip", "pm_data_next_gzip", "pm_app_next_gz
 for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nArchive ready\r\nExit 0", f" init 34aa000{i}")
 add = "pacman -U --noconfirm /ram/t34aa000"
+update_app = "pacman -S --noconfirm motd" if args.named else add + "3/a"
+update_data = "pacman --sync --needed --noconfirm motd-data" if args.named else add + "2/a"
 refused = ("error: motd requires motd-data=1.11-1\n"
            "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
 command(add + "0/a", "installed motd-data 1.10-1\nExit 0")
@@ -45,14 +51,14 @@ command("pacman --query --upgrades --quiet motd-data motd", "motd-data\nmotd\nEx
 command("pacman -Qutq", "motd\nExit 0")
 command("pacman -Qmq", "pacman\nExit 0")
 command("ls /ram/db/db.lck", "Not found")
-command(add + "3/a", refused)
+command(update_app, refused)
 command("pacman -Qu", updates)
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
 # The shell keeps this directory busy. An rmdir failure after unlinking
 # both records must restore them before a subsequent upgrade can succeed.
 command("cd /ram/db/local/motd-data-1.10-1", "OK")
-command(add + "2/a", "error: failed to commit transaction (could not remove database entry)\nExit 1")
+command(update_data, "error: failed to commit transaction (could not remove database entry)\nExit 1")
 command("cd /ram", "OK")
 command("ls /ram/db/db.lck", "Not found")
 command("ls /ram/bin/news.txt", "Not found")
@@ -64,13 +70,18 @@ command("pacman -Qi motd-data",
         "Name           : motd-data\nVersion        : 1.10-1\n"
         "Depends On     : None\nRequired By    : motd\n\nExit 0")
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
-command(add + "2/a", "upgraded motd-data 1.11-1\nExit 0")
+command(update_data, "upgraded motd-data 1.11-1\nExit 0")
 command("pacman -Qu", "motd 1.0-1 -> 1.1-1\nExit 0")
 command("pacman -Qu motd-data", "Exit 1")
 command("linux /ram/bin/motd", "Welcome back to XilianOS, Cyrene!\nExit 0")
-command(add + "3/a", "upgraded motd 1.1-1\nExit 0")
+command(update_app, "upgraded motd 1.1-1\nExit 0")
 command("pacman -Qu", "Exit 1")
 command("pacman -Qm motd motd-data", "Exit 1")
+if args.named:
+    command(update_app, "error: already installed: motd\nExit 1")
+    command(update_data, "warning: motd-data-1.11-1 is up to date -- skipping\n"
+            " there is nothing to do\nExit 0")
+    command("ls /ram/db/db.lck", "Not found")
 command(add + "4/a", refused)
 command(add + "1/a", "error: '/ram/t34aa0001/a': duplicate target\nExit 1")
 command("pacman -Q", "motd 1.1-1\nmotd-data 1.11-1\npacman 3.5.4-1\nExit 0")
@@ -121,4 +132,7 @@ command("pacman -Qk motd-data", "motd-data: 2 total files, 0 missing files\nExit
 command("cat /ram/bin/news.txt", "The news file was installed by motd-data 1.11-1.")
 command("pacman -R --noconfirm motd-data", "removed motd-data 1.11-1\nExit 0")
 boot(kernel, tuple(cases), packets)
-print("XILIANOS PACMAN UPGRADE PASS")
+if args.named:
+    print("XILIANOS PACMAN NAMED UPGRADE PASS")
+else:
+    print("XILIANOS PACMAN UPGRADE PASS")

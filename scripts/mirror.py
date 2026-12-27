@@ -208,6 +208,23 @@ class WideView(NamedTuple):
         return (self.page not in ("Home", "Desktop", "Switcher", "Apps", "Confirm", "Output") and
                 2 <= x-self.x < 180 and 4 <= y-self.y < 17)
 
+    def task_slot(self, x, y):
+        # A W0 fixed panel still uses fixed coordinates. Only the original
+        # dock expands the selected button and moves its neighbors.
+        if self.panel:
+            if 152 <= y < 175:
+                slot, dx = divmod(x-32, 58)
+                if 0 <= slot < len(APP_KEYS) and dx < 56:
+                    return slot
+        elif 150 <= y <= 170:
+            left = 90
+            for slot, app in enumerate((*TASKS, "Shell")):
+                right = left + (68 if self.selected == app else 24)
+                if left <= x < right:
+                    return slot
+                left = right
+        return None
+
     def key(self, x, y):
         if self.page == "Output":
             if 213 <= x <= 261 and 0 <= y <= 13:
@@ -281,6 +298,9 @@ class WideView(NamedTuple):
         elif (self.page not in ("Home", "Desktop") and
               180 <= x-self.x <= 200 and 4 <= y-self.y <= 16):
             return "Escape"
+        slot = self.task_slot(x, y)
+        if slot is not None:
+            return APP_KEYS[slot]
         if self.panel:
             if self.page == "Home" and 12 <= x < 146:
                 item, dy = divmod(y-55, 17)
@@ -289,20 +309,10 @@ class WideView(NamedTuple):
             if 152 <= y < 175:
                 if 4 <= x < 28:
                     return "M" if self.page == "Home" else "Home"
-                slot, dx = divmod(x-32, 58)
-                if 0 <= slot < 4 and dx < 56:
-                    return APP_KEYS[slot]
                 if 266 <= x < 304:
                     return "F3"
                 if 306 <= x < 318:
                     return "Home" if self.page == "Home" else "SHOW"
-        elif 150 <= y <= 170:
-            left = 90
-            for app, key in (("Files", "F1"), ("Notes", "F2"), ("System", "F3"), ("Shell", "Q")):
-                right = left + (68 if self.selected == app else 24)
-                if left <= x < right:
-                    return key
-                left = right
         row, dy = divmod(y-self.y-(19 if self.maximized or self.tile else 21), 12)
         end = 153 if self.tile else 313 if self.maximized else 203
         if 7 <= x-self.x < end and 0 <= row < self.rows and dy < 11:
@@ -719,12 +729,32 @@ class Viewer:
                 self.send(f"MOVE {drop.x} {drop.y}")
 
     def wheel(self, event):
-        if self.busy or self.cycle or self.drag or not self.view:
+        if self.busy or self.cycle or self.drag or self.closing or not self.view:
             return
         # Windows may deliver the wheel to a focused widget outside the canvas.
         scale = self.picture.width() // 320
-        x = (event.x_root - self.panel.winfo_rootx()) // scale - self.view.x
-        y = (event.y_root - self.panel.winfo_rooty()) // scale - self.view.y
+        x = (event.x_root - self.panel.winfo_rootx()) // scale
+        y = (event.y_root - self.panel.winfo_rooty()) // scale
+        delta = {4: 1, 5: -1}.get(event.num, event.delta)
+        if not delta:
+            return
+        if self.view.can_cycle and self.view.page != "Switcher":
+            slot = self.view.task_slot(x, y)
+            if slot is not None:
+                # Step from the guest selection, not from the hovered button.
+                # Never visit Shell: Q would end the desktop session.
+                if (slot >= len(TASKS) or self.controls or getattr(event, "state", 0) & CTRL_SHIFT
+                        or not self.inbox.empty() or self.root.focus_displayof() is None):
+                    return
+                current = self.view.selected
+                if current in TASKS:
+                    target = TASKS.index(current) + (-1 if delta > 0 else 1)
+                else:  # Shell highlighted on Home.
+                    target = -1 if delta > 0 else 0
+                self.send(APP_KEYS[target % len(TASKS)])
+                return
+        x -= self.view.x
+        y -= self.view.y
         if self.view.page == "Output":
             if not (26 <= x < 294 and 41 <= y < 112 and self.view.output_pages > 1):
                 return
@@ -742,9 +772,7 @@ class Viewer:
                 return
         elif not (7 <= x < 203 and 21 <= y < 92 and (self.view.rows or self.view.page == "Preview")):
             return
-        delta = {4: 1, 5: -1}.get(event.num, event.delta)
-        if delta:
-            self.send("UpArrow" if delta > 0 else "DownArrow")
+        self.send("UpArrow" if delta > 0 else "DownArrow")
 
     def send(self, key):
         if self.cycle and key == "Escape":

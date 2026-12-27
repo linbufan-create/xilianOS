@@ -236,7 +236,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            (559, 561), 'printf("%s %s %s", "offline", alpm_pkg_get_name(pkg),',
            (563, 569), (576, 578),
            (702, 704), "return pm_repo_add(target) ? 1 : 0;",
-           (735, 740), (742, 757), (768, 771), (807, 810),
+           (735, 757), (768, 771), (807, 817),
            (838, 840), (873, 890),
            (928, 929), "return(sync_search(targets));", 931,
            (938, 939), "return(sync_info(targets));", (941, 944), "return(sync_list());", 946,
@@ -257,7 +257,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Ss [-q] [TERM ...]    --sync --search\n"
            "       %s -Si PACKAGE [...]      --sync --info\n", myname, myname);
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
-           "       %s -S --noconfirm PACKAGE    (offline)\n", myname, myname);
+           "       %s -S --noconfirm [--needed] PACKAGE    (offline install or upgrade)\n", myname, myname);
     printf("       %s -U --noconfirm FILE.pkg.tar\n"
            "       %s -R --noconfirm PACKAGE\n", myname, myname);
     printf("  -Q --query    local database only    -T --deptest\n"
@@ -289,12 +289,14 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
            (543, 545), 547, (549, 554),
-           (620, 621), 624,
+           (620, 621), (624, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
            (644, 653), 'const char *optstring = "QRSTUVb:hiklmoqr:stu";',
-           (655, 656), (658, 664), (673, 674), (676, 678), 680, (683, 684), (686, 688), (694, 695),
-           (709, 753), (757, 759), (763, 765), (769, 788),
+           (655, 656), (658, 664), (673, 674), (676, 678), 680, (683, 684), (686, 688), (694, 695), 705,
+           (709, 753), (757, 759), (763, 765), (769, 781),
+           # Never mix an unsupported operation/option pair into stdout.
+           r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),
            "char *target = strdup(argv[optind]);",
            "size_t count = alpm_list_count(pm_targets);",
            "if(!target) return(1);",
@@ -321,6 +323,11 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
         }
     }
     if(config->op == PM_OP_SYNC) {
+        if((config->flags & PM_TRANS_FLAG_NEEDED) &&
+                (config->op_q_list || config->op_s_search || config->op_s_info)) {
+            pm_printf(PM_LOG_ERROR, "invalid option: --needed requires an offline install or upgrade\n");
+            return(1);
+        }
         if(config->op_q_list + config->op_s_search + config->op_s_info > 1) {
             pm_printf(PM_LOG_ERROR, "invalid option: select one offline query\n");
             return(1);

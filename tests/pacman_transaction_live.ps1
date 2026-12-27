@@ -3,7 +3,9 @@
 # Use a fresh isolated -r root on an idle, already staged XilianOS session.
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
-      [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck)
+      [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
+      [switch]$ByName)
+if ($ByName -and !$Upgrade) { throw 'Use -ByName with -Upgrade.' }
 if ($SelfCheck -and ($Sync -or $Dependencies -or $Tools -or $Gzip -or $Upgrade)) {
   throw 'Use -SelfCheck on its own.'
 }
@@ -214,6 +216,8 @@ function Test-XosUpgrade {
   }
   $paths = @($ids | ForEach-Object { "/ram/t$_" })
   $install = "-U --noconfirm -r $base"
+  $updateApp = if ($ByName) { "-S --noconfirm -r $base motd" } else { "$install $($paths[3])/a" }
+  $updateData = if ($ByName) { "-S --needed --noconfirm -r $base motd-data" } else { "$install $($paths[2])/a" }
   $remove = "-R --noconfirm -r $base"
   $refused = "error: motd requires motd-data=1.11-1`r`n" +
              "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1"
@@ -243,19 +247,24 @@ function Test-XosUpgrade {
     Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nmotd-data 1.10-1 -> 1.11-1`r`nExit 0"
     Test-XosGuest $pm "-Qutq -r $base" "motd`r`nExit 0"
     Test-XosShell "ls $base/db/db.lck" @('Not found')
-    Test-XosGuest $pm "$install $($paths[3])/a" $refused
+    Test-XosGuest $pm $updateApp $refused
     Test-XosGuest $pm "-Quq -r $base" "motd`r`nmotd-data`r`nExit 0"
     Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
     Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
-    Test-XosGuest $pm "$install $($paths[2])/a" "upgraded motd-data 1.11-1`r`nExit 0"
+    Test-XosGuest $pm $updateData "upgraded motd-data 1.11-1`r`nExit 0"
     $dataVersion = '1.11-1'
     $checkData = $newData
     Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nExit 0"
     Test-XosShell "linux $base/bin/motd" @('Welcome back to XilianOS, Cyrene!', 'Exit 0')
-    Test-XosGuest $pm "$install $($paths[3])/a" "upgraded motd 1.1-1`r`nExit 0"
+    Test-XosGuest $pm $updateApp "upgraded motd 1.1-1`r`nExit 0"
     $appVersion = '1.1-1'
     $checkApp = $newApp
+    if ($ByName) {
+      Test-XosGuest $pm $updateData ("warning: motd-data-1.11-1 is up to date -- skipping`r`n" +
+                                     " there is nothing to do`r`nExit 0")
+      Test-XosGuest $pm $updateApp "error: already installed: motd`r`nExit 1"
+    }
     Test-XosGuest $pm "-Qu -r $base" "Exit 1"
     Test-XosGuest $pm "$install $($paths[4])/a" $refused
     Test-XosGuest $pm "$install $($paths[1])/a" "error: '$($paths[1])/a': duplicate target`r`nExit 1"
@@ -368,6 +377,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
   }
   if ($SelfCheck) { Write-Output 'XILIANOS LIVE PACMAN SELF CHECK PASS' }
   elseif ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
+  elseif ($ByName) { Write-Output 'XILIANOS LIVE PACMAN NAMED UPGRADE PASS' }
   elseif ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }
   else { Write-Output 'XILIANOS LIVE PACMAN DEPENDENCIES PASS' }
   return

@@ -48,11 +48,15 @@ pacman -R --noconfirm machine
 
 用 [`pacman -Qu`](docs/pacman.md#finding-offline-updates) 对比已安装版本和离线仓库中的新版本。`pacman -Qm` 列出仓库里没有同名归档的已安装包。`pacman -Qt` 列出没有其他已安装包依赖的包，手动安装的程序也会入选。可以组合使用 `-Qut`，加 `-q` 只显示名称。查询不会安装或卸载软件。
 
-[本地升级](docs/pacman.md#upgrading-a-local-package)使用 `pacman -U --noconfirm` 加同名高版本归档。客户端会先检查旧文件是否被修改、新版的依赖是否满足，以及升级会不会破坏依赖它的其他包。若写入失败，会尝试从内存恢复旧文件和数据库记录。运行 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade` 可在已准备好默认配置的空闲板卡上，用独立的临时目录验证两次升级。
+[按包名升级](docs/pacman.md#upgrading-by-name)时，将新版归档放进离线仓库，每个包名只保留一个版本。先运行 `pacman -S --needed --noconfirm motd-data`，再运行 `pacman -S --needed --noconfirm motd`。每条命令只升级指定的包，遇到同版本直接跳过，拒绝降级。新版程序如果新增依赖，需要先单独安装。实板测试用 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName`。
+
+[从归档升级](docs/pacman.md#upgrading-a-local-package)使用 `pacman -U --noconfirm` 加同名高版本归档。客户端会先检查旧文件是否被修改、新版的依赖是否满足，以及升级会不会破坏依赖它的其他包。若写入失败，会尝试从内存恢复旧文件和数据库记录。运行 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade` 可在已准备好默认配置的空闲板卡上，用独立的临时目录验证两次升级。
 
 [昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。宽屏界面借鉴 KDE Plasma 的布局，左下角可打开启动菜单，底栏有固定应用按钮和 RAMFS 状态区。串口镜像支持拖动标题栏、点击文件和滚轮翻页。阅读时按 F2 切到便笺、F3 切到系统信息，再按 F1 可回到原目录、选中行和预览页。任务栏中 Files 下方的蓝线表示可以恢复之前的阅读位置。宽屏版打开应用后，按 F4 或点击任务栏最右侧的按钮可显示桌面。再按一次即可恢复窗口位置、文件选中行和预览页。
 
 按 F5 或点击顶栏 Cyrene 打开[应用切换器](docs/desktop.md#switching-tasks)。三张卡片显示文件阅读位置、便笺状态和内存盘用量。用方向键、滚轮或 F5 切换选中项，回车确认，Esc 取消。在宽屏 USB 镜像窗口中，按住 Ctrl 并按 Tab 可依次预览卡片，配合 Shift 可反向切换。松开 Ctrl 选中，按 Esc 取消。早期宽屏内核的切换条只在电脑端镜像中显示，切回文件管理器时可能回到存储设备列表。切换到其他应用后，按 F5 再按回车可回到上一个应用。按 F6 或双击标题栏，可最大化或还原当前窗口。
+
+在宽屏 USB 镜像中，把指针移到任务栏的 Files、Notes 或 System 按钮上，向下滚动即可从当前窗口切到下一个，向上滚动可反向切换。滚轮会跳过 Shell，避免误退出桌面。文件列表和预览区域仍可正常滚动。
 
 新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。在新版宽屏 USB 镜像中拖动浮窗标题栏，靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
 

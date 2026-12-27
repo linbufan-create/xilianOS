@@ -88,7 +88,7 @@ def save_previews(switcher, files, split, apps, review, output, hardware):
                         ("Program output", "program-output.png", output)], hardware)
 
 
-def check_placement_frames(hardware, cases, frames, transitions):
+def check_viewer_frames(hardware, cases, frames, transitions, scrolls):
     # Replay the checked i386 responses and the packed frame read at each
     # prompt. No synthetic panel bytes or hard-coded window positions.
     from base64 import b64encode
@@ -98,6 +98,8 @@ def check_placement_frames(hardware, cases, frames, transitions):
     import tkinter as tk
     sys.path.insert(0, str(IMAGE.parents[1] / "scripts"))
     from mirror import Viewer
+    from mirror_host import wheel_at
+    from unittest.mock import patch
 
     keys = {"ui maximize": "F6", "ui snap left": "F7", "ui snap right": "F8"}
     window = tk.Tk()
@@ -124,9 +126,27 @@ def check_placement_frames(hardware, cases, frames, transitions):
                 viewer.key_release(event)
             if output.getvalue() != expected + "\n" or viewer.busy:
                 raise AssertionError((index, arrow, expected, output.getvalue()))
+
+        # The guest has already exercised each following command. The wheel
+        # must select it from the preceding frame, even on a split desktop.
+        tasks = {"ui files": "F1", "ui notes": "F2", "ui system": "F3"}
+        with patch.object(window, "focus_displayof", return_value=window):
+            for index, delta in scrolls:
+                draw(index)
+                expected = tasks[cases[index][0]]
+                output = StringIO()
+                with redirect_stdout(output):
+                    wheel_at(viewer, 50, 160, delta)
+                    wheel_at(viewer, 50, 160, delta)
+                    if not viewer.busy or output.getvalue() != expected + "\n":
+                        raise AssertionError((index, delta, expected, output.getvalue()))
+                    draw(index + 1)
+                    if viewer.busy or not viewer.view:
+                        raise AssertionError(f"Task selection did not resume at prompt {index+1}")
     finally:
         window.destroy()
     print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
+    print(f"XILIANOS I386 TASK WHEEL REPLAY PASS ({len(scrolls)} transitions)")
 
 
 def test(kernel, hardware=None):
@@ -214,7 +234,7 @@ def test(kernel, hardware=None):
     back = gui("ui prev", "Preview 1/2 @9,28")
     gui("ui notes", "Notes")
     gui("ui desktop", "Desktop Notes")
-    gui("ui home", "Home Notes")
+    notes_home = gui("ui home", "Home Notes")
     gui("ui files", "Volumes /ram @9,28")
     step("ui exit", "UI Shell")
     step("get", "Second page")
@@ -237,8 +257,8 @@ def test(kernel, hardware=None):
     max_files = gui("ui next", "Folder 3/9 @max")
     max_full = gui("gui", "Folder 3/9 @max")
     gui("ui notes", "Notes")
-    gui("ui maximize", "Notes @max")
-    gui("ui system", "System")
+    notes_max = gui("ui maximize", "Notes @max")
+    system = gui("ui system", "System")
     gui("ui files", "Folder 3/9 @max")
     gui("ui notes", "Notes @max")
     max_resumed = gui("ui files", "Folder 3/9 @max")
@@ -431,10 +451,14 @@ def test(kernel, hardware=None):
     print("Confirm launch SHA256", sha256(frames[review][0]).hexdigest())
     print("Program output SHA256", sha256(frames[output][0]).hexdigest())
     if hardware is not None:
-        check_placement_frames(hardware, cases, frames, [
+        check_viewer_frames(hardware, cases, frames, [
             (stale, "Down"), (floating, "Left"), (inactive, "Left"),
             (swapped, "Right"), (refocus, "Up"), (tile_restore-1, "Down"),
             (displaced, "Right"), (normal-1, "Down"),
+        ], [
+            (restored-1, -120), (back, -120), (notes_home, 120),
+            (max_full, -120), (notes_max, -120), (system, -120),
+            (max_resumed-1, 120), (split, -120), (refocus-1, 120),
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], hardware)

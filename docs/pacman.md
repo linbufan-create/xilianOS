@@ -5,7 +5,7 @@ executable. It uses the upstream query, sync, upgrade and removal frontends and
 libalpm's local database and transaction state machine. The source comes from the
 [Arch release archive](https://sources.archlinux.org/other/pacman/pacman-3.5.4.tar.gz).
 Use trusted ustar packages (raw or gzip) and a small private database.
-Install by name with `-S` from a local [offline repository](#offline-repository)
+Install or upgrade by name with `-S` from the [offline repository](#offline-repository)
 or give `-U` one archive with dependencies already installed. There is no
 network sync, signature check, xz or zstd support, or compatibility with
 current Arch repository binaries. The guest and kernel share privileges.
@@ -243,11 +243,13 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
   package name. All candidates must pass archive validation before the
   client lists or installs any of them. The guest keeps the checked
   payloads in memory. It never runs a host package manager.
-- `-S --noconfirm NAME` requests one new package. The client prefers
-  installed packages that satisfy a requirement, then follows missing
-  requirements in the directory. It rejects cycles, version conflicts
+- `-S --noconfirm NAME` selects a single target by its `.PKGINFO` name.
+  For a new package, the client prefers installed packages that satisfy
+  a requirement, then follows missing requirements in the directory.
+  It rejects cycles, version conflicts
   and duplicate file ownership before writing. Shared dependencies are
-  installed once. Use `-U` separately for upgrades.
+  installed once. For an [installed target](#upgrading-by-name), the
+  client upgrades that package alone.
 - The client acquires one local database lock for the entire install.
   It publishes success messages only after every package commits. If a
   write fails, it attempts to undo fresh installs in reverse order.
@@ -297,11 +299,45 @@ motd
 Exit 0
 ```
 
-This is a version comparison. It neither resolves a system upgrade nor
-promises that a candidate can be installed immediately. In this example
-`motd 1.1-1` needs exactly `motd-data=1.11-1`. Use `-U` on the data archive
-first. Now only `motd` appears in `-Qu`. After the program upgrade the
-query prints nothing and returns 1.
+`-Qu` compares versions. The transaction checks whether each candidate
+can be installed. In this example `motd 1.1-1` needs exactly
+`motd-data=1.11-1`. Trying to upgrade the application first fails.
+Both updates stay in the list.
+
+### Upgrading by name
+
+With the old pair installed and one newer archive per name in `/ram/repo`,
+upgrade the provider first. The commands below run at the XilianOS prompt.
+
+```text
+pacman -S --needed --noconfirm motd-data
+pacman -Qu
+pacman -S --needed --noconfirm motd
+pacman -Qu
+pacman -Qkk motd-data motd
+linux /ram/bin/motd -n
+```
+
+The first `-Qu` shows only `motd 1.0-1 -> 1.1-1`. The second prints
+nothing and exits with 1. The upgraded application reads `news.txt`
+from the data package. The client looks up the name in the validated
+directory, so the archive filename can differ from the package name.
+
+An upgrade requires all new dependencies to be installed in advance.
+Each invocation holds its own lock and commits only the named change.
+If you stop between these commands, the old application can still read
+the upgraded data. For a fresh installation `-S` can also install new
+dependencies. Neither operation replaces an installed provider implicitly.
+
+When you repeat a command with `--needed` and the versions match,
+libalpm warns that it is skipping the package and
+pacman exits with 0 after releasing the lock. This comparison uses the
+version and release only. Use [`-Qkk`](#checking-installed-files) to
+verify installed bytes and permissions. Without `--needed`, the same
+version reports `already installed` and exits with 1. Downgrades are
+always rejected. The flag is valid only for an explicit offline `-S`
+transaction. A newer package still requires the normal integrity and
+dependency checks. `-U` continues to take an explicit archive path.
 
 ### Checking local dependencies
 
@@ -344,8 +380,8 @@ or `>=`, with no spaces. Examples include `depend = libfoo` and
 compared only when both versions specify it. Use up to eight distinct
 names. Each name and version is limited to 23 bytes. Self dependencies,
 duplicate names, epochs, library sonames, virtual providers and optional
-dependencies are unsupported. Each `-U` handles one package. Only `-S`
-automatically adds missing packages from the offline directory.
+dependencies are unsupported. Each `-U` handles one package. Only a fresh
+`-S` installation adds missing packages from the offline directory.
 
 The local database stores the dependency list in `%DEPENDS%`. A mutation
 validates the installed descriptions before changing package files.
@@ -391,14 +427,20 @@ fresh RAMFS directories. It sends the client over UART for each transaction,
 so a resident query-only client can remain in place.
 
 ```powershell
+# Upgrade from the archive paths.
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
+# Repeat in another fresh tree, this time by repository name.
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName
 ```
 
 The test installs `motd 1.0-1` and `motd-data 1.10-1`. It builds an
 offline directory from copies of the newer archives, checks `-Qt`, `-Qm`,
 `-Qu` and `-Qutq` and checks for a leftover database lock. The new `motd`
 requires exactly `motd-data=1.11-1`, so upgrading the program first fails.
-Both updates remain visible after the rejection.
+Both updates remain visible after the rejection. `-ByName` uses `-S`
+for both upgrades and then repeats them, checking that only `--needed`
+accepts an equal version. The initial installs and final incompatible
+archive tests still use `-U`.
 After upgrading the data and then the program, `motd -n` reads a newly
 installed `news.txt`. The test tries an incompatible data upgrade and a
 program downgrade, checks that the installed pair still works, verifies
@@ -597,6 +639,15 @@ each installed version once before displaying any updates. This port
 adds the `old -> new` display and reuses the installed dependency graph
 for `-Qt`. No server or remote index is registered.
 
+For an installed target `-S` submits only the matched archive to
+`alpm_add_pkg` under the transaction lock. The [transaction port](../ports/pacman/trans_port.py)
+keeps libalpm's version comparison and `PM_TRANS_FLAG_NEEDED` branch
+from `add.c`. The [frontend](../ports/pacman/frontend_port.py) uses the
+upstream option parser and the empty transaction exit in `sync.c`.
+A comparison error fails the transaction before it can be treated as
+an equal version. Upgrades by name and path share the same preflight,
+snapshot, commit and rollback code.
+
 The [local query adapter](../ports/pacman/local_query.c) validates the
 full path and checks every candidate's libalpm file list against the
 stored record. It uses `alpm_find_satisfier` to compute reverse dependencies
@@ -648,6 +699,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_updates_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_named_upgrade_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
@@ -655,6 +707,7 @@ python -B tests/pacman_transaction.py
 python -B tests/pacman_tools.py
 python -B tests/pacman_deps.py
 python -B tests/pacman_upgrade.py
+python -B tests/pacman_upgrade.py --named
 python -B tests/pacman_sync.py
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
@@ -664,6 +717,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Tools -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Dependencies
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -SelfCheck
 ```
@@ -709,6 +763,11 @@ guards, malformed records and an eight-dependency, eight-file package.
 
 The [kernel upgrade test](../tests/pacman_upgrade.py) uses the resident
 client and exercises rollback with the old database directory held busy.
+Run it with `--named` to check the same failure through `-S`.
+The [named upgrade tests](../tests/pacman_named_upgrade_wsl.py) check
+changed file sets, version skips, held locks, malformed repositories,
+dependency constraints and recovery from a short write under a Linux
+file size limit.
 The pending update list must survive this rollback. The [filter tests](../tests/pacman_updates_wsl.py)
 cover locked databases, version and release ordering, dependency cycles,
 empty and damaged repositories, the eight-archive limit and output failures.
@@ -720,7 +779,7 @@ After verifying all old files and both records have been unlinked, it
 injects a short write and ENOSPC in either the last payload or the new
 database file list. It compares restored bytes, modes and link counts,
 checks that the lock is gone, then upgrades and removes the same package
-with the unmodified client.
+with the unmodified client. Both faults run through `-U` and `-S --needed`.
 
 `-SelfCheck` stages the production ELF in its own fresh RAMFS tree,
 invokes it by absolute path with `-r`, changes only that tree's config

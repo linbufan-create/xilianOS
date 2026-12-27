@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run python -B tests/pacman_upgrade_rollback.py for late i386 -U failures."""
+"""Run python -B tests/pacman_upgrade_rollback.py for late i386 -U and -S failures."""
 from contextlib import ExitStack
 from functools import partial
 from hashlib import sha256
@@ -146,6 +146,12 @@ def build(out):
 
 
 def exercise(out):
+    for operation in ("-U", "-S"):
+        exercise_upgrade(out, operation)
+    print("XILIANOS PACMAN UPGRADE ROLLBACK I386 PASS")
+
+
+def exercise_upgrade(out, operation):
     with TemporaryDirectory(dir="/tmp") as tmp:
         root = Path(tmp)
         for image in out.glob("*.elf"):
@@ -155,10 +161,17 @@ def exercise(out):
         local = root / "db/local"
         local.mkdir(parents=True)
         (root / "conf").write_text("[options]\n")
+        upgrade = out / "new.pkg.tar.gz"
+        if operation == "-S":
+            (root / "repo").mkdir()
+            (root / "repo/replacement.pkg.tar.gz").write_bytes(upgrade.read_bytes())
+            upgrade = "star-tool"
         paths = ["-r", root, "-b", root / "db", "--config", root / "conf"]
 
         def run(cmd, arg, expected, client="pacman"):
-            opts = ["--noconfirm"] if cmd in ("-U", "-R") else []
+            opts = ["--noconfirm"] if cmd in ("-S", "-U", "-R") else []
+            if cmd == "-S":
+                opts.append("--needed")
             p = subprocess.run([root / (client + ".elf"), cmd, *opts, *paths, arg],
                                cwd=root, capture_output=True, text=True, timeout=10,
                                stdin=subprocess.DEVNULL, umask=0o022)
@@ -187,13 +200,12 @@ def exercise(out):
         installed = snapshot(root)
         records = [local / "star-tool-1.2-3" / name for name in ("desc", "files")]
         payloads = [root / name for name, _, _ in OLD]
-        upgrade = out / "new.pkg.tar.gz"
         for label, suffix, diagnostic in CASES:
             with ExitStack() as stack:
                 # Keeping references alive prevents inode reuse. A zero link
                 # count proves each old file was actually removed and restored.
                 held = [stack.enter_context(path.open("rb")) for path in records + payloads]
-                err = run("-U", upgrade, "", label)
+                err = run(operation, upgrade, "", label)
                 if err.count(f"injected ENOSPC {suffix}\n") != 1 or diagnostic not in err:
                     raise AssertionError(err)
                 links = [os.fstat(f.fileno()).st_nlink for f in held]
@@ -202,10 +214,10 @@ def exercise(out):
                 if snapshot(root) != installed:
                     raise AssertionError(f"{label}: rollback changed the installed tree")
             verify("1.2-3", OLD, "base>=1")
-            print(f"rollback after ENOSPC in {suffix} OK")
+            print(f"{operation} rollback after ENOSPC in {suffix} OK")
 
         # No injection: the very same package must upgrade and uninstall cleanly.
-        run("-U", upgrade, "upgraded star-tool 2.0-1\n")
+        run(operation, upgrade, "upgraded star-tool 2.0-1\n")
         verify("2.0-1", NEW, "base>=2")
         if (root / "bin/obsolete").exists() or (local / "star-tool-1.2-3").exists():
             raise AssertionError("obsolete package entry or payload survived")
@@ -213,7 +225,6 @@ def exercise(out):
         run("-R", "base", "removed base 2.1-1\n")
         if snapshot(root) != empty:
             raise AssertionError("unwrapped upgrade/removal left changes")
-        print("XILIANOS PACMAN UPGRADE ROLLBACK I386 PASS")
 
 
 def main():

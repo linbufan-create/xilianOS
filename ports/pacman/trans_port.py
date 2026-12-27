@@ -49,10 +49,10 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (337, 337), (339, 344), (458, 474))
     select("add", (1, 30), (38, 83),
            "if(!db_local->pkgcache) RET_ERR(PM_ERR_DB_OPEN, -1);",
-           # Retain the upstream version check. This local port declines
-           # reinstallation and downgrade instead of prompting the user.
-           (84, 84), "pm_errno = 0;", (87, 87),
-           "if(pm_errno) return(-1);",
+           # Keep the upstream equal-version skip for --needed. Fail on a
+           # comparison error. This port rejects reinstalls and downgrades.
+           (84, 86), "pm_errno = 0;", (87, 87),
+           "if(pm_errno) return(-1);", (89, 94), "} }",
            "if(cmp <= 0) RET_ERR(PM_ERR_TRANS_DUP_TARGET, -1);", "}",
            (106, 110),
            # A failed later append leaves the original non-empty list intact.
