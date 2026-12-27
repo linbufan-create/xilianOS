@@ -110,6 +110,38 @@ and run each operation over UART with the terminal closed, for example
 `pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pacman.elf -Arguments "-Q"`.
 The isolated live test below exercises this route.
 
+### Installing multiple programs
+
+The `xostools` demo builds four independent static Linux i386 ELFs from
+[apps/tools](../apps/tools/). Use a session with the current client and
+without any of these paths in `/ram/bin/`. The names overlap with XPM's
+built-in tools. An existing file blocks the whole installation.
+
+```powershell
+python -B scripts/pacman_demo.py --tools
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_tools_gzip.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+In the board shell, use absolute paths to launch each program through
+the Linux loader. The XPM database remains independent.
+
+```text
+pacman -U --noconfirm /ram/local.pkg.tar.gz
+pacman -Ql xostools
+pacman -Qk xostools
+linux /ram/bin/echo Tang Nano 20K
+linux /ram/bin/id
+linux /ram/bin/uname -m
+linux /ram/bin/wc -c /ram/local.pkg.tar.gz
+pacman -R --noconfirm xostools
+```
+
+The file list is sorted by path regardless of tar order. Expect four files
+and no missing members before removal. The `wc` result should match the
+size of `build/xostools-1.0-1-i386.pkg.tar.gz` in bytes. Removing the package
+leaves the transferred archive in place.
+
 ### Supported format and safeguards
 
 - The [archive reader](../ports/pacman/archive_port.c) accepts POSIX ustar
@@ -117,9 +149,10 @@ The isolated live test below exercises this route.
   must fit in 128 KiB. The client checks the header, optional header CRC,
   end of the DEFLATE stream, expanded size and CRC32. It rejects trailing
   data and concatenated gzip members. CRC32 does not prove authenticity.
-- Include one `.PKGINFO` up to 2048 bytes, an
-  optional `bin/` directory and one nonempty `bin/NAME` regular file up to
-  64 KiB, with mode 0755 or 0644. Use `pkgname = machine`, `pkgver = 1.0-1`
+- Include one `.PKGINFO` up to 2048 bytes, an optional `bin/` directory
+  and one to eight distinct, nonempty `bin/NAME` regular files with modes
+  0755 or 0644. The combined payload limit is 64 KiB. An optional `size`
+  field must equal the total payload bytes. Use `pkgname = machine`, `pkgver = 1.0-1`
   and `arch = i386` or `arch = any`. Names start with an ASCII letter or
   digit and can also contain `_`, `.`, `+` and `-`. The version has one
   hyphen before a numeric release. Name and version are each limited to
@@ -132,12 +165,18 @@ The isolated live test below exercises this route.
 - For transactions, the root must already contain `bin/` and `db/local/`.
   On the board use `/ram/` or a private subdirectory of it. The WSL tests
   use private `/tmp/` trees. The client creates `db/db.lck` exclusively.
-  It verifies the new records and rolls back newly created files on failure.
-  Removal checks both records, the file list, ownership conflicts, payload
-  size, mode and an FNV-1a change detector stored in `%XOSFILE%`. This check
-  cannot authenticate packages. Foreign, edited or ambiguous records block
-  removal. An incomplete rollback reports `transaction aborted`. Preserve
-  the tree for inspection if that happens. There is no crash journal.
+  It checks every destination before writing, reads each new file back,
+  then verifies the database records. On failure it rolls back only files
+  created during this transaction.
+- Before removal, the client snapshots all members and checks both database
+  records, ownership conflicts, sizes, modes and FNV-1a change detectors.
+  Single-file packages retain their original `%XOSFILE%` record. For a
+  multi-file package `%XOSFILES%` also binds each record to its path.
+  These checks cannot authenticate packages. If deleting a later file
+  fails, the client tries to recreate earlier files and both database
+  records. Recreated files can have different inode numbers and timestamps.
+  An incomplete rollback reports `transaction aborted`. Preserve the tree
+  for inspection if that happens. There is no crash journal.
 
 ## Query semantics
 
@@ -215,23 +254,29 @@ verified records. The host never runs an installation on behalf of the FPGA.
 
 Use WSL Ubuntu with i386 support and Python 3 for the Linux comparison.
 The offline kernel tests require Unicorn and a full `build/XilianOS.bin`.
+Run the [port build commands](#reproduce-the-port) first to produce the
+client, bootstrap and query fixture.
 
 ```powershell
 python -B scripts/pacman_demo.py
+python -B scripts/pacman_demo.py --tools
 python -B scripts/pacman_demo.py --archive build/machine-1.0-1-i386.pkg.tar
 python -B tests/prepare_tinf.py -v
 python -B tests/pacman_archive.py
+python -B tests/pacman_rollback.py
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_dbops_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
 python -B tests/pacman_transaction.py
+python -B tests/pacman_tools.py
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Gzip
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Tools -Gzip
 ```
 
 The `-Resident` check uses the shell command and absolute ELF path with
@@ -254,6 +299,16 @@ installed uname program, removal and empty directories. It restores
 the starting view. The [kernel test](../tests/pacman_transaction.py) also
 exercises the resident command, metadata allocation failure, a busy database
 directory, corrupt gzip data and a modified payload. Neither test updates boot media.
+
+`-Tools` uses the four-file package. The live test runs every installed
+program and compares the archive length with the output of the new `wc`.
+The [kernel bundle test](../tests/pacman_tools.py) additionally exhausts
+RAMFS nodes at two different installation steps, tests XPM coexistence
+and checks refusal to remove modified or missing members. The separate
+[WSL rollback test](../tests/pacman_rollback.py) relinks an isolated client
+with a test-only unlink fault on the third payload. Held file descriptors
+confirm which files disappeared. The test compares restored contents and
+permissions and uses the regular client to remove the recovered package.
 
 ## Version comparison utility
 

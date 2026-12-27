@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Trusted POSIX ustar, optionally in one gzip member. Validate the complete stream before
-// returning a single in-memory payload. A tar checksum covers headers, not data.
+// returning in-memory payloads. A tar checksum covers headers, not data.
 #include "archive_port.h"
 #include <fcntl.h>
 #include <stdlib.h>
@@ -46,11 +46,11 @@ static char *trim(char *s) {
   return s;
 }
 
-static int metadata(char *text, unsigned size, struct pm_archive *out) {
+static int metadata(char *text, unsigned size, struct pm_archive *out, unsigned *declared) {
   // Only ignore descriptive fields from makepkg 3.5.4. Reject dependency,
   // conflict, replacement, backup and unknown semantics rather than losing them.
   static const char *const optional[] = {
-    "pkgbase", "pkgdesc", "url", "builddate", "packager", "size", "license", "makepkgopt", NULL
+    "pkgbase", "pkgdesc", "url", "builddate", "packager", "license", "makepkgopt", NULL
   };
   for (unsigned i = 0; i < size; ++i)
     if ((unsigned char)text[i] < 32 && text[i] != '\n' && text[i] != '\t') return -1;
@@ -78,6 +78,15 @@ static int metadata(char *text, unsigned size, struct pm_archive *out) {
     } else if (!strcmp(key, "arch")) {
       if (arch || (strcmp(value, "i386") && strcmp(value, "any"))) return -1;
       arch = 1;
+    } else if (!strcmp(key, "size")) {
+      // Zero denotes an absent field. A nonempty payload cannot declare zero.
+      if (*declared) return -1;
+      for (; *value; ++value) {
+        if (*value < '0' || *value > '9') return -1;
+        *declared = *declared * 10 + (*value - '0');
+        if (*declared > sizeof out->data) return -1;
+      }
+      if (!*declared) return -1;
     } else {
       unsigned i = 0;
       while (optional[i] && strcmp(key, optional[i])) ++i;
@@ -134,9 +143,35 @@ static int exact(int fd, void *data, unsigned size) {
   return 0;
 }
 
+static int add_file(struct pm_archive *out, unsigned *total, const char *name,
+                    unsigned mode, const unsigned char *data, unsigned size) {
+  if (out->count == PM_MAX_FILES || !size || size > sizeof out->data - *total ||
+      (mode != 0755 && mode != 0644) || strlen(name) >= sizeof out->entries[0].file ||
+      strncmp(name, "bin/", 4) || !pm_valid_name(name + 4) || !strcmp(name, "bin/pacman"))
+    return -1;
+
+  // Sort the small index as we go, leaving the larger file bytes in place.
+  unsigned i = 0;
+  while (i < out->count && strcmp(out->entries[i].file, name) < 0) ++i;
+  struct pm_entry *entry = &out->entries[i];
+  if (i < out->count) {
+    if (!strcmp(entry->file, name)) return -1;
+    memmove(entry + 1, entry, (out->count - i) * sizeof *entry);
+  }
+  strcpy(entry->file, name);
+  entry->size = size;
+  entry->mode = mode;
+  entry->offset = *total;
+  memcpy(out->data + *total, data, size);
+  *total += size;
+  ++out->count;
+  return 0;
+}
+
 static int unpack(const unsigned char *tar, unsigned left, struct pm_archive *out) {
   if (!left || left > MAX_ARCHIVE || (left & (BLOCK-1))) return -1;
   int directory = 0;
+  unsigned total = 0, declared = 0;
   while (left >= BLOCK) {
     struct header h;
     memcpy(&h, tar, BLOCK);
@@ -144,8 +179,8 @@ static int unpack(const unsigned char *tar, unsigned left, struct pm_archive *ou
     left -= BLOCK;
     if (zeros(&h, BLOCK)) {
       // Require at least one more zero block and no trailing data.
-      if (!left || !*out->name || !*out->file || !zeros(tar, left)) return -1;
-      return 0;
+      if (!left || !*out->name || !out->count || !zeros(tar, left)) return -1;
+      return declared && declared != total ? -1 : 0;
     }
     unsigned size, mode;
     if (check(&h, &size, &mode) || size > left) return -1;
@@ -159,16 +194,8 @@ static int unpack(const unsigned char *tar, unsigned left, struct pm_archive *ou
       char text[MAX_METADATA + 1];
       if (*out->name || size > MAX_METADATA) return -1;
       memcpy(text, tar, size);
-      if (metadata(text, size, out)) return -1;
-    } else {
-      if (*out->file || size > sizeof out->data || (mode != 0755 && mode != 0644) ||
-          strlen(h.name) >= sizeof out->file || strncmp(h.name, "bin/", 4) ||
-          !pm_valid_name(h.name + 4)) return -1;
-      strcpy(out->file, h.name);
-      out->size = size;
-      out->mode = mode;
-      memcpy(out->data, tar, size);
-    }
+      if (metadata(text, size, out, &declared)) return -1;
+    } else if (add_file(out, &total, h.name, mode, tar, size)) return -1;
     // left is a multiple of BLOCK, so size rounded up still fits.
     unsigned pad = (BLOCK - (size % BLOCK)) % BLOCK;
     if (!zeros(tar + size, pad)) return -1;
@@ -196,7 +223,8 @@ static int decode(const unsigned char *raw, unsigned n, struct pm_archive *out) 
 
 int pm_read_archive(const char *path, struct pm_archive *out) {
   if (!path || !out) return -1;
-  out->name[0] = out->version[0] = out->file[0] = 0;
+  out->name[0] = out->version[0] = 0;
+  out->count = 0;
   struct stat st;
   if (lstat(path, &st) || !S_ISREG(st.st_mode)) return -1;
   int fd = open(path, O_RDONLY);

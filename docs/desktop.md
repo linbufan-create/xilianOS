@@ -45,6 +45,7 @@ and accepts the shell commands below.
 | F1 | `ui files` | Resume Files from Notes or System, or show Storage |
 | F2 / F3 | `ui notes` / `ui system` | Switch directly to Notes or System |
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
+| F5 | `ui switch` | Open the wide task switcher or advance to the next card |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
@@ -110,6 +111,38 @@ for Files, with the corresponding name for Notes or System. Row clicks,
 drag commands, refresh and navigation keys cannot change the hidden view.
 Tab restores the window in text mode. Selecting a different app switches
 tasks directly. F4 leaves the launcher, TUI and smaller GUI unchanged.
+
+### Switching tasks
+
+Press **F5** or click the **Cyrene** label in the top bar to choose Files,
+Notes or System. The host keeps its usual Alt+Tab shortcut. The pink border
+shows which card Enter will open. A mint square marks the current app. The
+cards report the file view or preview page, whether a note is present and
+the RAMFS space in use.
+
+![Cyrene task switcher rendered by the i386 kernel under Unicorn](display/task-switcher.png)
+
+This preview comes from the compiled kernel running under Unicorn. The
+USB mirror renders the packed pixels with the Xilian-32 RTL palette.
+The three cards represent views of the same single-task desktop.
+
+From an app, the switcher highlights the previous app when available.
+For example, open a file, press E to take a note, then press F5 and Enter
+to resume the file. Repeat F5 and Enter to see the note again. From Home,
+the initial selection follows the launcher. The Shell favorite maps to Files
+because opening the shell ends the desktop session.
+
+Use the arrows, WASD, another F5 or the mouse wheel over the cards to move
+the border. Press Enter or click a card to switch. Escape or **Esc Cancel**
+returns to the exact prior view, including Show Desktop. Row clicks, drag
+commands, refresh and F4 cannot change a window behind the switcher.
+
+In line mode, use `ui switch`, `ui prev` or `ui next`, then `ui open` to
+confirm or `ui back` to cancel. A status such as `UI GUI Switcher Notes [HD]`
+identifies the selection. The switcher requires the updated kernel and HD
+graphics. TUI and the smaller GUI retain their normal navigation.
+
+### Navigating windows
 
 Home and the butterfly open the launcher and end the saved view. From Home,
 the butterfly opens the interface selector. Click a launcher entry to open
@@ -216,13 +249,22 @@ pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/desktop_i386.py build/XilianOS.bin
 ```
 
+To export the task switcher image with the same dimensions as the USB viewer,
+supply the path of the hardware checkout. This optional step uses Python
+with Tk and saves a new PNG in a private directory under `build/`.
+
+```powershell
+python -B tests/desktop_i386.py build/XilianOS.bin --preview C:/Tools/x86_cpu_from_scratch
+```
+
 This test replays the kernel's wide output port writes into a packed
 320x180 frame and takes a snapshot at each shell prompt. It compares an
 incremental row selection with a full redraw and switches between Notes,
 System and a moved two-page preview. It checks that Show Desktop leaves
 the same landscape behind different apps, ignores stale clicks and restores
-the original window pixel for pixel. The model covers software-visible port
-behavior only.
+the original window pixel for pixel. Switcher tests check focus wraparound,
+partial updates of the two changed cards, cancellation and previous-app
+recall. The model covers software-visible port behavior only.
 
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual
 video RAM. RTL replay checks pixel generation up to the scanout. Verifying

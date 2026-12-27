@@ -116,7 +116,8 @@ static void folder(void) {
 
 static void workspace(void) {
   d.page = d.resume = HOME;
-  d.hidden = 0;
+  d.switching = d.hidden = 0;
+  d.previous = UI_TASKS;
   d.message = 0;
 }
 
@@ -155,6 +156,7 @@ static void move(int forward) {
 
 static void leave(void) {
   if (!active) return;
+  d.switching = 0;
   active = 0;
   console_overlay(0);
   console_resume();
@@ -174,7 +176,8 @@ static void notes(void) {
 // wrapped text and scroll position, so restore those from the cached bytes.
 // Direct task switches never reopen the file or keep a descriptor alive.
 static void activate(unsigned app) {
-  d.hidden = 0;
+  if (d.page != HOME && d.page != CHOOSE && d.home != app) d.previous = d.home;
+  d.switching = d.hidden = 0;
   if (app && (d.page == BROWSE || d.page == PREVIEW)) {
     d.resume = d.page;
     d.resume_scroll = d.scroll;
@@ -198,6 +201,14 @@ static void activate(unsigned app) {
   } else leave();
 }
 
+// Returning to the foreground app through the switcher must not reset Files.
+// A direct F1 from visible Files still goes back to the volume list.
+static void select_task(unsigned app) {
+  if ((d.switching || d.hidden) && d.page != HOME && d.home == app)
+    d.switching = d.hidden = 0;
+  else activate(app);
+}
+
 static void open_selection(void) {
   if (d.page == CHOOSE) {
     if (d.choice == 2) leave();
@@ -219,9 +230,9 @@ int ui_active(void) { return active; }
 static void status(void) {
   static const char *const pages[] = {"Home", "Volumes", "Folder", "Preview", "Notes", "System"};
   if (!active) { con_puts("UI Shell\r\n"); return; }
-  if (d.hidden) {
-    con_puts("UI GUI Desktop ");
-    con_puts(ui_apps[d.home]);
+  if (d.switching || d.hidden) {
+    con_puts(d.switching ? "UI GUI Switcher " : "UI GUI Desktop ");
+    con_puts(ui_apps[d.switching ? d.focus : d.home]);
     con_puts(" [HD]\r\n");
     return;
   }
@@ -270,7 +281,7 @@ static void begin(char *note) {
   if (active) return;
   d.note = note;
   d.home = d.volume = d.graphical = 0;
-  for (unsigned i = 0; i < 3; ++i) {
+  for (unsigned i = 0; i < UI_TASKS; ++i) {
     d.windows[i].x = UI_WIN_X;
     d.windows[i].y = UI_WIN_Y;
   }
@@ -323,14 +334,30 @@ static int coordinate(const char **p, unsigned limit, unsigned *value) {
   return 1;
 }
 
-static int wide_app(void) {
-  return active && d.graphical && d.page != HOME && d.page != CHOOSE && video_wide_showing();
+static int wide_desktop(void) {
+  return active && d.graphical && d.page != CHOOSE && video_wide_showing();
+}
+
+// Only focus changes while browsing the switcher. Cancel can redraw the
+// exact previous view, including Show Desktop, without holding a second frame.
+static void switch_task(int forward) {
+  if (!wide_desktop()) return;
+  if (d.switching) {
+    unsigned old = d.focus;
+    d.focus = cycle(old, UI_TASKS, forward);
+    if (ui_wide_move(&d, old)) return;
+  } else {
+    d.switching = 1;
+    if (d.page == HOME) d.focus = d.home < UI_TASKS ? d.home : 0;
+    else d.focus = d.previous < UI_TASKS ? d.previous : cycle(d.home, UI_TASKS, 1);
+  }
+  draw();
 }
 
 // No state changes for malformed input, hidden rows or actions arriving
 // outside a visible HD window. Row numbers are relative to the drawn page.
 static int window_action(const char *a) {
-  if (d.hidden || !wide_app()) return 0;
+  if (d.switching || d.hidden || d.page == HOME || !wide_desktop()) return 0;
   if (*a == 'm') {
     unsigned x, y;
     if (a[4] != ' ') return 0;
@@ -372,10 +399,15 @@ int ui_command(const char *line, char *note) {
   const char *a = line + 2;
   while (*a == ' ') ++a;
   if (same(a, "status")) { status(); return 1; }
+  if (same(a, "switch") || (d.switching && (same(a,"next") || same(a,"prev")))) {
+    switch_task(*a != 'p');
+    status();
+    return 1;
+  }
   // Show Desktop hides the window without entering the launcher or changing
   // its selection. The hidden view has no live rows or scroll targets.
   if (same(a, "desktop")) {
-    if (wide_app()) {
+    if (!d.switching && d.page != HOME && wide_desktop()) {
       d.hidden = !d.hidden;
       draw();
     }
@@ -401,16 +433,17 @@ int ui_command(const char *line, char *note) {
     begin(note);
     if (d.page == CHOOSE) { d.page = HOME; d.graphical = 0; }
     d.graphical = same(a, "toggle") ? !d.graphical : *a == 'g';
-    if (!d.graphical) d.hidden = 0;
+    if (!d.graphical) d.switching = d.hidden = 0;
   } else if (same(a, "files") || same(a, "notes") || same(a, "system")) {
     begin(note);
-    unsigned app = *a == 'f' ? 0 : *a == 'n' ? 1 : 2;
-    if (d.hidden && d.home == app) d.hidden = 0;
-    else activate(app);
+    select_task(*a == 'f' ? 0 : *a == 'n' ? 1 : 2);
   } else if (same(a, "home")) {
     begin(note);
     workspace();
   } else if (!active) { con_puts("Start with ui\r\n"); return 1; }
+  else if (d.switching && same(a,"back")) d.switching = 0;
+  else if (d.switching && same(a,"open")) select_task(d.focus);
+  else if (d.switching && same(a,"refresh")) { status(); return 1; }
   else if (d.hidden && (same(a,"open") || same(a,"back"))) d.hidden = 0;
   else if (d.hidden && (same(a,"prev") || same(a,"next") || same(a,"refresh"))) {
     status();
@@ -435,7 +468,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

@@ -90,6 +90,7 @@ static void graphics(void) {
   for (unsigned i = 0; i < 4; ++i) compare_move("ui next",1);
   key("ui open");
   ignored("ui desktop");
+  ignored("ui switch");
   ignored("ui move 0 14");
   ignored("ui row 3");
   for (unsigned i = 0; i < 3; ++i) compare_move("ui prev",1);
@@ -242,6 +243,7 @@ static void wide_windows(void) {
   assert(!memcmp(files,wide_frame,sizeof files));
   key("ui toggle");
   ignored("ui desktop");
+  ignored("ui switch");
   ignored("ui row 3");
   ignored("ui move 5 17");
   check(30,6,"Storage");
@@ -282,6 +284,7 @@ static void wide_windows(void) {
   assert(serial_bytes - before == strlen("UI GUI Volumes /ram [HD]\r\n"));
   key("ui exit");
   ignored("ui desktop");
+  ignored("ui switch");
   ignored("ui row 1");
   ignored("ui move 1 16");
   key("gui");
@@ -311,6 +314,41 @@ static void show_desktop(unsigned app, const char *restore) {
   assert(video_wide_showing() && !memcmp(saved,wide_frame,sizeof saved));
 }
 
+// Traverse all three cards. Switching focus must not change the taskbar,
+// the preview or any of the window coordinates underneath the switcher.
+static void picker(unsigned focus, unsigned current) {
+  static uint8_t saved[sizeof wide_frame], cycle[sizeof wide_frame];
+  memcpy(saved,wide_frame,sizeof saved);
+  key("ui switch");
+  assert(video_wide_showing());
+  assert(!memcmp(saved+146*160,wide_frame+146*160,34*160));
+  memcpy(cycle,wide_frame,sizeof cycle);
+  ignored("ui move 42 23");
+  ignored("ui row 1");
+  ignored("ui refresh");
+  ignored("ui desktop");
+  ignored("ui status");
+  ignored("ui dump");
+  for (unsigned step = 0; step < 3; ++step) {
+    for (unsigned i = 0; i < 3; ++i) {
+      unsigned x = 53 + 73*i;
+      assert(color_at(wide_frame,x+4,57) == (i == focus ? 7 : 3));
+      assert((color_at(wide_frame,x+58,65) == 11) == (i == current));
+    }
+    unsigned before = video_bytes;
+    key(step == 0 ? "ui switch" : "ui next");
+    assert(video_bytes > before && video_bytes - before < 3600);
+    focus = (focus+1)%3;
+    uint8_t partial[sizeof wide_frame];
+    memcpy(partial,wide_frame,sizeof partial);
+    key("gui");
+    assert(!memcmp(partial,wide_frame,sizeof partial));
+  }
+  assert(!memcmp(cycle,wide_frame,sizeof cycle));
+  key("ui back");
+  assert(!memcmp(saved,wide_frame,sizeof saved));
+}
+
 static void switch_tasks(void) {
   static uint8_t saved[sizeof wide_frame];
   file("/ram/pages.txt","Page one\n2\n3\n4\n5\n6\n7\nPage two\n9");
@@ -327,18 +365,33 @@ static void switch_tasks(void) {
   show_desktop(0,"ui desktop");
   show_desktop(0,"ui files");
   memcpy(saved,wide_frame,sizeof saved);
+  picker(2,0);
+  key("ui switch");
+  key("ui next");
+  key("ui open");
+  assert(!memcmp(saved,wide_frame,sizeof saved));
   key("ui desktop");
+  picker(2,0);
   key("ui note Page two needs review");
+  picker(0,1);
   check_panel(1,0);
   show_desktop(1,"ui open");
   assert(color_at(wide_frame,60,173) == 12);
   key("ui desktop");
   key("ui system");
+  picker(1,2);
   check_panel(2,0);
   show_desktop(2,"ui system");
   assert(color_at(wide_frame,60,173) == 12);
   key("ui notes");
   key("ui files");
+  assert(!memcmp(saved,wide_frame,sizeof saved));
+  // Fast switching twice remembers the two apps, even with a moved preview.
+  key("ui switch");
+  key("ui open");
+  check_panel(1,0);
+  key("ui switch");
+  key("ui open");
   assert(!memcmp(saved,wide_frame,sizeof saved));
   key("ui prev");
   key("tui");
@@ -363,6 +416,7 @@ static void switch_tasks(void) {
     key("ui notes");
     assert(color_at(wide_frame,60,173) == 12);
     key("ui desktop");
+    key("ui switch");
     key(reset[i]);
     key("tui");
     key("ui files");
@@ -378,6 +432,7 @@ static void wide_graphics(const char *dir) {
   ui_boot(note);
   assert(video_wide() && !video_showing());
   check(4,6,"CHOOSE A VIEW");
+  ignored("ui switch");
   key("2");
   assert(video_bytes == sizeof wide_frame);
   wide_save(dir,"home");
@@ -390,9 +445,11 @@ static void wide_graphics(const char *dir) {
                                   strlen("END 00000000\r\n"));
   assert(video_bytes == sizeof wide_frame && video_wide_showing());
   check_panel(0,1);
+  picker(0,3);
   for (unsigned i = 0; i < 4; ++i) {
     wide_move("ui next",1);
     check_panel((i+1)%4,1);
+    if (i == 2) picker(0,3);  // Shell is deliberately absent from the cards.
   }
   key("ui open");
   check_panel(0,0);

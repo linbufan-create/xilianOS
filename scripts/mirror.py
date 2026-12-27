@@ -89,7 +89,7 @@ KEYS = {
     "Return": "Enter", "KP_Enter": "Enter", "space": "Spacebar", "Escape": "Escape",
     "BackSpace": "Backspace", "Tab": "Tab", "Home": "Home",
     "KP_1": "1", "KP_2": "2", "KP_3": "3",
-    "F1": "F1", "F2": "F2", "F3": "F3", "F4": "F4",
+    "F1": "F1", "F2": "F2", "F3": "F3", "F4": "F4", "F5": "F5",
 }
 
 
@@ -110,9 +110,9 @@ class WideView(NamedTuple):
 
     @classmethod
     def parse(cls, status, ram=None):
-        hidden = re.fullmatch(r"UI GUI Desktop (Files|Notes|System) \[HD\]", status)
-        if hidden:
-            return cls("Desktop", hidden[1], 0, 0, 0, True)
+        overlay = re.fullmatch(r"UI GUI (Desktop|Switcher) (Files|Notes|System) \[HD\]", status)
+        if overlay:
+            return cls(overlay[1], overlay[2], 0, 0, 0, True)
         match = re.fullmatch(
             r"UI GUI (Home (Files|Notes|System|Shell)|Volumes /(?:ram|sd|dev)|"
             r"(?:Folder|Preview) ([0-9]{1,3})/([0-9]{1,3})|Notes|System)"
@@ -138,7 +138,7 @@ class WideView(NamedTuple):
         return cls(page, selected, x, y, rows, fixed)
 
     def title_bar(self, x, y):
-        return (self.page not in ("Home", "Desktop") and
+        return (self.page not in ("Home", "Desktop", "Switcher") and
                 2 <= x-self.x < 180 and 4 <= y-self.y < 17)
 
     def key(self, x, y):
@@ -146,6 +146,23 @@ class WideView(NamedTuple):
             return "Tab"
         if self.page == "Desktop" and 142 <= x < 202 and 0 <= y <= 13:
             return "F4"
+        if self.panel and 142 <= x < 178 and 0 <= y <= 13:
+            return "F5"
+        if self.page == "Switcher":
+            if 57 <= y < 107:
+                slot, dx = divmod(x-53, 73)
+                if 0 <= slot < 3 and dx < 68:
+                    return APP_KEYS[slot]
+            if 212 <= x < 272 and 40 <= y < 55:
+                return "Escape"
+            if 110 <= y < 124:
+                if 55 <= x < 97:
+                    return "F5"
+                if 111 <= x < 129:
+                    return "LeftArrow" if x < 120 else "RightArrow"
+                if 193 <= x < 265:
+                    return "Enter"
+            return None  # No clicks on obscured rows or the taskbar.
         if (self.page not in ("Home", "Desktop") and
                 180 <= x-self.x <= 200 and 4 <= y-self.y <= 16):
             return "Escape"
@@ -308,7 +325,10 @@ class Viewer:
         scale = self.picture.width() // 320
         x = (event.x_root - self.panel.winfo_rootx()) // scale - self.view.x
         y = (event.y_root - self.panel.winfo_rooty()) // scale - self.view.y
-        if not (7 <= x < 203 and 21 <= y < 92 and (self.view.rows or self.view.page == "Preview")):
+        if self.view.page == "Switcher":
+            if not (53 <= x < 267 and 57 <= y < 107):
+                return
+        elif not (7 <= x < 203 and 21 <= y < 92 and (self.view.rows or self.view.page == "Preview")):
             return
         delta = {4: 1, 5: -1}.get(event.num, event.delta)
         if delta:

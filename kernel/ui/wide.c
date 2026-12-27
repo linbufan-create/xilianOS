@@ -250,6 +250,52 @@ static void launcher(const struct desktop *d) {
   text(82,129,JADE,"Enter Open",10);
 }
 
+// The mirror maps card and control bounds in logical pixels.
+enum { CARD_X = 53, CARD_Y = 57, CARD_W = 68, CARD_H = 50, CARD_STEP = 73 };
+
+static void task_card(const struct desktop *d, unsigned i) {
+  int x = CARD_X + i*CARD_STEP;
+  int focus = d->focus == i;
+  panel(x,CARD_Y,CARD_W,CARD_H,focus ? PINK : HILL);
+  panel(x+2,CARD_Y+2,CARD_W-4,CARD_H-4,focus ? HILL : RIM);
+  char shortcut[] = {'F', (char)('1'+i), 0};
+  text(x+6,63,focus ? PINK : ICE,shortcut,2);
+  if (d->page != HOME && d->home == i) box(x+57,64,5,4,JADE);
+  app_icon(x+27,64,i);
+  text(x+(i == 2 ? 16 : 19),81,SNOW,ui_apps[i],6);
+  char number[11];
+  if (!i) {
+    enum ui_page page = d->resume != HOME ? d->resume : d->page;
+    if (page == PREVIEW) {
+      unsigned scroll = d->resume == PREVIEW ? d->resume_scroll : d->scroll;
+      ui_number(number,scroll/UI_LINES+1);
+      text(x+13,94,ICE,"Page",4);
+      text(x+43,94,ICE,number,3);
+    } else text(x+13,94,ICE,page == BROWSE ? "Folder" : "Storage",7);
+  } else if (i == 1) {
+    text(x+10,94,ICE,*d->note ? "RAM note" : "No notes",8);
+  } else {
+    unsigned used = ram_used_kib();
+    int digits = used >= 100 ? 3 : used >= 10 ? 2 : 1;
+    ui_number(number,used);
+    text(x+22-3*digits,94,ICE,number,3);
+    text(x+28+3*digits,94,ICE,"KiB",3);
+  }
+}
+
+static void switcher(const struct desktop *d) {
+  panel(44,38,238,92,DARK);
+  panel(41,35,238,92,HILL);
+  panel(42,36,236,90,PANEL);
+  butterfly(58,42,PINK,CORAL);
+  text(74,44,SNOW,"Switch task",11);
+  text(212,44,PINK,"Esc Cancel",10);
+  for (unsigned i = 0; i < UI_TASKS; ++i) task_card(d,i);
+  text(55,113,ICE,"F5 Next",7);
+  text(111,113,ICE,"< > Move",8);
+  text(193,113,JADE,"Enter Select",12);
+}
+
 static int row_y(const struct desktop *d, unsigned i) {
   return d->windows[d->home].y + 21 + 12*(i%UI_ROWS);
 }
@@ -338,7 +384,13 @@ static void flush(int x, int y, int w, int h) {
 }
 
 int ui_wide_move(const struct desktop *d, unsigned old) {
-  if (d->page == HOME) {
+  if (d->switching) {
+    for (unsigned pass = 0; pass < 2; ++pass) {
+      unsigned i = pass ? d->focus : old;
+      task_card(d,i);
+      flush(CARD_X+i*CARD_STEP,CARD_Y,CARD_W,CARD_H);
+    }
+  } else if (d->page == HOME) {
     // Repaint only the two changing slots in both the menu and panel.
     for (unsigned pass = 0; pass < 2; ++pass) {
       unsigned i = pass ? d->home : old;
@@ -366,13 +418,15 @@ int ui_wide(const struct desktop *d) {
   box(0,0,WIDTH,14,DARK);
   star(9,7,PINK);
   text(18,4,SNOW,"XilianOS",8);
-  text(78,4,ICE,d->page == HOME || d->hidden ? "Desktop" : ui_apps[d->home],7);
-  if (d->hidden) text(142,4,JADE,"F4 Restore",10);
+  text(78,4,ICE,d->switching ? "Tasks" :
+       d->page == HOME || d->hidden ? "Desktop" : ui_apps[d->home],7);
+  if (d->hidden && !d->switching) text(142,4,JADE,"F4 Restore",10);
   else text(142,4,PINK,"Cyrene",6);
   text(213,4,PAPER,"Tab  TUI",8);
   text(274,4,JADE,"1080p",5);
   star(310,7,JADE);
-  if (d->page == HOME) launcher(d);
+  if (d->switching) switcher(d);
+  else if (d->page == HOME) launcher(d);
   else if (!d->hidden) window(d);
   taskbar(d);
   tn20_out(CONTROL,2);

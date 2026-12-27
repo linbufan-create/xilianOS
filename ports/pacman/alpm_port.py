@@ -79,6 +79,16 @@ db_error:
     scan = replace_once(scan, "if(access(pkgpath, F_OK))", "if(!pkgpath || access(pkgpath, F_OK))")
     scan = replace_once(scan, 'snprintf(path, PATH_MAX, "%sfiles", pkgpath);',
                         'if((unsigned)snprintf(path, PATH_MAX, "%sfiles", pkgpath) >= PATH_MAX) goto error;')
+    # 3.5.4 returns the original head on allocation failure. A shortened
+    # ownership list could otherwise hide a conflict on a later path.
+    for field in ("files", "backup"):
+        dest = f"info->{field}"
+        append = f"{dest} = alpm_list_add({dest}, linedup);"
+        scan = replace_once(scan, append, append + f"""
+                    if(!{dest} || alpm_list_last({dest})->data != linedup) {{
+                        free(linedup);
+                        goto error;
+                    }}""")
     # A genuinely empty list is valid. Unknown nonempty records outside the
     # two supported sections and I/O errors must not silently return success.
     scan = replace_once(scan, "\t\t\t}\n\t\t}\n\t\tfclose(fp);\n\t\tfp = NULL;",

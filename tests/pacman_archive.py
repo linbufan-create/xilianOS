@@ -25,14 +25,29 @@ int main(int argc, char **argv) {
       if (printf("invalid\n") < 0) return 1;
       continue;
     }
-    if (printf("%s %s %s %u %u\n", result.name, result.version, result.file,
-               result.mode, result.size) < 0) return 1;
-    unsigned iout = 0;
-    while (iout < result.size) {
-      int n = write(1, result.data + iout, result.size - iout);
-      if (n <= 0) return 1;
-      iout += n;
+    if (!result.count || result.count > PM_MAX_FILES) return 1;
+    unsigned total = 0, end = 0;
+    for (unsigned j = 0; j < result.count; ++j) {
+      const struct pm_entry *file = &result.entries[j];
+      if (!file->size || file->offset >= sizeof result.data ||
+          file->size > sizeof result.data - file->offset) return 1;
+      unsigned limit = file->offset + file->size;
+      for (unsigned k = 0; k < j; ++k) {
+        const struct pm_entry *other = &result.entries[k];
+        if (other->offset < limit && file->offset < other->offset + other->size) return 1;
+      }
+      total += file->size;
+      if (limit > end) end = limit;
+      if (printf("%s %s %s %u %u\n", result.name, result.version, file->file,
+                 file->mode, file->size) < 0) return 1;
+      unsigned iout = 0;
+      while (iout < file->size) {
+        int n = write(1, result.data + file->offset + iout, file->size - iout);
+        if (n <= 0) return 1;
+        iout += n;
+      }
     }
+    if (end != total) return 1; // No holes in the shared payload buffer.
   }
   return 0;
 }
@@ -151,6 +166,42 @@ def gzip_cases(base, valid, invalid):
     yield "gzip reused decoder", dynamic, valid
 
 
+def multi_cases(invalid):
+    def expected(files):
+        return b"".join(f"star-tool 1.2-3 {name} {mode} {len(data)}\n".encode() + data
+                        for name, data, mode in sorted(files))
+
+    def sized(value):
+        return ".PKGINFO", INFO + f"size = {value}\n".encode()
+
+    # Mixed modes, shared prefixes, non-aligned lengths and binary bytes make
+    # any failure to keep filename, byte range and mode together observable.
+    mixed = [("bin/z", b"xyz", 0o755), ("bin/A2", b"\0a", 0o644),
+             ("bin/A", b"\xff", 0o755), ("bin/a", b"abcdef", 0o644)]
+    pair = [("bin/two", b"x" * 512, 0o755), ("bin/one", b"y" * 513, 0o644)]
+    yield "two at block boundary", package(sized(1025), *pair), expected(pair)
+    yield "different files", package(META, *mixed), expected(mixed)
+    yield "size last", package(DIR, *mixed, sized(12)), expected(mixed)
+    yield "size first", package(sized(12), *reversed(mixed)), expected(mixed)
+    yield "size between", package(mixed[0], sized(12), *mixed[1:]), expected(mixed)
+    maximum = [(f"bin/{i}", bytes([i]) * 8192, 0o755) for i in range(8, 0, -1)]
+    yield "max files and bytes", package(sized(65536), *maximum), expected(maximum)
+    yield "too many files", package(META, *mixed, *maximum[:4], FILE), invalid
+    yield "aggregate overflow", package(META, ("bin/big", b"x" * 65529), FILE), invalid
+    yield "duplicate across files", package(META, *mixed, ("bin/A2", b"other")), invalid
+    yield "empty file", package(META, ("bin/zero", b"")), invalid
+    yield "reserved file", package(META, ("bin/pacman", b"other")), invalid
+    for name, data, mode, kind in (
+            ("bin/../x", b"x", 0o755, tarfile.REGTYPE),
+            ("bin/pacman", b"x", 0o755, tarfile.REGTYPE),
+            ("bin/empty", b"", 0o755, tarfile.REGTYPE),
+            ("bin/unsafe", b"x", 0o4755, tarfile.REGTYPE),
+            ("bin/link", b"", 0o755, tarfile.SYMTYPE)):
+        yield "unsafe second " + name, package(META, FILE, (name, data, mode, kind)), invalid
+    for size in ("", "0", "-12", "+12", "12x", "11", "13", "65537", "4294967308", "12\nsize = 12"):
+        yield "invalid size " + size, package(sized(size), *mixed), invalid
+
+
 def cases():
     base = package(META, FILE)
     valid = b"star-tool 1.2-3 bin/star 493 8\npayload\0"
@@ -201,6 +252,10 @@ def cases():
     yield "truncated", base[:1536], invalid
     yield "reuse", base, valid
     yield from gzip_cases(base, valid, invalid)
+    for case, raw, expected in multi_cases(invalid):
+        yield case, raw, expected
+        yield "gzip " + case, member(raw), expected
+    yield "back to one file", base, valid
 
 
 def main():
@@ -216,11 +271,12 @@ def main():
             checks.append((case, expected))
         cmd = ["wsl.exe", "-d", "Ubuntu", "--cd", out, "--exec"] if os.name == "nt" else []
         result = subprocess.check_output([*cmd, "./" + image.name, *files], cwd=out)
+        pos = 0
         for case, expected in checks:
-            if not result.startswith(expected):
-                raise AssertionError(f"{case!r}: unexpected output {result[:48]!r}")
-            result = result[len(expected):]
-        if result:
+            if not result.startswith(expected, pos):
+                raise AssertionError(f"{case!r}: unexpected output {result[pos:pos+48]!r}")
+            pos += len(expected)
+        if pos != len(result):
             raise AssertionError("unexpected trailing output")
         print(f"XILIANOS PACMAN USTAR I386 PASS ({len(files)} cases)")
 

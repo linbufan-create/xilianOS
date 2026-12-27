@@ -26,8 +26,9 @@ def extend(src: Path, text: str) -> str:
             upstream(720, 721).replace("_alpm_local_db_prepare", "pm_db_write"),
             upstream(723, 724), upstream(746, 747), upstream(749, 749),
             port("""int created_desc = 0, created_files = 0;
+struct pm_db_records records;
 pmdbinfrq_t inforeq = INFRQ_DESC | INFRQ_FILES;
-pkgpath = pm_db_path(db, info);
+pkgpath = pm_db_path(db, info, &records);
 if(!pkgpath) return(-1);"""),
             upstream(733, 735), port("free(pkgpath); return(-1); }")]
 
@@ -36,14 +37,12 @@ if(!pkgpath) return(-1);"""),
         opening = upstream(start, end).replace('fopen(path, "w")', 'pm_db_create(path)')
         unit += [opening, port(f"created_{stem} = 1;"), upstream(*records)]
         if stem == "desc":
-            # Check that the original payload is still present before removal.
-            unit += [port(r'fprintf(fp, "%%XOSFILE%%\n%u %u %u\n\n", '
-                          'pm_payload_size(), pm_payload_mode(), pm_payload_sum());')]
+            unit += [port("fputs(records.desc + records.marker, fp);")]
         unit += [port("""retval = pm_db_finish(fp);
 if(retval) goto cleanup;
 }""")]
 
-    unit += [port("""retval = pm_db_checked(pkgpath, info, 0);
+    unit += [port("""retval = pm_db_checked(pkgpath, &records, 0);
 cleanup:
 if(retval) {
     if(created_files) {
@@ -58,8 +57,9 @@ if(retval) {
 }"""), upstream(902, 902), upstream(908, 909),
              upstream(911, 921).replace("_alpm_local_db_remove", "pm_db_remove"),
              # Do not use upstream recursive deletion on the guest filesystem.
-             port("""pkgpath = pm_db_path(db, info);
+             port("""struct pm_db_records records;
+pkgpath = pm_db_path(db, info, &records);
 if(!pkgpath) return(-1);
-ret = pm_db_checked(pkgpath, info, 1);"""),
+ret = pm_db_checked(pkgpath, &records, 1);"""),
              upstream(925, 925), upstream(929, 930)]
     return "".join(unit)

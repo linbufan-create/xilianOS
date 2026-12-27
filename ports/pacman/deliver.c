@@ -96,10 +96,12 @@ int tool_main(int argc, char **argv) {
       return error("Fixture refused\n", 1);
     }
     out("Archive ready\n");
-#ifdef PAYLOAD_OFFSET
+#ifdef VERIFY_FILES
   } else if (equal(argv[1], "check")) {
-    suffix("/bin/machine");
-    if (!check(path, archive + PAYLOAD_OFFSET, PAYLOAD_SIZE)) return 1;
+    for (unsigned i = 0; i < sizeof expected / sizeof *expected; ++i) {
+      suffix(expected[i].path);
+      if (!check(path, archive + expected[i].offset, expected[i].size)) return 1;
+    }
     out("Payload verified\n");
 #endif
   } else if (equal(argv[1], "clean")) {

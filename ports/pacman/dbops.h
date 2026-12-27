@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <alpm.h>
+#include "archive_port.h"
 
-// The transaction supplies these from the archive at install time and from
-// a fresh read of the payload at removal time. This is a change detector,
-// not a signature. Only use trusted, local single-file packages.
-unsigned pm_payload_size(void);
-unsigned pm_payload_mode(void);
-unsigned pm_payload_sum(void);
+// The transaction supplies the archive at install time and a fresh read of
+// each file at removal time. Its checksum detects changes, not authenticity.
+const struct pm_archive *pm_payload(void);
+unsigned pm_payload_sum(unsigned index);
 
 enum { PM_DB_INCOMPLETE = -2 };
 int pm_db_write(pmdb_t *db, pmpkg_t *pkg);
@@ -15,7 +14,6 @@ int pm_db_remove(pmdb_t *db, pmpkg_t *pkg);
 
 #ifdef XOS_LOCAL_DB_IMPL
 // Included at the end of the ported libalpm/be_local.c translation unit.
-#include "archive_port.h"
 #include "../../libc/internal.h"
 #include <fcntl.h>
 
@@ -37,17 +35,70 @@ static int pm_db_parents(const char *base) {
   return 0;
 }
 
-static char *pm_db_path(pmdb_t *db, pmpkg_t *info) {
+// Worst case: 23-byte package name and version, plus eight records of
+// 5 size digits, 3 mode digits, 10 checksum digits and a 31-byte path.
+struct pm_db_records {
+  char desc[128 + 64 * PM_MAX_FILES], files[16 + 32 * PM_MAX_FILES];
+  unsigned marker;
+};
+
+// Compute the expected bytes once, including each file's change detector.
+// The upstream writers produce NAME, VERSION and FILES independently.
+static int pm_db_format(pmpkg_t *info, struct pm_db_records *r) {
+  const struct pm_archive *a = pm_payload();
+  if (!a || !a->count || a->count > PM_MAX_FILES) return -1;
+  unsigned d = snprintf(r->desc, sizeof r->desc, "%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n",
+                        info->name, info->version);
+  if (d >= sizeof r->desc) return -1;
+  r->marker = d;
+  unsigned n = snprintf(r->desc + d, sizeof r->desc - d, "%s\n",
+                        a->count == 1 ? "%XOSFILE%" : "%XOSFILES%");
+  if (n >= sizeof r->desc - d) return -1;
+  d += n;
+  unsigned f = snprintf(r->files, sizeof r->files, "%%FILES%%\n");
+  if (f >= sizeof r->files) return -1;
+  alpm_list_t *node = info->files;
+  unsigned total = 0;
+  for (unsigned i = 0; i < a->count; ++i, node = node->next) {
+    const struct pm_entry *e = a->entries + i;
+    if (!node || !node->data) return -1;
+    const char *file = node->data;
+    size_t len = strlen(file);
+    if (len >= sizeof e->file || memcmp(e->file, file, len + 1) ||
+        strncmp(file, "bin/", 4) || !pm_valid_name(file+4) || !strcmp(file, "bin/pacman") ||
+        (i && strcmp(a->entries[i-1].file, file) >= 0) ||
+        (e->mode != 0644 && e->mode != 0755) || !e->size ||
+        e->size > sizeof a->data - total || e->offset > sizeof a->data - e->size) return -1;
+    // Archive order and lexical order can differ. Each checked slice must
+    // be disjoint even if neighboring entries belong to different offsets.
+    for (unsigned j = 0; j < i; ++j) {
+      const struct pm_entry *other = a->entries + j;
+      if (e->offset < other->offset + other->size &&
+          other->offset < e->offset + e->size) return -1;
+    }
+    total += e->size;
+    // Keep single-file records byte-compatible with the first transaction port.
+    n = snprintf(r->desc + d, sizeof r->desc - d, "%u %u %u%s%s\n",
+                 e->size, e->mode, pm_payload_sum(i),
+                 a->count == 1 ? "" : " ", a->count == 1 ? "" : file);
+    if (n >= sizeof r->desc - d) return -1;
+    d += n;
+    n = snprintf(r->files + f, sizeof r->files - f, "%s\n", file);
+    if (n >= sizeof r->files - f) return -1;
+    f += n;
+  }
+  if (node || d + 2 > sizeof r->desc || f + 2 > sizeof r->files) return -1;
+  strcpy(r->desc + d, "\n");
+  strcpy(r->files + f, "\n");
+  return 0;
+}
+
+static char *pm_db_path(pmdb_t *db, pmpkg_t *info, struct pm_db_records *r) {
   if (!db || !db->is_local || strcmp(db->treename, "local") ||
-      !info || !info->name || !info->version || !info->files ||
-      info->files->next || info->backup || !info->files->data) return NULL;
-  const char *file = info->files->data;
-  if (strlen(info->name) >= 24 || strlen(info->version) >= 24 ||
-      strlen(file) >= 32 || strncmp(file, "bin/", 4) ||
+      !info || !info->name || !info->version || info->backup ||
+      strlen(info->name) >= 24 || strlen(info->version) >= 24 ||
       !pm_valid_name(info->name) || !pm_valid_version(info->version) ||
-      !pm_valid_name(file+4) ||
-      (pm_payload_mode() != 0755 && pm_payload_mode() != 0644) ||
-      pm_payload_size() > 65536 || pm_db_parents(_alpm_db_path(db))) return NULL;
+      pm_db_parents(_alpm_db_path(db)) || pm_db_format(info, r)) return NULL;
   char *path = get_pkgpath(db, info);
   if (path && strlen(path) + sizeof "files" > PATH_MAX) {
     free(path);
@@ -76,14 +127,18 @@ static int pm_db_finish(FILE *fp) {
 
 static int pm_db_contents(const char *path, const char *expected) {
   struct stat st;
-  char bytes[192];
+  char bytes[128];
   unsigned n = strlen(expected);
-  if (n >= sizeof bytes || lstat(path, &st) || !S_ISREG(st.st_mode) ||
-      st.st_nlink != 1 || st.st_size != n) return -1;
+  if (lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size != n) return -1;
   int fd = open(path, O_RDONLY);
   if (fd < 0) return -1;
-  int ok = read(fd, bytes, sizeof bytes) == (int)n && !memcmp(bytes, expected, n);
-  return close(fd) || !ok ? -1 : 0;
+  unsigned done = 0;
+  while (done < n) {
+    int got = read(fd, bytes, sizeof bytes);
+    if (got <= 0 || (unsigned)got > n - done || memcmp(bytes, expected + done, got)) break;
+    done += got;
+  }
+  return close(fd) || done != n ? -1 : 0;
 }
 
 static int pm_db_entries(char *pkgpath) {
@@ -129,27 +184,21 @@ static int pm_db_restore(const char *path, const char *text) {
 
 // Preflight the whole record, including the payload fingerprint, before
 // either unlink. No recursive deletion and no untrusted filenames as paths.
-static int pm_db_checked(char *pkgpath, pmpkg_t *info, int remove) {
-  char desc[PATH_MAX], files[PATH_MAX], metadata[192], list[64];
+static int pm_db_checked(char *pkgpath, const struct pm_db_records *r, int remove) {
+  char desc[PATH_MAX], files[PATH_MAX];
   if (pm_db_entries(pkgpath)) return -1;
   snprintf(desc, sizeof desc, "%sdesc", pkgpath);
   snprintf(files, sizeof files, "%sfiles", pkgpath);
-  if ((unsigned)snprintf(metadata, sizeof metadata,
-      "%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n%%XOSFILE%%\n%u %u %u\n\n",
-      info->name, info->version, pm_payload_size(), pm_payload_mode(),
-      pm_payload_sum()) >= sizeof metadata ||
-      (unsigned)snprintf(list, sizeof list, "%%FILES%%\n%s\n\n",
-      (char *)info->files->data) >= sizeof list ||
-      pm_db_contents(desc, metadata) || pm_db_contents(files, list)) return -1;
+  if (pm_db_contents(desc, r->desc) || pm_db_contents(files, r->files)) return -1;
   if (!remove) return 0;
   if (unlink(files)) return -1;
   if (unlink(desc)) {
-    return pm_db_restore(files, list) ? PM_DB_INCOMPLETE : -1;
+    return pm_db_restore(files, r->files) ? PM_DB_INCOMPLETE : -1;
   }
   if (rmdir(pkgpath)) {
     // In particular, the shell can have the package directory as its cwd.
-    int lost = pm_db_restore(desc, metadata);
-    if (pm_db_restore(files, list)) lost = PM_DB_INCOMPLETE;
+    int lost = pm_db_restore(desc, r->desc);
+    if (pm_db_restore(files, r->files)) lost = PM_DB_INCOMPLETE;
     return lost ? PM_DB_INCOMPLETE : -1;
   }
   return 0;

@@ -17,7 +17,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在板端输入 `pacman -Q` 查看包名和版本，`pacman -Qq` 只列名称，`pacman -Ql pacman` 列出文件。桌面 System 页面显示可执行文件是否就绪。本地包数据库与 XPM 分开。每次内核重启后需重新装入。已有 `/ram/db`、`/ram/pm.conf` 或 `/ram/bin/pacman` 时，初始化程序会拒绝覆盖。
 
-[本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包只含一份 `.PKGINFO` 和一个最多 64 KiB 的普通文件。暂不支持依赖解析、升级、签名验证或软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
+[本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 64 KiB。暂不支持依赖解析、升级、签名验证或软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
 
 ```
 python -B scripts/pacman_demo.py
@@ -37,7 +37,11 @@ linux /ram/bin/machine -m
 pacman -R --noconfirm machine
 ```
 
+[多文件安装示例](docs/pacman.md#installing-multiple-programs)将 `echo`、`id`、`uname` 和 `wc` 四个静态 Linux i386 程序打成一个 `xostools` 包。在未安装同名工具的会话中，使用 `python -B scripts/pacman_demo.py --tools` 构建，再用 `build/pm_tools_gzip.elf` 传输。板端执行 `pacman -U --noconfirm /ram/local.pkg.tar.gz` 安装，`pacman -Qk xostools` 检查文件，`linux /ram/bin/uname -m` 运行其中一个程序。`pacman -R --noconfirm xostools` 卸载前会核对全部文件的路径、大小、权限和内容校验值。任何一个被修改，都将阻止整包卸载。
+
 [昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。宽屏界面借鉴 KDE Plasma 的布局，左下角可打开启动菜单，底栏有固定应用按钮和 RAMFS 状态区。串口镜像支持拖动标题栏、点击文件和滚轮翻页。阅读时按 F2 切到便笺、F3 切到系统信息，再按 F1 可回到原目录、选中行和预览页。任务栏中 Files 下方的蓝线表示可以恢复之前的阅读位置。宽屏版打开应用后，按 F4 或点击任务栏最右侧的按钮可显示桌面。再按一次即可恢复窗口位置、文件选中行和预览页。
+
+按 F5 或点击顶栏 Cyrene 打开[应用切换器](docs/desktop.md#switching-tasks)。三张卡片显示文件阅读位置、便笺状态和内存盘用量。用方向键、滚轮或 F5 切换选中项，回车确认，Esc 取消。切换到其他应用后，按 F5 再按回车可回到上一个应用。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 

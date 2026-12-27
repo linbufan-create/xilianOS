@@ -4,6 +4,7 @@
 #define XOS_UI_H
 #include "../vfs.h"
 enum ui_page { HOME, VOLUMES, BROWSE, PREVIEW, NOTES, SYSTEM, CHOOSE };
+enum { UI_TASKS = 3 };  // Files, Notes and System. Shell ends the session.
 enum { UI_ENTRIES = 64, UI_ROWS = 6, UI_WIDTH = 23, UI_LINES = 7, UI_NOTE = 64 };
 // The 209x110 window has a three-pixel shadow between the top bar and dock.
 enum { UI_WIN_X = 21, UI_WIN_Y = 24, UI_MAX_X = 320-212, UI_MIN_Y = 14, UI_MAX_Y = 146-113 };
@@ -16,8 +17,9 @@ struct desktop {
   unsigned resume_scroll;
   const char *resume_message;
   unsigned choice, graphical, hidden;
+  unsigned switching, focus, previous;  // previous == UI_TASKS until a direct switch.
   unsigned home, volume, index, count, scroll, lines, cropped;
-  struct ui_origin windows[3];  // Files (including preview), Notes, System.
+  struct ui_origin windows[UI_TASKS];
   char path[272];
   struct xos_dirent files[UI_ENTRIES];
   unsigned sizes[UI_ENTRIES];

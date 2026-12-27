@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Package the Linux uname probe and build a one-shot archive transport guest."""
+"""Package the Linux uname probe or a set of i386 tools for UART transfer."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -23,24 +23,28 @@ def guest(source, output):
         raise ValueError(f"unsupported compact instruction in {output}")
 
 
-def package(data):
-    info = (f"pkgname = machine\npkgver = 1.0-1\narch = i386\nsize = {len(data)}\n"
-            "pkgdesc = Query the Linux uname system call\nlicense = GPL3\n").encode()
+def package(name, description, files):
+    total = sum(map(len, files.values()))
+    info = (f"pkgname = {name}\npkgver = 1.0-1\narch = i386\nsize = {total}\n"
+            f"pkgdesc = {description}\nlicense = GPL3\n").encode()
     output = BytesIO()
     with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-        for name, content, mode in [(".PKGINFO", info, 0o644), ("bin/machine", data, 0o755)]:
-            entry = tarfile.TarInfo(name)
-            entry.mode, entry.size = mode, len(content)
+        for path, content in [(".PKGINFO", info), *files.items()]:
+            entry = tarfile.TarInfo(path)
+            entry.mode, entry.size = 0o644 if path == ".PKGINFO" else 0o755, len(content)
             tar.addfile(entry, BytesIO(content))
     output.seek(0)
+    offsets = []
     with tarfile.open(fileobj=output, mode="r:") as tar:
-        item = tar.getmember("bin/machine")
-        if tar.extractfile(item).read() != data:
-            raise ValueError("payload mismatch")
-        return output.getvalue(), item.offset_data
+        for path, content in files.items():
+            item = tar.getmember(path)
+            if tar.extractfile(item).read() != content:
+                raise ValueError(f"payload mismatch for {path}")
+            offsets.append((path, item.offset_data, len(content)))
+    return output.getvalue(), offsets
 
 
-def transport(work, carrier, blob, *, fixture=False, offset=None, size=None):
+def transport(carrier, blob, *, fixture=False, offsets=None):
     # External packages stay opaque to the host. The i386 client checks them.
     source = carrier.with_suffix(".c")
     with source.open("x", encoding="ascii", newline="\n") as stream:
@@ -48,8 +52,13 @@ def transport(work, carrier, blob, *, fixture=False, offset=None, size=None):
             stream.write("#define DEMO_ROOT 1\n")
         if blob.startswith(b"\x1f\x8b"):
             stream.write("#define GZIP_PACKAGE 1\n")
-        if offset is not None:
-            stream.write(f"#define PAYLOAD_OFFSET {offset}\n#define PAYLOAD_SIZE {size}\n")
+        if offsets:
+            stream.write("#define VERIFY_FILES 1\n")
+            stream.write("static const struct { const char *path; unsigned offset, size; } "
+                         "expected[] = {\n")
+            for path, offset, size in offsets:
+                stream.write(f'  {{"/{path}", {offset}, {size}}},\n')
+            stream.write("};\n")
         stream.write("static const unsigned char archive[] = {\n")
         for i in range(0, len(blob), 32):
             stream.write(",".join(str(b) for b in blob[i:i+32]) + ",\n")
@@ -66,7 +75,9 @@ def publish(item):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", type=Path, help="wrap a local .pkg.tar or .pkg.tar.gz for put")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--tools", action="store_true", help="bundle echo, id, uname and wc")
+    group.add_argument("--archive", type=Path, help="wrap a local .pkg.tar or .pkg.tar.gz for put")
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="obj_pmdemo_", dir=BUILD))
@@ -78,27 +89,44 @@ def main():
         if not blob or len(blob) > 131072 or (len(blob) % 512 and not blob.startswith(b"\x1f\x8b")):
             parser.error("expected tar or gzip data up to 128 KiB")
         carrier = work / "pm_transfer.elf"
-        transport(work, carrier, blob)
+        transport(carrier, blob)
         publish(carrier)
         return
-    payload, carrier = work / "machine.elf", work / "pm_deliver.elf"
-    guest(ROOT / "apps/tools/uname.c", payload)
-    data = payload.read_bytes()
-    blob, offset = package(data)
-    archive = work / "machine-1.0-1-i386.pkg.tar"
+    # Deliberately put the multi-file archive in a different order from
+    # libalpm's file list so the test exercises non-monotonic payload offsets.
+    if args.tools:
+        name, stem = "xostools", "pm_tools"
+        description = "Small Linux i386 command line utilities"
+        programs = ("wc", "id", "uname", "echo")
+    else:
+        name, stem = "machine", "pm_deliver"
+        description = "Query the Linux uname system call"
+        programs = ("uname",)
+    files = {}
+    for item in programs:
+        filename = item if args.tools else name
+        payload = work / (filename + ".elf")
+        guest(ROOT / "apps/tools" / (item + ".c"), payload)
+        files["bin/" + filename] = payload.read_bytes()
+    blob, offsets = package(name, description, files)
+    archive = work / (name + "-1.0-1-i386.pkg.tar")
     archive.write_bytes(blob)
-    transport(work, carrier, blob, fixture=True, offset=offset, size=len(data))
+    carrier = work / (stem + ".elf")
+    transport(carrier, blob, fixture=True, offsets=offsets)
     codec = zlib.compressobj(level=9, wbits=31)
     packed = codec.compress(blob) + codec.flush()
     compressed = work / (archive.name + ".gz")
     compressed.write_bytes(packed)
     # Only gzip bytes are carried to the target. The plain carrier is a
     # separate verifier that is sent after installation has finished.
-    gz_guest = work / "pm_deliver_gzip.elf"
-    transport(work, gz_guest, packed, fixture=True)
-    if data in gz_guest.read_bytes() or zlib.decompress(packed, 31) != blob:
+    gz_guest = work / (stem + "_gzip.elf")
+    transport(gz_guest, packed, fixture=True)
+    image = gz_guest.read_bytes()
+    if any(data in image for data in files.values()) or zlib.decompress(packed, 31) != blob:
         raise ValueError("invalid compressed package fixture")
-    for item in payload, archive, carrier, compressed, gz_guest:
+    if not args.tools:
+        publish(payload)
+    for item in archive, carrier, compressed, gz_guest:
         publish(item)
 
 

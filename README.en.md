@@ -14,9 +14,9 @@ programs into RAMFS. Try `xpm -Ss`, `xpm -S uname` and `uname -a`.
 Installed commands last for the current kernel session.
 
 The [pacman port](docs/pacman.md) runs Arch's pacman 3.5.4 frontend and
-libalpm as a static Linux i386 ELF. It can install, query and remove trusted,
-single-file packages in RAMFS. On the full kernel, use an idle serial port
-to stage the executable and its database once per fresh session.
+libalpm as a static Linux i386 ELF. Each trusted RAMFS package can contain
+one to eight files under `bin/`, up to 64 KiB combined. On the full kernel,
+use an idle serial port to stage the client and database once per session.
 
 ```powershell
 pwsh -NoProfile -File scripts/stage_pacman.ps1 -Port COM4
@@ -32,6 +32,12 @@ Run `pacman -Qk machine` before removal to check for missing files. The
 database is separate from XPM. There is no repository sync, signature
 verification or support for current Arch Linux binary packages.
 
+To install four Linux programs in one transaction, build the
+[xostools example](docs/pacman.md#installing-multiple-programs) with
+`python -B scripts/pacman_demo.py --tools`. The client checks every path
+before creating files. `pacman -R --noconfirm xostools` checks all four
+installed files before removing any of them.
+
 The [Cyrene desktop](docs/desktop.md) lets you choose an 80x30 text interface,
 a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#wide-desktop)
 fills the screen with a 320x180 indexed desktop. The Plasma-inspired layout
@@ -44,6 +50,8 @@ F1 to return to the same folder, row and preview page. A blue line under
 Files marks a view you can resume from the panel. On the wide desktop,
 press F4 or click the far-right panel button to show the desktop. Repeat
 to restore the window at its previous position and reading page.
+Press F5 or click Cyrene to [switch between applications](docs/desktop.md#switching-tasks).
+Use the arrows or mouse wheel to select a card, Enter to switch or Esc to cancel.
 In the wide USB viewer, drag a title bar, click a file or scroll the preview.
 For a board already running the desktop, run the following in an interactive
 PowerShell terminal to see C2 video RAM or the wide desktop's drawing buffer on the computer.

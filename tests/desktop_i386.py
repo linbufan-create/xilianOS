@@ -4,9 +4,11 @@
 This is a functional model of the wide port writes, without VGA timing,
 FPGA execution, text-cell sampling, or physical HDMI output.
 """
+import argparse
 from hashlib import sha256
 from pathlib import Path
 import sys
+import tempfile
 from boot_i386 import IMAGE, boot
 
 
@@ -56,7 +58,26 @@ class Wide:
         self.count = 0
 
 
-def test(kernel):
+def save_preview(pixels, hardware):
+    # Use the same palette and pixel scaling as the USB mirror. Keep Tk
+    # optional so headless runs can always perform the frame comparisons.
+    import tkinter as tk
+    sys.path.insert(0, str(IMAGE.parents[1] / "scripts"))
+    from mirror import Scanout
+    frame = Scanout(hardware).render("W", pixels)
+    directory = Path(tempfile.mkdtemp(prefix="desktop_", dir=IMAGE.parent))
+    path = directory / "task-switcher.png"
+    window = tk.Tk()
+    window.withdraw()
+    try:
+        photo = tk.PhotoImage(master=window, data=frame, format="PPM")
+        photo.write(str(path), format="png")
+    finally:
+        window.destroy()
+    print("Task switcher preview", path)
+
+
+def test(kernel, hardware=None):
     video = Wide()
     cases = []
     visible = {}
@@ -77,6 +98,12 @@ def test(kernel):
         step("append /ram/book " + letter*44, "OK")
     home = gui("gui", "Home Files")
     no_window = gui("ui desktop", "Home Files")
+    home_cards = gui("ui switch", "Switcher Files")
+    wrap_left = gui("ui prev", "Switcher System")
+    wrap_right = gui("ui next", "Switcher Files")
+    cycle = gui("ui switch", "Switcher Notes")
+    full_cycle = gui("gui", "Switcher Notes")
+    cancel_home = gui("ui back", "Home Files")
     gui("ui files", "Volumes /ram")
     gui("ui prev", "Volumes /dev")
     gui("ui open", "Folder 1/2")
@@ -85,6 +112,8 @@ def test(kernel):
     unchanged = [gui(cmd, "Desktop Files") for cmd in
                  ("ui next", "ui row 1", "ui move 0 14", "ui refresh", "ui status")]
     show_folder = gui("ui desktop", "Folder 2/2")
+    gui("ui switch", "Switcher Notes")
+    cancel_folder = gui("ui back", "Folder 2/2")
     gui("ui system", "System")
     restored_folder = gui("ui files", "Folder 2/2")
     gui("ui back", "Volumes /dev")
@@ -94,8 +123,18 @@ def test(kernel):
     first = gui("ui open", "Preview 1/2 @9,28")
     second = gui("ui next", "Preview 2/2 @9,28")
     hide_preview = gui("ui desktop", "Desktop Files")
+    gui("ui switch", "Switcher System")
+    cancel_hidden = gui("ui back", "Desktop Files")
     show_preview = gui("ui files", "Preview 2/2 @9,28")
+    gui("ui switch", "Switcher System")
+    same_app = gui("ui files", "Preview 2/2 @9,28")
     note = gui("ui note Second page", "Notes")
+    cards = gui("ui switch", "Switcher Files")
+    blocked = [gui(cmd, "Switcher Files") for cmd in
+               ("ui move 0 14", "ui row 1", "ui desktop", "ui refresh")]
+    recall_preview = gui("ui open", "Preview 2/2 @9,28")
+    gui("ui switch", "Switcher Notes")
+    recall_note = gui("ui open", "Notes")
     hide_note = gui("ui desktop", "Desktop Notes")
     show_note = gui("ui back", "Notes")
     gui("ui desktop", "Desktop Notes")
@@ -121,9 +160,18 @@ def test(kernel):
             raise AssertionError(f"Unexpected visibility at prompt {i}")
     if not 0 < frames[folder][1] < 28800 or frames[restored_folder][1] != 28800:
         raise AssertionError("Expected a partial redraw followed by a full restoration")
-    if any(frames[i][1] for i in [no_window, *unchanged]):
+    if any(frames[i][1] for i in [no_window, *unchanged, *blocked]):
         raise AssertionError("An ignored command repainted the desktop")
+    if any(not 0 < frames[i][1] < 3600 for i in (wrap_left, wrap_right, cycle)):
+        raise AssertionError("Task focus should repaint just two cards")
+    if frames[full_cycle][1] != 28800 or frames[cards][0][57*160+30] != 0x77:
+        raise AssertionError("Missing full redraw or focus border")
+    if len({frames[i][0] for i in (home_cards, wrap_left, cycle)}) != 3:
+        raise AssertionError("The three task selections must be distinct")
     for a, b in [(home, no_window), (folder, restored_folder), (first, back), (second, restored),
+                 (home_cards, wrap_right), (cycle, full_cycle), (home, cancel_home),
+                 (folder, cancel_folder), (hide_preview, cancel_hidden), (second, same_app),
+                 (second, recall_preview), (note, recall_note), *[(cards, i) for i in blocked],
                  (folder, show_folder), (second, show_preview), (note, show_note),
                  (hide_folder, hide_preview), *[(hide_folder, i) for i in unchanged]]:
         if frames[a][0] != frames[b][0]:
@@ -140,8 +188,16 @@ def test(kernel):
         raise AssertionError("Missing Files resume marker")
     print("Home SHA256", sha256(frames[home][0]).hexdigest())
     print("Show Desktop SHA256", sha256(frames[hide_preview][0]).hexdigest())
+    print("Task switcher SHA256", sha256(frames[cards][0]).hexdigest())
+    if hardware is not None:
+        save_preview(frames[cards][0], hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 
 if __name__ == "__main__":
-    test((Path(sys.argv[1]) if len(sys.argv) > 1 else IMAGE).read_bytes())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel", type=Path, nargs="?", default=IMAGE)
+    parser.add_argument("--preview", type=Path, metavar="XILIAN32",
+                        help="use this hardware checkout and Tk to save the switcher frame")
+    args = parser.parse_args()
+    test(args.kernel.read_bytes(), args.preview)

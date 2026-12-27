@@ -15,9 +15,9 @@ from mirror import Viewer, key_name, simpledialog, wide_key
 
 
 def check_actions(viewer, desktop, legacy):
-    for key in ("F1", "F2", "F3", "F4"):
+    for key in ("F1", "F2", "F3", "F4", "F5"):
         assert key_name(key) == key
-    assert key_name("F5") is None
+    assert key_name("F6") is None
     for page, edges in (
         ("Home Files", (90, 158, 182, 206, 230)),
         ("Home Notes", (90, 114, 182, 206, 230)),
@@ -86,6 +86,8 @@ def check_panel(viewer):
     assert wide_key(app, 12, 55, ram) is None
     assert wide_key(app, 145, 55, ram) == "ROW 1"
     assert wide_key(home, 11, 55, ram) is None and wide_key(home, 146, 55, ram) is None
+    assert wide_key(home, 142, 0, ram) == wide_key(app, 177, 13, ram) == "F5"
+    assert wide_key(home, 141, 0, ram) is None and wide_key(app, 178, 13, ram) is None
 
     # Exercise actual frame decoding and avoid multiple actions per readback.
     line = "W " + b64encode(ram).decode("ascii") + " "
@@ -130,6 +132,50 @@ def check_panel(viewer):
     ram[147*160-1] = 0
     assert wide_key(home, 32, 160, ram) is None
     assert wide_key(home, 90, 160, ram) == "F1"
+    assert wide_key(home, 160, 7, ram) is None
+
+
+def check_switcher(viewer, desktop):
+    for task in ("Files", "Notes", "System"):
+        status = f"UI GUI Switcher {task} [HD]"
+        for i, key in enumerate(("F1", "F2", "F3")):
+            left = 53+73*i
+            assert wide_key(status, left, 57) == wide_key(status, left+67, 106) == key
+            for x, y in ((left-1, 57), (left, 56), (left+68, 106), (left+67, 107)):
+                assert wide_key(status, x, y) is None
+        for x, y, key in ((55, 113, "F5"), (211, 118, "Enter"), (271, 45, "Escape"),
+                          (113, 113, "LeftArrow"), (125, 113, "RightArrow")):
+            assert wide_key(status, x, y) == key
+        for x, y in ((47, 60), (207, 31), (310, 166), (200, 160), (8, 158)):
+            assert wide_key(status, x, y) is None
+    for bad in ("Shell", "Files @9,28", "Notes - No note yet", "System unknown"):
+        assert wide_key(f"UI GUI Switcher {bad} [HD]", 56, 70) is None
+    line = desktop.replace("Home Files", "Switcher Notes")
+    out = StringIO()
+    with redirect_stdout(out):
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            unit = scale*3
+
+            def point(x, y):
+                return SimpleNamespace(x=x*unit, y=y*unit, delta=-120, num=0,
+                                       x_root=viewer.panel.winfo_rootx()+x*unit,
+                                       y_root=viewer.panel.winfo_rooty()+y*unit)
+
+            viewer.draw(desktop)
+            viewer.key(SimpleNamespace(keysym="F5"))
+            viewer.draw(line)
+            viewer.click(point(60, 32))
+            viewer.wheel(point(40, 60))
+            assert not viewer.drag and not viewer.busy
+            viewer.wheel(point(65, 61))
+            viewer.wheel(point(65, 61))
+            viewer.draw(line)
+            viewer.click(point(250, 95))
+            viewer.key(SimpleNamespace(keysym="Escape"))
+            viewer.draw(line)
+            viewer.click(point(250, 45))
+    assert out.getvalue() == "F5\nDownArrow\nF3\nEscape\n" * 2
 
 
 def check_windows(viewer, desktop, legacy):
@@ -258,6 +304,7 @@ def run(root, hardware):
     desktop = "W " + b64encode(wide).decode("ascii") + " UI GUI Home Files [HD]"
     check_actions(viewer, desktop, frame)
     check_panel(viewer)
+    check_switcher(viewer, desktop)
     check_windows(viewer, desktop, frame)
     out = StringIO()
     with redirect_stdout(out):
