@@ -168,7 +168,7 @@ def enter_gate(cpu, vector, vectors):
     vectors[-1].add(vector)
 
 
-def boot(image, cases, packets=None):
+def boot(image, cases, packets=None, *, video=None):
     cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
     cpu.mem_map(0, RAM_END)
     cpu.mem_write(ENTRY, image)
@@ -192,13 +192,20 @@ def boot(image, cases, packets=None):
             if value == 13 and not tx.endswith(b"\x1eread> "):
                 vectors.append(set())
             return value
-        # COM1, INT 80h and LIDT present. Video and SD absent.
+        if video is not None and 0x3d0 <= port <= 0x3df and size == 1:
+            return video.read(port)
+        # COM1, INT 80h and LIDT present. No SD or default video device.
         return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0x3d0: 255, 0x90: 255}[port]
 
     def write_port(cpu, port, size, value, _):
+        if video is not None and 0x3d0 <= port <= 0x3df and size == 1:
+            video.write(port, value)
+            return
         if port != 0x3f8 or size != 1:
             raise AssertionError(f"Unexpected OUT {port:#x}/{size}")
         tx.append(value)
+        if video is not None and value == PROMPT[-1] and tx.endswith(PROMPT):
+            video.prompt()
 
     cpu.hook_add(uc.UC_HOOK_INSN, read_port, None, 1, 0, x86.UC_X86_INS_IN)
     cpu.hook_add(uc.UC_HOOK_INSN, write_port, None, 1, 0, x86.UC_X86_INS_OUT)

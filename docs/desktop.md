@@ -194,6 +194,20 @@ The second command expects a running kernel and exercises USB input.
 With `-CheckPixels` it reads two full frames and compares their SHA-256
 digests after a round trip through the selection list. Omit `-CheckSD`
 when no FAT32 card is present.
+To exercise the compiled i386 kernel with Unicorn 2.1.4, build a fresh full
+kernel and run the [desktop regression](../tests/desktop_i386.py).
+
+```powershell
+pwsh -NoProfile -File scripts/build.ps1 -Pack
+python -B tests/desktop_i386.py build/XilianOS.bin
+```
+
+This test replays the kernel's wide output port writes into a packed
+320x180 frame and takes a snapshot at each shell prompt. It compares an
+incremental row selection with a full redraw, switches between Notes,
+System and a moved two-page preview, and checks the resumed pixels and
+panel marker. The model covers software-visible port behavior only.
+
 Use the [capture tool](../scripts/capture.ps1) without `-Demo` to read actual
 video RAM. RTL replay checks pixel generation up to the scanout. Verifying
 the physical video link requires a monitor.
