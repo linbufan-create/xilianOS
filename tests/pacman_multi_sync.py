@@ -55,6 +55,21 @@ incoming = "/ram/abc"
 command(f"mkdir {incoming}", "OK")
 command(f"cp {app} {incoming}/a", "OK")
 command(f"cp {root}/a {incoming}/b", "OK")
+data_bytes = IMAGE.with_name("motd-data-1.10-1-i386.pkg.tar").stat().st_size
+app_bytes = IMAGE.with_name("motd-1.0-1-i386.pkg.tar.gz").stat().st_size
+local_plan = f"pacman -Upr{root}"
+command(f"write {root}/db/db.lck held", "OK")
+command(f"{local_plan} {incoming}/a",
+        "error: motd requires motd-data>=1.9\n"
+        "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
+command(f"{local_plan} {incoming}/a {incoming}/b",
+        f"{incoming}/b\n{incoming}/a\nExit 0")
+command(f"{local_plan} --print-format=%r:%n:%s {incoming}/b",
+        f"local:motd-data:{data_bytes}\nExit 0")
+command(f"cat {root}/db/db.lck", "held")
+command(f"rm {root}/db/db.lck", "OK")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
 local = f" -Ur{root} --noconfirm {incoming}/a {incoming}/b"
 if len("linux :uart"+local) != 63:
     raise AssertionError("Expected the full UART line")
@@ -98,8 +113,6 @@ command(f"pacman --sync --print -r {root} motd machine",
         f"{repo}/data.pkg.tar\n{repo}/app.pkg.tar.gz\n{repo}/arch.pkg.tar.gz\nExit 0")
 command(f"cat {root}/db/db.lck", "held")
 command(f"rm {root}/db/db.lck", "OK")
-data_bytes = IMAGE.with_name("motd-data-1.10-1-i386.pkg.tar").stat().st_size
-app_bytes = IMAGE.with_name("motd-1.0-1-i386.pkg.tar.gz").stat().st_size
 command(f"{plan} --print-format=%n:%v:%s motd",
         f"motd-data:1.10-1:{data_bytes}\nmotd:1.0-1:{app_bytes}\nExit 0")
 command(f'{plan} --print-format "%n %v %s" motd',
@@ -195,6 +208,7 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
 command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN ARCHIVE PRINT PASS")
 print("XILIANOS PACMAN MULTI-ARCHIVE INSTALL AND ROLLBACK PASS")
 print("XILIANOS PACMAN REMOVAL PRINT PASS")
 print("XILIANOS PACMAN OFFLINE PRINT PASS")

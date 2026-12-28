@@ -575,19 +575,69 @@ static void program(const char *path) {
   assert(!fs_close(fd));
 }
 
-// Match the complete 42-column row in video RAM, including trailing blanks.
-static void output_row(unsigned row, const char *expected) {
+// Match a complete field in video RAM, including trailing blanks.
+static void wide_text(unsigned left, unsigned top, unsigned width, unsigned fg, unsigned bg,
+                      const char *expected) {
   size_t length = strlen(expected);
-  assert(length <= 42 && row < 7);
-  for (unsigned i = 0; i < 42; ++i) {
+  assert(length <= width);
+  for (unsigned i = 0; i < width; ++i) {
     unsigned ch = i < length ? (unsigned)expected[i] : ' ';
     for (unsigned x = 0; x < 5; ++x) {
       for (unsigned y = 0; y < 7; ++y) {
-        unsigned ink = (px_glyphs[ch-32][x] >> y) & 1 ? 14 : 0;
-        assert(color_at(wide_frame,34+6*i+x,46+9*row+y) == ink);
+        unsigned ink = (px_glyphs[ch-32][x] >> y) & 1 ? fg : bg;
+        assert(color_at(wide_frame,left+6*i+x,top+y) == ink);
       }
     }
   }
+}
+
+static void output_row(unsigned row, const char *expected) {
+  assert(row < 7);
+  wide_text(34,46+9*row,42,14,0,expected);
+}
+
+static void ranked_apps(void) {
+  // RAMFS lists these in reverse creation order. Mix all three ranks
+  // with two names per rank, crossing the page boundary.
+  const char *paths[] = {"/ram/bin/ID","/ram/bin/ID-a","/ram/bin/aid",
+                         "/ram/bin/id","/ram/bin/id-z","/ram/bin/z-ID-id"};
+  const char *expected[] = {"/ram/bin/id","/ram/bin/ID","/ram/bin/id-z",
+                            "/ram/bin/ID-a","/ram/bin/z-ID-id","/ram/bin/aid"};
+  const unsigned first[] = {0,0,0,0,2,1};  // Only the first ID in z-ID-id.
+  for (unsigned i = 0; i < 6; ++i) program(paths[i]);
+  key("ui apps");
+  key("ui find iD");
+  for (unsigned i = 0; i < 6; ++i) {
+    for (unsigned row = 0; row < UI_APP_ROWS; ++row) {
+      unsigned index = i/UI_APP_ROWS*UI_APP_ROWS + row;
+      unsigned y = 61 + row*18 + 13;
+      unsigned bg = index == i ? 3 : 1;
+      unsigned left = index < 6 ? 57 + 6*first[index] : 0;
+      // Two letters span 11 pixels. Check adjacent scanlines and empty rows too.
+      for (unsigned x = 56; x <= 57 + 6*UI_APP_NAME; ++x) {
+        unsigned ink = index < 6 && x >= left && x < left+11 ? 11 : bg;
+        assert(color_at(wide_frame,x,y-1) == bg);
+        assert(color_at(wide_frame,x,y) == ink);
+        assert(color_at(wide_frame,x,y+1) == bg);
+      }
+    }
+    key("ui open");
+    wide_text(47,61,9+UI_APP_NAME,11,1,expected[i]);
+    key("ui back");
+    key("ui next");
+  }
+  key("ui find Z-id-ID");  // All seven letters and separators span 41 pixels.
+  for (unsigned x = 56; x <= 57 + 6*UI_APP_NAME; ++x)
+    assert(color_at(wide_frame,x,74) == (x >= 57 && x < 98 ? 11 : 3));
+  key("ui find");
+  for (unsigned row = 0; row < UI_APP_ROWS; ++row)
+    for (unsigned x = 56; x <= 57 + 6*UI_APP_NAME; ++x)
+      assert(color_at(wide_frame,x,61+row*18+13) == (row ? 1 : 3));
+  key("ui back");
+  assert(!launches);
+  for (unsigned i = 0; i < 6; ++i) assert(!fs_remove(paths[i],0));
+  puts("XILIANOS UI STABLE LAUNCHER RANKING PASS");
+  puts("XILIANOS UI LAUNCHER UNDERLINE PASS");
 }
 
 static void launch_test_app(void) {
@@ -601,6 +651,7 @@ static void launch_test_app(void) {
 static void applications(void) {
   static uint8_t previous[sizeof wide_frame], review[sizeof wide_frame];
   assert(!fs_mkdir("/ram/bin"));
+  ranked_apps();
   program("/ram/bin/test-app");
   program("/ram/bin/unsafe name");
   program("/ram/bin/12345678901234567890123");

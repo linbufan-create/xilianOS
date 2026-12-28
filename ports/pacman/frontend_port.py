@@ -58,7 +58,9 @@ def prepare(src: Path, out: Path) -> list[Path]:
            # offline formatter. No downloader, URL rewriting or shell.
            '#include "transaction.h"', (620, 622),
            'const char *format = config->print_format ? config->print_format : "%l";',
-           (626, 627), "pm_print_package(pkg, format, config->op == PM_OP_REMOVE);", (671, 672),
+           """enum pm_plan_source source = config->op == PM_OP_SYNC ? PM_PLAN_SYNC :
+        config->op == PM_OP_UPGRADE ? PM_PLAN_FILE : PM_PLAN_REMOVE;""",
+           (626, 627), "pm_print_package(pkg, format, source);", (671, 672),
            (997, 1021), (1075, 1078),
            # The library log callback also enters here, bypassing pm_printf.
            # Keep DB errors out of local info, ownership and full-check output.
@@ -220,7 +222,7 @@ pm_errno = 0;""",
            """if(targets->next && pm_order_archives(alpm_trans_get_add())) {
     trans_release();
     return(1);
-}""", (92, 97), (136, 142), (165, 167), (198, 207))
+}""", (92, 97), (136, 147), (165, 167), (198, 207))
     select("remove", (1, 37), (40, 47), (51, 52), 62,
            (64, 88), "char *targ = target;", (95, 104), (126, 129),
            # Use the prepared libalpm list and the upstream print-only exit.
@@ -286,6 +288,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
            "       %s -S --noconfirm [--needed] PACKAGE [...]   (offline install or single upgrade)\n", myname, myname);
     printf("       %s -Rp [--print-format FORMAT] PACKAGE [...]  --remove --print\n", myname);
+    printf("       %s -Up [--print-format FORMAT] ARCHIVE [...]  --upgrade --print\n", myname);
     printf("       %s -U --noconfirm FILE.pkg.tar [...]  (fresh group or single upgrade)\n"
            "       %s -R --noconfirm PACKAGE [...]\n", myname, myname);
     printf("  -Q --query    local database or archive    -T --deptest\n"
@@ -317,13 +320,11 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
            (543, 545), "case XOS_OPT_FILE:", (546, 547), (549, 554),
-           # Share only print options between remove and sync. In particular
-           # a remove request must never inherit sync's --needed or -s.
+           # Share print options across -R/-U/-S. Keep --needed and -s sync-only.
            (556, 559), "case XOS_OPT_PRINT:", (570, 572),
            "if(config->print_format || !pm_valid_print_format(optarg)) return(1);",
            573, "if(!config->print_format) return(1);", (574, 578),
-           (580, 584), (595, 598),
-           (620, 621), (582, 583), (624, 625),
+           (580, 584), (595, 605), (615, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
            (644, 653), 'const char *optstring = "QRSTUVb:hiklmopqr:stu";',
@@ -331,7 +332,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            '{"file", no_argument, 0, XOS_OPT_FILE},',
            '{"print", no_argument, 0, XOS_OPT_PRINT},',
            (683, 684), (686, 688), (694, 695), 705,
-           (708, 753), (757, 765), (769, 781),
+           (708, 753), (757, 781),
            # Never mix an unsupported operation/option pair into stdout.
            r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),
            "char *target = strdup(argv[optind]);",
@@ -389,8 +390,23 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
             return(1);
         }
     }
+    if(config->op == PM_OP_UPGRADE && config->print) {
+        /* A path is a single field in each printed plan line. */
+        for(alpm_list_t *t = pm_targets; t; t = alpm_list_next(t)) {
+            const unsigned char *p = t->data;
+            const unsigned char *start = p;
+            while(*p >= 32 && *p != 127) ++p;
+            if(p == start || *p) {
+                pm_fprintf(stderr, PM_LOG_ERROR, "invalid archive path\n");
+                return(1);
+            }
+        }
+    }
+    if(config->op == PM_OP_UPGRADE && alpm_list_count(pm_targets) > PM_REPO_LIMIT) {
+        pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: at most 8 local archives\n");
+        return(1);
+    }
     if(!config->op_s_info && !config->print && (!config->noconfirm || !pm_targets ||
-            (config->op == PM_OP_UPGRADE && alpm_list_count(pm_targets) > PM_REPO_LIMIT) ||
             !*(char *)pm_targets->data)) {
         pm_fprintf(stderr, PM_LOG_ERROR, "%s\n", config->op == PM_OP_UPGRADE ?
                 "invalid option: specify --noconfirm and 1 to 8 local archives" :
@@ -435,13 +451,14 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            # Keep NOLOCK and warning suppression for print. Retain file
            # conflict checks so preview uses the normal prepare path.
            (1403, 1407), (1419, 1420),
-           # Neither preview calls make_lock, which normally checks the root.
+           # Previews skip make_lock, which normally checks the root.
            r"""if(!pm_root_valid()) {
     pm_fprintf(stderr, PM_LOG_ERROR, "invalid transaction root\n");
     cleanup(EXIT_FAILURE);
 }""",
            (1423, 1426), (1456, 1457), (1461, 1462),
-           "if(config->print && ferror(stdout)) ret = EXIT_FAILURE;", (1463, 1468),
+           "if(config->print && ferror(stdout)) ret = EXIT_FAILURE;", (1463, 1465),
+           "if(config->print && ferror(stdout)) ret = EXIT_FAILURE;", (1466, 1468),
            "if(ferror(stdout)) ret = EXIT_FAILURE;", (1469, 1471),
            "if((config->print || config->op_q_list || config->op_s_search || config->op_s_info)"
            " && ferror(stdout)) ret = EXIT_FAILURE;",

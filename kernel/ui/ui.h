@@ -24,6 +24,7 @@ struct ui_output {
 struct ui_result {
   unsigned app;  // Built-in index or UI_TASKS for an executable in /ram/bin.
   char name[UI_APP_NAME+1];
+  uint8_t match_at;  // First matching character when the filter is nonempty.
 };
 struct ui_launcher {
   enum ui_picker mode;

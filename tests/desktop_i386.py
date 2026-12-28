@@ -79,13 +79,14 @@ def save_frames(items, hardware):
     return directory
 
 
-def save_previews(switcher, files, split, apps, review, output, hardware):
+def save_previews(switcher, files, split, apps, review, output, ranked, hardware):
     return save_frames([("Task switcher", "task-switcher.png", switcher),
                         ("Maximized Files", "maximized-files.png", files),
                         ("Snapped windows", "snapped-windows.png", split),
                         ("Applications", "applications.png", apps),
                         ("Confirm launch", "confirm-launch.png", review),
-                        ("Program output", "program-output.png", output)], hardware)
+                        ("Program output", "program-output.png", output),
+                        ("Launcher ranking", "launcher-ranking.png", ranked)], hardware)
 
 
 def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus):
@@ -499,7 +500,17 @@ def test(kernel, hardware=None):
     gui("ui next", "Apps 1/6")
     gui("ui find plain", "Apps 0/0")
     gui("ui open", "Apps 0/0")
-    gui("ui find", "Apps 1/6")
+    catalog = gui("ui find", "Apps 1/6")
+    # The prefix echo must outrank Files, Notes and System even though
+    # RAMFS is scanned after the desktop apps. uname stays on page two.
+    ranked = gui("ui find E", "Apps 1/5")
+    gui("ui open", "Confirm echo")
+    gui("ui back", "Apps 1/5")
+    gui("ui prev", "Apps 5/5")
+    gui("ui pick 1", "Confirm uname")
+    gui("ui back", "Apps 5/5")
+    refreshed = gui("ui refresh", "Apps 1/5")
+    cleared = gui("ui find", "Apps 1/6")
     gui("ui next", "Apps 2/6")
     gui("ui next", "Apps 3/6")
     apps = gui("ui next", "Apps 4/6")
@@ -573,6 +584,25 @@ def test(kernel, hardware=None):
     if not 0 < frames[split][1] < 28800 or frames[refocus][1] != 28800:
         raise AssertionError("Expected a partial update followed by a full split redraw")
 
+    # Compare the three unselected built-in rows before and after they
+    # shift down a slot. All ties must retain their original order.
+    def builtins(i, top):
+        return b"".join(frames[i][0][y*160+16:y*160+97] for y in range(top, top+53))
+
+    expected = bytearray(builtins(apps, 61))
+    for row, name in enumerate(("Files", "Notes", "System")):
+        # Five jade pixels starting in the low nibble of an odd x.
+        x = 57 + name.lower().index("e") * 6
+        offset = (row*18 + 13)*81 + x//2 - 16
+        if expected[offset:offset+3] != bytes([0x11]*3):
+            raise AssertionError("Expected clear background before filtering")
+        expected[offset:offset+3] = bytes([0x1b, 0xbb, 0xbb])
+    if (frames[ranked][0][74*160+28:74*160+31] != bytes([0x3b, 0xbb, 0xbb])
+            or expected != builtins(ranked, 79) or frames[ranked][0] != frames[refreshed][0]
+            or frames[catalog][0] != frames[cleared][0]):
+        raise AssertionError("Launcher order changed across ties, refresh or clear")
+    print("XILIANOS I386 LAUNCHER RANKING PASS")
+
     def half(i, x):
         return b"".join(frames[i][0][y*160+x:y*160+x+80] for y in range(30, 130))
 
@@ -617,6 +647,7 @@ def test(kernel, hardware=None):
     print("Maximized Files SHA256", sha256(frames[max_files][0]).hexdigest())
     print("Snapped windows SHA256", sha256(frames[split][0]).hexdigest())
     print("Applications SHA256", sha256(frames[apps][0]).hexdigest())
+    print("Launcher ranking SHA256", sha256(frames[ranked][0]).hexdigest())
     print("Confirm launch SHA256", sha256(frames[review][0]).hexdigest())
     print("Program output SHA256", sha256(frames[output][0]).hexdigest())
     if hardware is not None:
@@ -642,7 +673,8 @@ def test(kernel, hardware=None):
             (tile_restore-1, 0, "Restore"), (normal-1, 2, "Untile"), (again, 1, "Untile"),
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
-                      frames[apps][0], frames[review][0], frames[output][0], hardware)
+                      frames[apps][0], frames[review][0], frames[output][0], frames[ranked][0],
+                      hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 

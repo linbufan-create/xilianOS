@@ -142,9 +142,15 @@ Press **F9** or click **XilianOS** in the top bar. The HD launcher lists
 Files, Notes, System and eligible programs in `/ram/bin`. Use the arrows
 or the mouse wheel to move through four results per page. Press **F11**
 or click the search field to filter by part of a name. Matching ignores
-ASCII letter case. Submit a blank search or click **Clear** to see all
-results again. In the serial keyboard interface, WASD also navigates and
+ASCII letter case. Exact names appear first, followed by names that start
+with the search text, then names that contain it elsewhere. Within each
+group the original order stays the same. A short green line marks the
+first match in each name. For example, with `echo` installed,
+searching for `E` puts `echo` above Files. Submit a blank search or click
+**Clear** to restore the full list and its original order. In the serial keyboard interface, WASD also navigates and
 **R** refreshes the list.
+
+![Searching for E with echo ranked above Files in the i386 guest](display/launcher-ranking.png)
 
 In the current wide USB viewer, start typing in the Apps list to replace
 the search text. Letters and digits, including WASD, R, Q and 1 to 3,
@@ -173,7 +179,7 @@ run a reviewed program. A held Space cannot confirm a launch.
 
 | Applications | Review before running |
 | --- | --- |
-| ![HD launcher showing motd installed by pacman](display/applications.png) | ![Confirmation card showing /ram/bin/motd](display/confirm-launch.png) |
+| ![HD launcher showing motd installed by pacman](display/applications-ranked.png) | ![Confirmation card showing /ram/bin/motd](display/confirm-launch.png) |
 
 Press Enter or click a row to open a built-in app or review an executable.
 The confirmation card shows the absolute path. **Escape** returns to the
@@ -537,8 +543,9 @@ python -B tests/desktop_i386.py build/XilianOS.bin
 To export the desktop previews at USB viewer size, supply the path of the
 hardware checkout. This optional step uses Python with Tk and saves
 `task-switcher.png`, `maximized-files.png`, `snapped-windows.png`,
-`applications.png`, `confirm-launch.png` and `program-output.png` in a new
-directory under `build/`. It also feeds eight captured placement
+`applications.png`, `launcher-ranking.png`, `confirm-launch.png` and
+`program-output.png` in a new directory under `build/`. The test also
+feeds eight captured placement
 transitions through the USB viewer with synthetic key events. Each
 shortcut must select the same command exercised by the kernel. Holding
 the key through a second frame must leave the restored layout alone.
@@ -550,7 +557,8 @@ Notes, System and split windows. The replay checks the F4 command before
 readback and suppresses a second click after the new frame arrives.
 The desktop regression uses `id` for its application list and confirmation.
 The [package walkthrough](pacman.md#offline-repository) uses `motd`.
-See the separate `motd` preview command below.
+The `motd` command below produces the Applications image above. These
+are guest framebuffer replays, independent of physical HDMI scanout.
 
 ```powershell
 python -B tests/desktop_i386.py build/XilianOS.bin --preview C:/Tools/x86_cpu_from_scratch
@@ -585,16 +593,24 @@ pages, opening the eighth entry and crossing into a short final page.
 The split view tests compare the two halves across focus changes and
 check swapping, selection updates and restoration after displacement.
 The launcher test stages four Linux ELF fixtures with XPM in the emulated
-guest. The viewer replays seven searches using inline typing as well as
+guest. The viewer replays nine filter transitions with inline typing and
 the shortcut dialog, including clearing the filter and holding Enter across
-a new frame. The test checks filtering, cancellation and explicit launches through
-`int 0x80`. The test compares the output of `id` and a missing-argument
+a new frame. The guest checks that `echo` ranks above Files, that the last
+match remains selectable on page two and that refresh preserves the order.
+The native UI test checks mixed-case ties at all three ranks and the
+location and length of the underline on both pages. The i386 test launches
+programs through `int 0x80`, compares the output of `id` and a missing-argument
 error from `wc`, checks their exit codes and verifies pixel-for-pixel
-restoration of a split view. The host UI test checks exact-width lines,
+restoration of a split view. The host UI test also covers exact-width lines,
 blank lines, tabs, long output, paging and loader diagnostics.
-The launcher screenshots on this page come from a separate Unicorn test
-with `motd` installed by [pacman](pacman.md). To regenerate them, build
-the pacman bootstrap and both `motd` package fixtures, then run the
+
+The `E` search image is `launcher-ranking.png` from `desktop_i386.py`.
+The `m` search, launch confirmation and output images come from a
+separate Unicorn test with `motd` installed by [pacman](pacman.md).
+It exports the `m` search as `applications.png` in a fresh build
+directory. This page uses that image as `display/applications-ranked.png`
+to preserve the earlier screenshot. To reproduce these frames, build the
+pacman bootstrap and both `motd` fixtures, then run the
 [offline sync test](../tests/pacman_sync.py) with the desktop enabled.
 
 ```powershell

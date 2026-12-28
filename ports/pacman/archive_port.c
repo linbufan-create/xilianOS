@@ -284,7 +284,7 @@ int pm_read_archive(const char *path, struct pm_archive *out) {
   if (!path || !out) return -1;
   out->name[0] = out->version[0] = 0;
   out->arch[0] = out->description[0] = 0;
-  out->size = out->count = out->deps.count = 0;
+  out->stored_size = out->size = out->count = out->deps.count = 0;
   struct stat st;
   if (lstat(path, &st) || !S_ISREG(st.st_mode)) return -1;
   int fd = open(path, O_RDONLY);
@@ -292,6 +292,7 @@ int pm_read_archive(const char *path, struct pm_archive *out) {
   int rc = -1;
   if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= MAX_ARCHIVE) {
     unsigned n = (unsigned)st.st_size;
+    out->stored_size = n;
     unsigned char *raw = malloc(n);
     unsigned char extra;
     if (raw && !exact(fd, raw, n) && !read(fd, &extra, 1)) rc = decode(raw, n, out);

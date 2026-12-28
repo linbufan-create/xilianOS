@@ -113,10 +113,14 @@ if args.desktop:
     video = Wide()
     home = command("gui", "UI GUI Home Files [HD]")
     command("ui apps", "UI GUI Apps 1/5 [HD]")
-    # Only executables appear. Matching "m" yields System, motd and
-    # pacman, not the newly installed data file motd.txt.
-    command("ui find m", "UI GUI Apps 1/3 [HD]")
-    filtered = command("ui next", "UI GUI Apps 2/3 [HD]")
+    # The prefix motd ranks above System and pacman. The installed
+    # motd.txt is data, so there are only three matches.
+    filtered = command("ui find m", "UI GUI Apps 1/3 [HD]")
+    system = command("ui next", "UI GUI Apps 2/3 [HD]")
+    command("ui next", "UI GUI Apps 3/3 [HD]")
+    command("ui open", "UI GUI Confirm pacman [HD]")
+    command("ui back", "UI GUI Apps 3/3 [HD]")
+    wrapped = command("ui next", "UI GUI Apps 1/3 [HD]")
     confirm = command("ui open", "UI GUI Confirm motd [HD]")
     status = "UI GUI Output motd 1/1 [HD]"
     result = command("ui launch", "Welcome to XilianOS, Cyrene!\nExit 0\n" + status)
@@ -138,6 +142,8 @@ command("pacman -Slq", "motd\nmotd-data\nExit 0")
 boot(args.kernel.read_bytes(), tuple(cases), packets, video=video)
 if video:
     before, after = video.frames[filtered][0], video.frames[confirm][0]
+    if before == video.frames[system][0] or before != video.frames[wrapped][0]:
+        raise AssertionError("Expected the initial motd selection after wrapping")
     output = video.frames[result][0]
     if not all((before, after, output)) or len({before, after, output}) != 3:
         raise AssertionError("Expected distinct picker, confirmation and output frames")

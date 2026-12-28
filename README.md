@@ -55,8 +55,11 @@ The [dependency example](docs/pacman.md#checking-local-dependencies) pairs a
 Linux i386 `motd` program with its welcome text. Use `pacman -T motd-data>=1.9`
 at the XilianOS prompt to check the installed version. Each package can
 declare up to eight direct dependencies. With both archives in RAMFS,
-[install them together](docs/pacman.md#installing-several-local-archives)
-using `pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar`.
+[preview their installation](docs/pacman.md#previewing-local-archives)
+using `pacman -Up /ram/local.pkg.tar.gz /ram/local.pkg.tar`. Pacman checks
+dependencies and destination paths without locking or writing the database.
+To [install both packages](docs/pacman.md#installing-several-local-archives),
+use `pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar`.
 The client installs the data before the program and reads only the
 archives you supplied. Upgrade existing packages one at a time.
 Use `pacman -Rp motd-data motd` to [preview removal](docs/pacman.md#previewing-a-removal).
@@ -150,8 +153,10 @@ press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.
 Only one app accepts input at a time. The other shows its last view.
 
 Press F9 to open the [application launcher](docs/desktop.md#finding-and-launching-applications).
-F11 filters built-in apps and executables in `/ram/bin`. In the wide USB
-viewer, **Ctrl+Space** opens or closes the launcher. Type `motd` directly
+F11 filters built-in apps and executables in `/ram/bin`. Exact names
+come first, then names starting with the search text, then other matches.
+The launcher underlines the match in each result. In the wide USB viewer,
+**Ctrl+Space** opens or closes the launcher. Type `motd` directly
 in the list and press Enter to apply the filter. **Ctrl+F** opens the search
 dialog. A blank search clears the filter. Press Enter again to select
 `motd`, check its path, then press F10 to run it or Esc to cancel. External programs

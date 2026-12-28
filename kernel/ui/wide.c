@@ -332,6 +332,8 @@ static void applications(const struct ui_launcher *p) {
     text(48,98,ICE,"Try another search",18);
     return;
   }
+  unsigned matched = 0;
+  while (p->query[matched]) ++matched;
   unsigned first = p->index/UI_APP_ROWS*UI_APP_ROWS;
   for (unsigned i = first; i < p->count && i < first+UI_APP_ROWS; ++i) {
     const struct ui_result *r = &p->items[i];
@@ -342,6 +344,7 @@ static void applications(const struct ui_launcher *p) {
     }
     app_icon(38,y+2,r->app);
     text(57,y+5,i == p->index ? SNOW : PAPER,r->name,UI_APP_NAME);
+    if (matched) box(57+6*r->match_at,y+13,6*matched-1,1,JADE);
   }
   int binary = item->app == UI_TASKS;
   panel(202,61,86,71,RIM);

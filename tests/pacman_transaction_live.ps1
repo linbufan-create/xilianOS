@@ -228,6 +228,22 @@ function Test-XosLocalGroup([string]$AppArchive) {
     $copiedApp = $true
     Test-XosShell "cp $base/a $short/b" @('OK')
     $copiedData = $true
+    # Preview with a lock marker owned by this fixture. A failed plan must
+    # leave neither partial output nor a change to the marker or install tree.
+    $bytes = (Get-Item -LiteralPath "$root/build/motd-data-1.10-1-i386.pkg.tar").Length
+    Test-XosShell "write $base/db/db.lck held" @('OK')
+    try {
+      Test-XosGuest $pm "-Upr$base $short/a" ("error: motd requires motd-data>=1.9`r`n" +
+          "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1")
+      Test-XosGuest $pm "-Upr$base $short/a $short/b" "$short/b`r`n$short/a`r`nExit 0"
+      Test-XosGuest $pm "-Upr$base --print-format=%n:%s $short/b" "motd-data:$bytes`r`nExit 0"
+    } finally {
+      Test-XosShell "cat $base/db/db.lck" @('held')
+      Test-XosShell "rm $base/db/db.lck" @('OK')
+    }
+    Test-XosShell "ls $base/db/local" @('(empty)')
+    Test-XosShell "ls $base/bin" @('(empty)')
+    Write-Output 'XILIANOS LIVE PACMAN ARCHIVE PRINT PASS'
     Test-XosGuest $pm "$install $short/a" "error: '$short/a': duplicate target`r`nExit 1"
     Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosShell "ls $base/db/local" @('(empty)')
@@ -422,6 +438,11 @@ function Test-XosUpgrade {
     Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nmotd-data 1.10-1 -> 1.11-1`r`nExit 0"
     Test-XosGuest $pm "-Qutq -r $base" "motd`r`nExit 0"
     Test-XosShell "ls $base/db/db.lck" @('Not found')
+    if (!$ByName) {
+      Test-XosGuest $pm "-Upr$base $($paths[3])/a" $refused
+      Test-XosGuest $pm "-Upr$base $($paths[2])/a" "$($paths[2])/a`r`nExit 0"
+      Test-XosShell "ls $base/bin/news.txt" @('Not found')
+    }
     Test-XosGuest $pm $updateApp $refused
     Test-XosGuest $pm "-Quq -r $base" "motd`r`nmotd-data`r`nExit 0"
     Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
@@ -432,6 +453,10 @@ function Test-XosUpgrade {
     $checkData = $newData
     Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nExit 0"
     Test-XosShell "linux $base/bin/motd" @('Welcome back to XilianOS, Cyrene!', 'Exit 0')
+    if (!$ByName) {
+      Test-XosGuest $pm "-Upr$base $($paths[3])/a" "$($paths[3])/a`r`nExit 0"
+      Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
+    }
     Test-XosGuest $pm $updateApp "upgraded motd 1.1-1`r`nExit 0"
     $appVersion = '1.1-1'
     $checkApp = $newApp
@@ -441,6 +466,10 @@ function Test-XosUpgrade {
       Test-XosGuest $pm $updateApp "error: already installed: motd`r`nExit 1"
     }
     Test-XosGuest $pm "-Qu -r $base" "Exit 1"
+    if (!$ByName) {
+      Test-XosGuest $pm "-Upr$base $($paths[4])/a" $refused
+      Write-Output 'XILIANOS LIVE PACMAN UPGRADE PRINT PASS'
+    }
     Test-XosGuest $pm "$install $($paths[4])/a" $refused
     Test-XosGuest $pm "$install $($paths[1])/a" "error: '$($paths[1])/a': duplicate target`r`nExit 1"
     Test-XosGuest $pm "-Q -r $base" "motd 1.1-1`r`nmotd-data 1.11-1`r`nExit 0"

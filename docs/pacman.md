@@ -323,8 +323,8 @@ Use a format of 1 to 127 printable ASCII bytes. For example,
 `pacman -Sp --print-format "%n %v %s" motd` puts spaces between fields.
 The board command must still fit in 63 characters. Use `-Si` for
 unpacked payload sizes. The client rejects unknown fields, a trailing
-percent sign and repeated formats. `--print-format` requires `-Sp` or
-[`-Rp`](#previewing-a-removal).
+percent sign and repeated formats. `--print-format` requires `-Sp`,
+[`-Up`](#previewing-local-archives) or [`-Rp`](#previewing-a-removal).
 Keep `--noconfirm` for actual installs. Mixing it with preview is an error.
 
 Preview runs dependency resolution and transaction preparation before
@@ -517,6 +517,42 @@ Before removal, the client reads the dependency lists of other packages
 and rejects the operation if it would take away their required provider.
 This checks installed package records. File existence is checked separately
 with `-Qk`. Use only a trusted database and packages.
+
+### Previewing local archives
+
+Use `-Up` or `--upgrade --print` to prepare an installation from explicit
+paths. With both [welcome archives](#checking-local-dependencies) present
+and neither installed, try the following at the XilianOS prompt.
+
+```text
+pacman -Up /ram/local.pkg.tar.gz /ram/local.pkg.tar
+pacman -Up --print-format=%r/%n-%v /ram/local.pkg.tar
+```
+
+The first command prints `/ram/local.pkg.tar` before `/ram/local.pkg.tar.gz`
+because the program needs the data. The second prints `local/motd-data-1.10-1`.
+The [format fields](#previewing-an-installation) use the supplied path for
+`%l`, including relative paths, `local` for `%r` and the stored file length
+for `%s`. A gzip input reports compressed bytes. The default format is
+`%l`. Empty paths and ASCII control characters are rejected.
+
+If the board still has an older client, leave both archives in place,
+close the terminal and use PowerShell to send the current client once.
+This previews the same pair without replacing `/ram/bin/pacman`.
+
+```powershell
+python -B scripts/build_pacman.py
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pacman.elf -Arguments "-Up /ram/local.pkg.tar.gz /ram/local.pkg.tar"
+```
+
+Use `-Qp` to inspect individual files. A `-Up` plan checks the whole set
+against the installed database and destination paths before printing
+any entry. Missing dependencies must be installed or supplied explicitly.
+For an upgrade pass one newer archive. The client also verifies the old
+files and checks packages that depend on them. Leave out `--needed` and
+`--noconfirm`. A preview leaves existing locks alone and writes no files.
+It reserves no space or paths. An install repeats the checks under lock
+and can still fail if available storage or package state changes.
 
 ### Installing several local archives
 
@@ -880,8 +916,11 @@ queries include a repository name. The [loader](../ports/pacman/transaction.c)
 releases the payload before freeing each queried package so an allocator
 can reuse its address without exposing stale metadata.
 
-For `-Sp` the port retains the upstream `sync_trans` print branch,
-`print_packages` iteration and `PM_TRANS_FLAG_NOLOCK`. The port
+For `-Sp` and `-Up` the port retains the upstream `sync_trans` and
+`pacman_upgrade` print branches, `print_packages` iteration and
+`PM_TRANS_FLAG_NOLOCK`. The archive loader copies the original path and
+gets the stored length from the same file descriptor it reads. This keeps
+both fields attached to the right package after dependency ordering. The port
 substitutes local archive paths and a single-pass format renderer for
 download URLs and repeated string replacement. The transaction cannot
 enter commit with this flag. Its initialization failure paths and release
@@ -912,7 +951,7 @@ populates the transaction. The adapter uses `alpm_find_satisfier` against
 the installed cache to order removals and detect external consumers.
 The port publishes that order through `alpm_trans_get_remove()`. The
 upstream `pacman_remove` print branch calls `print_packages` and jumps
-directly to transaction release. Both kinds of preview validate the root
+directly to transaction release. All three previews validate the root
 before initialization because they skip the ordinary lock check.
 This build omits remote sync databases and libarchive.
 The [database adapter](../ports/pacman/dbops_port.py)
@@ -1078,8 +1117,11 @@ write. Filesystem events show the order of writes and rollback.
 The [print tests](../tests/pacman_print_wsl.py) watch filesystem events
 during previews with and without a lock. They cover an obsolete database
 that fails during initialization, equal-length changes to installed files,
-invalid options, repeated dependencies and output errors. In the
-multi-target kernel and live tests a private lock marker must survive a
+invalid options, repeated dependencies and output errors. Local archive
+cases check literal paths, gzip sizes, a damaged final input and a path
+containing a newline. The `-Upgrade` board test previews a program before
+and after its required data upgrade, then checks that the old program
+still runs until the actual upgrade. In the multi-target kernel and live tests a private lock marker must survive a
 failed lookup and a valid preview. Both then compare formatted sizes to
 the input files, check for empty directories, install the same programs
 and verify that `-Sp --needed` returns an empty plan. Removal tests
@@ -1126,7 +1168,10 @@ restored Linux programs, then retries the same three-name removal.
 
 On the board, `-Sync -Multi -GroupRemove` first copies two archives
 into a new short directory so the `linux :uart` command fits exactly.
-Before creating a repository the test rejects a duplicate input, installs
+Before creating a repository it checks that `-Up` rejects a missing
+dependency, lists the supplied paths in dependency order, reports the
+stored size and preserves a private lock marker and empty destination.
+The test then rejects a duplicate input, installs
 the program and its dependency from explicit paths, checks their bytes,
 runs the program, removes the packages and checks the temporary directory
 is gone. It then installs by name and checks missing confirmation,

@@ -11,7 +11,8 @@ int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages);
 int pm_repo_add(alpm_list_t *targets, int needed);
 int pm_order_archives(alpm_list_t *packages);
 int pm_valid_print_format(const char *format);
-void pm_print_package(pmpkg_t *pkg, const char *format, int removing);
+enum pm_plan_source { PM_PLAN_SYNC, PM_PLAN_FILE, PM_PLAN_REMOVE };
+void pm_print_package(pmpkg_t *pkg, const char *format, enum pm_plan_source source);
 const struct pm_archive *pm_loaded_archive(const pmpkg_t *pkg);
 
 int pm_root_valid(void);

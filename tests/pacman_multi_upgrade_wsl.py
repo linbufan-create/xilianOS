@@ -132,7 +132,9 @@ class MultiUpgrade(unittest.TestCase):
             with self.subTest(options=options):
                 self.refuse(first, last, options=options)
         self.refuse(first, last, op="-Up")
-        self.refuse(first, last, op="-Up", options=())
+        before = sync.tree(self.root)
+        self.call("-Up", first, last, output=f"{first}\n{last}\n")
+        self.assertEqual(sync.tree(self.root), before)
         self.lock.write_bytes(b"another transaction")
         self.refuse(first, last)
         self.lock.unlink()

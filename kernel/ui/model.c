@@ -411,20 +411,41 @@ static unsigned word_length(const char *s) {
 
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? c+32 : c; }
 
-static int contains(const char *name, const char *query) {
-  for (; *name; ++name) {
+enum app_match { APP_MISS, APP_SUBSTRING, APP_PREFIX, APP_EXACT };
+struct app_order { unsigned exact_end, prefix_end; };
+
+static enum app_match match_name(const char *name, const char *query, uint8_t *offset) {
+  for (const char *p = name; *p; ++p) {
     unsigned i = 0;
-    while (query[i] && lower(query[i]) == lower(name[i])) ++i;
-    if (!query[i]) return 1;
+    while (query[i] && lower(query[i]) == lower(p[i])) ++i;
+    if (query[i]) continue;
+    *offset = (uint8_t)(p-name);
+    if (p != name) return APP_SUBSTRING;
+    return p[i] ? APP_PREFIX : APP_EXACT;
   }
-  return 0;
+  return APP_MISS;
 }
 
-static void add_result(const char *name, unsigned app) {
+static void add_result(struct app_order *order, const char *name, unsigned app) {
   unsigned n = word_length(name);
-  if (!n || d.apps.count >= UI_APP_LIMIT || !contains(name,d.apps.query)) return;
-  struct ui_result *r = &d.apps.items[d.apps.count++];
+  unsigned at = d.apps.count;
+  if (!n || at >= UI_APP_LIMIT) return;
+  uint8_t offset = 0;
+  if (*d.apps.query) {
+    enum app_match match = match_name(name,d.apps.query,&offset);
+    if (match == APP_MISS) return;
+    // Append to each group in discovery order. An exact insertion also
+    // pushes the end of the prefix group one slot to the right.
+    if (match == APP_PREFIX || match == APP_EXACT) {
+      at = order->prefix_end++;
+      if (match == APP_EXACT) at = order->exact_end++;
+    }
+  }
+  struct ui_result *r = &d.apps.items[at];
+  if (at < d.apps.count) memmove(r+1,r,(d.apps.count-at)*sizeof *r);
+  ++d.apps.count;
   r->app = app;
+  r->match_at = offset;
   memcpy(r->name,name,n+1);
 }
 
@@ -438,16 +459,17 @@ static int executable(char *path, const char *name) {
 }
 
 static void search_apps(void) {
+  struct app_order order = {0};
   d.apps.mode = APPS_LIST;
   d.apps.count = d.apps.index = 0;
-  for (unsigned i = 0; i < UI_TASKS; ++i) add_result(ui_apps[i],i);
+  for (unsigned i = 0; i < UI_TASKS; ++i) add_result(&order,ui_apps[i],i);
   int fd = fs_open(PROGRAMS,XOS_O_DIRECTORY);
   if (fd < 0) return;
   struct xos_dirent entry;
   char path[sizeof PROGRAMS + UI_APP_NAME+1];
   while (fs_getdents(fd,&entry) > 0) {
     if (entry.type == XOS_DT_REG && executable(path,entry.name))
-      add_result(entry.name,UI_TASKS);
+      add_result(&order,entry.name,UI_TASKS);
   }
   fs_close(fd);
 }

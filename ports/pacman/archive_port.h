@@ -17,6 +17,7 @@ struct pm_entry {
 struct pm_archive {
   char name[24], version[24];
   char arch[8], description[PM_DESCRIPTION_LEN];
+  unsigned stored_size; // Bytes read from the archive before decompression.
   unsigned size; // Sum of extracted file sizes, even without a declared size.
   unsigned count;
   // Entries are sorted by filename. Payload bytes stay in archive order.

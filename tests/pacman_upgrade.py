@@ -51,6 +51,12 @@ command("pacman --query --upgrades --quiet motd-data motd", "motd-data\nmotd\nEx
 command("pacman -Qutq", "motd\nExit 0")
 command("pacman -Qmq", "pacman\nExit 0")
 command("ls /ram/db/db.lck", "Not found")
+if not args.named:
+    command("pacman -Up /ram/t34aa0003/a", refused)
+    command("pacman --upgrade --print --print-format=%n-%v /ram/t34aa0002/a",
+            "motd-data-1.11-1\nExit 0")
+    command("pacman -Qu", updates)
+    command("ls /ram/bin/news.txt", "Not found")
 command(update_app, refused)
 command("pacman -Qu", updates)
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
@@ -74,6 +80,9 @@ command(update_data, "upgraded motd-data 1.11-1\nExit 0")
 command("pacman -Qu", "motd 1.0-1 -> 1.1-1\nExit 0")
 command("pacman -Qu motd-data", "Exit 1")
 command("linux /ram/bin/motd", "Welcome back to XilianOS, Cyrene!\nExit 0")
+if not args.named:
+    command("pacman -Up /ram/t34aa0003/a", "/ram/t34aa0003/a\nExit 0")
+    command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
 command(update_app, "upgraded motd 1.1-1\nExit 0")
 command("pacman -Qu", "Exit 1")
 command("pacman -Qm motd motd-data", "Exit 1")
@@ -82,6 +91,8 @@ if args.named:
     command(update_data, "warning: motd-data-1.11-1 is up to date -- skipping\n"
             " there is nothing to do\nExit 0")
     command("ls /ram/db/db.lck", "Not found")
+if not args.named:
+    command("pacman -Up /ram/t34aa0004/a", refused)
 command(add + "4/a", refused)
 command(add + "1/a", "error: '/ram/t34aa0001/a': duplicate target\nExit 1")
 command("pacman -Q", "motd 1.1-1\nmotd-data 1.11-1\npacman 3.5.4-1\nExit 0")
@@ -135,4 +146,5 @@ boot(kernel, tuple(cases), packets)
 if args.named:
     print("XILIANOS PACMAN NAMED UPGRADE PASS")
 else:
+    print("XILIANOS PACMAN UPGRADE PRINT PASS")
     print("XILIANOS PACMAN UPGRADE PASS")

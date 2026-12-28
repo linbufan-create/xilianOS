@@ -45,6 +45,9 @@ cases.extend([(f"ls {base}/bin", "(empty)"), (f"ls {base}/db/local", "(empty)"),
 send(pm, install + f" {base}/a", "installed motd-data 1.10-1\nExit 0")
 send(pm, f"-T -r {base} motd-data>=1.9", "Exit 0")
 send(pm, f"-T -r {base} motd-data>=1.11", "motd-data>=1.11\nExit 127")
+stored = IMAGE.with_name("motd-1.0-1-i386.pkg.tar.gz").stat().st_size
+cases.append((f"pacman -Upr{base} --print-format=%r:%s {second}/a",
+              f"local:{stored}\r\nExit 0"))
 send(pm, install + f" {second}/a", "installed motd 1.0-1\nExit 0")
 send(pm, f"-Q -r {base}", "motd 1.0-1\nmotd-data 1.10-1\nExit 0")
 send(pm, f"-T -r {base} motd motd-data=1.10", "Exit 0")
@@ -69,7 +72,13 @@ send(app, "put", "Saved /ram/local.pkg.tar.gz\nExit 0")
 group = "pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar"
 if len(group) > 63:
     raise AssertionError("Documented local group exceeds shell line limit")
+plan = "-Up /ram/local.pkg.tar.gz /ram/local.pkg.tar"
+ordered = "/ram/local.pkg.tar\n/ram/local.pkg.tar.gz\nExit 0"
+send(pm, plan, ordered)
 cases.extend([
+    ("pacman " + plan, ordered.replace("\n", "\r\n")),
+    ("pacman -Up --print-format=%r/%n-%v /ram/local.pkg.tar", "local/motd-data-1.10-1\r\nExit 0"),
+    ("pacman -Q", "pacman 3.5.4-1\r\nExit 0"),
     (group, "installed motd-data 1.10-1\r\ninstalled motd 1.0-1\r\nExit 0"),
     ("pacman -Qqkk", "Exit 0"),
     ("linux /ram/bin/motd", welcome),
@@ -88,5 +97,6 @@ cases.extend([
     ("cat /ram/bin/motd.txt", "reader-test"),
 ])
 run()
+print("XILIANOS PACMAN UART AND RESIDENT ARCHIVE PRINT PASS")
 print("XILIANOS PACMAN RESIDENT ARCHIVE GROUP PASS")
 print("XILIANOS PACMAN DEPENDENCIES PASS")

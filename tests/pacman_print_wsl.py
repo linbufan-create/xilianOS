@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run the production Linux i386 ELF's -Sp and -Rp plans in private WSL trees."""
+"""Run the production Linux i386 ELF's -Sp, -Up and -Rp plans in private WSL trees."""
 import os
 import unittest
 
@@ -61,11 +61,15 @@ class PrintPlan(unittest.TestCase):
         self.plan("-Sp", *reversed(names), output="".join(f"{path}\n" for path in paths))
         self.plan("-Sp", *names, "extra", reject=True)
         self.plan("-Sp", *names[:-1], names[0], reject=True)
-        self.bundle("extra")
+        extra = self.bundle("extra")
         self.plan("-Sp", *names, reject=True)
+        # An overfull sync catalog must have no bearing on explicit paths.
+        self.plan("-Up", *reversed(paths), output="".join(f"{path}\n" for path in paths))
+        self.plan("-Up", *paths, extra, reject=True)
+        self.plan("-Up", *paths[:-1], paths[0], reject=True)
 
     def test_existing_lock_survives_database_version_failure(self):
-        self.bundle("fresh")
+        file = self.bundle("fresh")
         self.lock.write_bytes(b"another writer")
         # A depends file makes the upstream local backend report version 1.
         # This rejects the NOLOCK transaction *during* alpm_trans_init.
@@ -73,9 +77,11 @@ class PrintPlan(unittest.TestCase):
         old.mkdir()
         (old / "depends").write_bytes(b"")
         self.plan("-Sp", "fresh", reject=True)
+        self.plan("-Up", file, reject=True)
         self.assertEqual(self.lock.read_bytes(), b"another writer")
         self.lock.unlink()
         self.plan("-Sp", "fresh", reject=True)
+        self.plan("-Up", file, reject=True)
 
     def test_archive_bytes_and_literal_percent(self):
         raw = self.bundle("base", version="3-2", stem="files")
@@ -160,13 +166,13 @@ class PrintPlan(unittest.TestCase):
 
     def test_previews_validate_the_root_without_taking_a_lock(self):
         self.bundle("app")
-        self.bundle("data")
+        data = self.bundle("data")
         self.install("app", output="installed app 1-1\n")
         alternate = self.root / "other"
         (alternate / "local").mkdir(parents=True)
         (alternate / "db.lck").write_bytes(b"other owner")
         self.lock.write_bytes(b"local owner")
-        for command, target in (("-Sp", "data"), ("-Rp", "app")):
+        for command, target in (("-Sp", "data"), ("-Rp", "app"), ("-Up", data)):
             self.plan(command, "--dbpath", alternate, target,
                       error="error: invalid transaction root")
         # Even with a mode probe in the way, printing checks the installed
@@ -174,6 +180,97 @@ class PrintPlan(unittest.TestCase):
         (self.bin / ".pm-mode").write_bytes(b"keep")
         self.plan("-Rp", "app", output="app-1-1\n")
         self.plan("-Sp", "data", output=f"{self.repo}/data.pkg.tar\n")
+        self.plan("-Up", data, output=f"{data}\n")
+
+    def test_archive_paths_sizes_and_dependency_order_match_commit(self):
+        core = self.bundle("core", version="1.10-2", stem="raw %s %n")
+        tool = self.bundle("tool", "core>=1.9", gzip=True, stem="z",
+                           files=[("bin/tool", b"z"*8192, 0o755)])
+        app = self.bundle("app", "tool", "core=1.10", stem="a")
+        (self.repo / "bad.pkg.tar").write_bytes(b"unrelated broken archive")
+        # Retain spelling, spaces and literal percent signs in a relative
+        # argument. Each size and path follows its package after reordering.
+        rel = f"./repo/{core.name}"
+        args = app, rel, tool
+        self.plan("-Up", rel, output=f"{rel}\n")
+        self.plan("-Up", *args, output=f"{rel}\n{tool}\n{app}\n")
+        self.lock.write_bytes(b"another transaction")
+        self.plan("--upgrade", "--print", "--print-format", "%r/%n %v %l %s %%v", *args,
+                  output=f"local/core 1.10-2 {rel} {core.stat().st_size} %v\n"
+                         f"local/tool 1-1 {tool} {tool.stat().st_size} %v\n"
+                         f"local/app 1-1 {app} {app.stat().st_size} %v\n")
+        self.lock.unlink()
+        self.call("-U", "--noconfirm", *args,
+                  output="installed core 1.10-2\ninstalled tool 1-1\ninstalled app 1-1\n")
+        self.query("-Qqkk")
+
+    def test_archive_preflight_errors_never_print_a_partial_plan(self):
+        leaf = self.bundle("leaf")
+        duplicate = self.bundle("leaf", version="3-1", stem="other")
+        app = self.bundle("app", "core>=2")
+        provider = self.bundle("core", version="2-1")
+        old = self.bundle("core", version="1-1", stem="old")
+        a = self.bundle("a", "b")
+        b = self.bundle("b", "a")
+        overlap = self.bundle("overlap", files=[("bin/leaf", b"conflict", 0o755)])
+        broken = self.bundle("broken", gzip=True)
+        broken.write_bytes(broken.read_bytes()[:-2])
+        # A valid archive whose path would forge another output line.
+        multiline = self.bundle("multi", stem="real\nforged")
+        self.plan("-Up", multiline, reject=True)
+        link = self.root / "link"
+        link.symlink_to(provider)
+        for targets in [(duplicate,), (app,), (app, old), (a, b), (overlap,), (broken,),
+                        (multiline,), (link,), (self.repo / "absent",), (self.repo,), ("",)]:
+            with self.subTest(targets=targets):
+                self.plan("-Up", leaf, *targets, reject=True)
+        # The provider in repo/ only counts if explicitly named.
+        self.plan("-Up", leaf, app, provider, output=f"{leaf}\n{provider}\n{app}\n")
+        (self.bin / "app").write_bytes(b"unmanaged")
+        self.plan("-Up", leaf, app, provider, reject=True)
+
+    def test_archive_upgrade_checks_dependencies_and_installed_fingerprints(self):
+        core = self.bundle("core", version="1.9-1")
+        app = self.bundle("app", "core<2")
+        self.call("-U", "--noconfirm", app, core,
+                  output="installed core 1.9-1\ninstalled app 1-1\n")
+        self.lock.write_bytes(b"foreign lock")
+        leaf = self.bundle("leaf", "core>=1.9")
+        self.plan("-Up", leaf, output=f"{leaf}\n")
+        self.plan("-Up", core, reject=True)
+        for version in ("1.8-1", "2-1"):
+            self.plan("-Up", self.bundle("core", version=version), reject=True)
+        new = self.bundle("core", version="1.10-1", gzip=True)
+        self.plan("-Up", "--print-format=%r:%n-%v %s", new,
+                  output=f"local:core-1.10-1 {new.stat().st_size}\n")
+        self.plan("-Up", leaf, new, reject=True)
+        record = self.local / "core-1.9-1"
+        for path in (self.bin / "core", record / "desc", record / "files"):
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                path.write_bytes(original[:-1] + b"!")
+                self.plan("-Up", new, reject=True)
+                path.write_bytes(original)
+        self.plan("-Up", new, output=f"{new}\n")
+        self.query("-Qqkk")
+
+    def test_archive_invalid_options_and_output_errors(self):
+        first = self.bundle("first")
+        last = self.bundle("last", gzip=True)
+        for args in (("-Up",), ("-Upq", first), ("-Up", "--needed", first),
+                     ("-Up", "--noconfirm", first),
+                     ("--upgrade", "--print", "--noconfirm", first),
+                     ("-U", "--file", first), ("-U", "--print-format=%n", first),
+                     ("-U", "--noconfirm", "--print-format=%n", first),
+                     ("-U", "--noconfirm", "--print-format", "%n", first, last),
+                     ("-Up", "--print-format=%n", "--print-format=%v", first)):
+            with self.subTest(args=args):
+                self.plan(*args, reject=True)
+        self.plan("-Up", "--print-format", "x"*125 + "%n", first,
+                  output="x"*125 + "first\n")
+        with open("/dev/full", "wb") as full:
+            self.plan("-Up", first, fail=True, stdout=full)
+            self.plan("-Up", "--print-format=%l %s", first, last, fail=True, stdout=full)
 
     def test_removal_default_and_format_use_installed_bytes(self):
         files = [("bin/z", b"A"*8192, 0o755), ("bin/a", b"b\0c", 0o644)]
@@ -290,12 +387,12 @@ class PrintPlan(unittest.TestCase):
         for fmt in ("", "%", "%x", "%n%", "%n %10s", "%n\n%l", "\x7f", "\u00e9", "x"*128):
             with self.subTest(fmt=fmt):
                 self.plan("-Sp", "--print-format", fmt, "fresh", reject=True)
+                self.plan("-Up", "--print-format", fmt, fresh, reject=True)
         for args in (("-Sp",), ("-Spq", "fresh"), ("-Slp",), ("-Sip", "fresh"),
                      ("-Ssp", "fresh"), ("-S", "--file", "fresh"),
                      ("-S", "--print-format=%n", "fresh"), ("-Q", "--print", fresh),
                      ("-Sp", "--print-format=%n", "--print-format=%v", "fresh"),
                      ("-Qp", "--print-format=%n", fresh), ("-Rp", "--noconfirm", "old"),
-                     ("-Up", fresh),
                      ("-Sp", "--noconfirm", "fresh"), ("-S", "--noconfirm", "--print", "fresh"),
                      ("-S", "--noconfirm", "--print-format=%n", "fresh")):
             with self.subTest(args=args):

@@ -135,7 +135,8 @@ def check_allocation(out):
         binary.write_bytes((out / "alloc.elf").read_bytes())
         binary.chmod(0o700)
         lock = root / "db/db.lck"
-        for flags in (["-Sp"], ["-S", "--noconfirm"], ["-Rp"], ["-R", "--noconfirm"]):
+        for flags in (["-Sp"], ["-S", "--noconfirm"], ["-Rp"], ["-R", "--noconfirm"],
+                      ["-Up"], ["-U", "--noconfirm"]):
             preview = "--noconfirm" not in flags
             if preview:
                 lock.write_bytes(b"other writer")

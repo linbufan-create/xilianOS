@@ -100,7 +100,11 @@ pmpkg_t *pm_load_package(const char *filename, int full) {
   pkg->infolevel = INFRQ_ALL;
   pkg->name = strdup(set->payload.name);
   pkg->version = strdup(set->payload.version);
-  if (!pkg->name || !pkg->version) goto nomem;
+  // Retain the actual input path across dependency ordering. The scanner
+  // reuses its path buffer, and a direct -U path need not match .PKGINFO.
+  pkg->filename = strdup(filename);
+  pkg->size = set->payload.stored_size;
+  if (!pkg->name || !pkg->version || !pkg->filename) goto nomem;
   for (unsigned i = 0; i < set->payload.count; ++i) {
     const struct pm_entry *entry = &set->payload.entries[i];
     char *file = strdup(entry->file);

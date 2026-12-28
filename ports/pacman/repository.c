@@ -58,10 +58,6 @@ int pm_repo_scan(alpm_list_t **packages) {
     pmpkg_t *pkg;
     if (lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
         alpm_pkg_load(path, 1, &pkg) || _alpm_pkg_find(list, pkg->name)) break;
-    // Keep the actual location, not a name reconstructed from .PKGINFO.
-    pkg->filename = strdup(path);
-    if (!pkg->filename) break;
-    pkg->size = st.st_size;
     list = alpm_list_add(list, pkg);
     if (!list || alpm_list_last(list)->data != pkg) break;
     ++count;
@@ -87,7 +83,8 @@ int pm_valid_print_format(const char *format) {
 
 // Stream exactly one pass. Expanded paths can contain percent signs;
 // never feed them back through the format parser or use them as formats.
-void pm_print_package(pmpkg_t *pkg, const char *format, int removing) {
+void pm_print_package(pmpkg_t *pkg, const char *format, enum pm_plan_source source) {
+  int removing = source == PM_PLAN_REMOVE;
   for (const char *p = format; *p; ++p) {
     if (*p != '%') {
       putchar(*p);
@@ -96,7 +93,7 @@ void pm_print_package(pmpkg_t *pkg, const char *format, int removing) {
     ++p;
     if (*p == 'n') fputs(alpm_pkg_get_name(pkg), stdout);
     else if (*p == 'v') fputs(alpm_pkg_get_version(pkg), stdout);
-    else if (*p == 'r') fputs(removing ? "local" : "offline", stdout);
+    else if (*p == 'r') fputs(source == PM_PLAN_SYNC ? "offline" : "local", stdout);
     else if (*p == 'l' && removing) printf("%s-%s", pkg->name, pkg->version);
     else if (*p == 'l') fputs(pkg->filename, stdout);
     else if (*p == 's') printf("%u", (unsigned)(removing ? pkg->isize : pkg->size));
