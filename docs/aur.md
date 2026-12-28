@@ -1,13 +1,14 @@
 # Build an AUR source port for XilianOS
 
 The host can inspect [AUR](https://wiki.archlinux.org/title/Arch_User_Repository)
-package bases. It cross-builds nine reviewed source snapshots for
+package bases. It cross-builds ten reviewed source snapshots for
 the XilianOS i386 ABI. The on-board pacman performs local transactions.
 
 | AUR base | Source release | Guest program |
 | --- | --- | --- |
 | [csvquote-git](https://aur.archlinux.org/packages/csvquote-git) | [csvquote](https://github.com/dbro/csvquote/tree/baf37fa4cccc656282551db4ea7ce4ec6b9c318e) 0.r52.baf37fa-1 | Protect delimiters in quoted CSV fields and undo escaping |
 | [ddate](https://aur.archlinux.org/packages/ddate) | [ddate](https://github.com/bo0ts/ddate/tree/v0.2.2) 0.2.2-3 | Convert Gregorian dates to the Discordian calendar |
+| [fex](https://aur.archlinux.org/packages/fex) | [fex](https://github.com/jordansissel/fex/tree/v2.0.0) 2.0.0-1 | Extract fields by number, group, range or nested selector |
 | [grepcidr](https://aur.archlinux.org/packages/grepcidr) | [grepcidr](https://www.pc-tools.net/unix/grepcidr/) 2.0-1 | Filter IPv4 and IPv6 text in local files |
 | [hello](https://aur.archlinux.org/packages/hello) | [GNU Hello](https://www.gnu.org/software/hello/) 2.12.3-1 | Print a greeting |
 | [hexd](https://aur.archlinux.org/packages/hexd) | [hexd](https://github.com/FireyFly/hexd/tree/v1.1.0) 1.1.0-1 | Dump files or stdin with byte ranges and optional colors |
@@ -24,6 +25,8 @@ in a clean checkout with Python 3.10 or newer. Run from the repository root.
 ```powershell
 python -B scripts/xaur.py -Si hello
 python -B scripts/xaur.py -Si yay
+python -B scripts/xaur.py -S fex
+python -B tests/makepkg_i386.py --package fex --check-only
 python -B scripts/xaur.py -S qprint
 python -B tests/makepkg_i386.py --package qprint --check-only
 python -B scripts/xaur.py -S csvquote-git
@@ -156,6 +159,24 @@ rejects NUL bytes and overlong lines. Do not use -f, in-place editing or
 file commands in scripts. The [pipeline runner](pipes.md) can filter output
 from pacman or ddate on kernels with anonymous pipe support.
 
+`-S fex` pins AUR revision `73f5d045162bc4d38054923f0b561dea37f87b8e`.
+The adapter verifies Jordan Sissel's v2.0.0 archive, source, header,
+[license notice](../ports/aur/fex/LICENSE) and version. The
+[recipe](../ports/makepkg/fex/PKGBUILD) builds an i386 filter using
+[local changes](../ports/aur/fex/prepare.py) for the small runtime.
+The binary includes the original notice, change summary and
+[Apache 2.0 text](../ports/aur/fex/Apache-2.0). Keep these with the
+corresponding sources and the GPL-3.0-only XilianOS runtime.
+
+Use `-f FILE` for an ordinary file, or omit it to read stdin. The line
+limit is 4096 bytes. Embedded NUL bytes and regular expression selectors
+are rejected. With `red:green:blue` as input, `:2` selects `green` and
+`:{1,-1}` selects `red:blue`. The HD launcher has a narrower argument
+alphabet. For `192.0.2.7` in `/ram/ip`, enter `-f /ram/ip .2` to select
+the second field, `0`. A colon selector needs the shell.
+Use [PIPELINE.ELF](pipes.md) with `pacman -Q fex | fex 2` from
+`/ram/bin` to print the installed version from pacman's output.
+
 `-S qprint` pins AUR revision `83c8a4b0f73ac923a415aaa603b2a1df02ef7e37`
 and retrieves John Walker's 1.1 archive over HTTPS. The adapter checks the
 archive, C source and [public domain notice](../ports/aur/qprint/COPYING).
@@ -167,13 +188,15 @@ position across paired line endings. Use `-d` to decode, `-e` to encode
 and `-eb` for binary input. Input comes from one file or stdin. Output
 goes only to stdout. A second filename is rejected.
 
-For all nine ports the local PKGBUILD and makepkg configuration must match
+For all ten ports the local PKGBUILD and makepkg configuration must match
 the selected XilianOS commit. The builds never source the downloaded
 PKGBUILD. Use `--fetch-only` to populate the revision-specific cache under `build/aur`.
 If upstream changes, review the new version before changing the pins.
 A previously populated cache can be checked and reused without network access.
 
 ```powershell
+python -B scripts/xaur.py -S fex --offline
+wsl -d Ubuntu --exec python3 -B tests/fex_wsl.py build/makepkg_fex.elf -v
 python -B scripts/xaur.py -S qprint --offline
 wsl -d Ubuntu --exec python3 -B tests/qprint_wsl.py build/makepkg_qprint.elf -v
 python -B scripts/xaur.py -S csvquote-git --offline
@@ -211,7 +234,7 @@ redistributing. Do not publish the raw host archive with its build metadata.
 `--repo` creates `build/pm_aur.elf` with the normalized archives from the
 selected builds. The host verifies every source before starting makepkg.
 The bundle accepts one to eight distinct single-program ports and at most
-256 KiB of archives. Only the nine names above have reviewed recipes.
+256 KiB of archives. Only the ten names above have reviewed recipes.
 The host never runs the external AUR shell scripts.
 
 For the eight-program bundle, use the following commands instead of the
@@ -291,7 +314,7 @@ and leaves the repository available for later use. For all eight, use
 Use `--inbox BASE` with `--repo` to build one more distinct program
 alongside the catalog. All sources must pass verification before any
 build begins. The separate archive consumes no catalog slot and does
-not appear in `pacman -Sl`. The local database can track all nine programs.
+not appear in `pacman -Sl`. The local database can track all ten programs.
 
 ```powershell
 python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo --inbox qprint
@@ -324,6 +347,38 @@ Use `pacman -R --noconfirm qprint` to uninstall it. To install qprint by
 name instead, replace `ddate` with `qprint` in the host catalog and shell
 install commands, and omit `--inbox`. Use a fresh repository for that case.
 
+### Ten programs in one session
+
+The host accepts several distinct names after a single `--inbox`.
+All are verified before compilation. The eight packages in `pm_aur.elf`
+stay unchanged. Each extra archive is a separate `put` followed by a
+local transaction. This keeps the eight-entry catalog intact.
+
+```powershell
+python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo --inbox qprint fex
+python -B tests/aur_repo.py --desktop --inbox qprint fex --ports csvquote-git ddate grepcidr hello hexd minised urlencode xdump
+```
+
+The second command uses a disposable guest. For manual use, complete
+the qprint procedure above and keep it installed. Remove your own
+`/ram/local.pkg.tar` after a successful check. Repeat the transfer with
+`pm_fex.elf` and check for `Saved /ram/local.pkg.tar` and `Exit 0` before
+running the commands below. Use an unused file path for the example.
+RAMFS has 64 entries, including package metadata, locks and directories.
+Leave space for transactions by removing your own temporary inputs.
+
+```text
+pacman -Qpil /ram/local.pkg.tar
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Qkk fex
+write /ram/fields red:green:blue
+linux /ram/bin/fex -f /ram/fields :2
+linux /ram/bin/fex -f /ram/fields :{1,-1}
+```
+
+To include fex in the name catalog instead, use a fresh repository,
+replace `ddate` with `fex` in the eight-port commands and omit `--inbox`.
+
 ## Try it on a running board
 
 Use an idle shell with the [resident client](pacman.md) already staged.
@@ -349,6 +404,7 @@ pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package csvquote
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package hexd
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package minised
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package qprint
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package fex
 ```
 
 To keep the program in RAMFS for the current session, use the transfer

@@ -61,6 +61,7 @@ and accepts the shell commands below.
 | Ctrl+F | HD USB mirror only | Search the open application list |
 | Left / Right, Home / End (search draft) | HD USB mirror only | Move the caret one character or jump to the start or end |
 | Shift with Left / Right, Home / End or click | HD USB search draft only | Extend or shrink the selection |
+| Drag in the search draft | HD USB mirror only | Select text. Hold Shift to keep the original anchor. |
 | Ctrl+Left / Ctrl+Right (search draft) | HD USB mirror only | Move by part of a name. Hold Shift to select. |
 | Double-click text in the search draft | HD USB mirror only | Select a run of letters and digits or a run of separators |
 | Ctrl+A / Ctrl+V (search draft) | HD USB mirror only | Select all / paste a name into the open Apps search |
@@ -250,6 +251,13 @@ the first jump collapses an existing selection to the chosen edge.
 These keys also work while Alt+F2 opens Apps. Once the list appears,
 double-click a name part to select it. For example, double-click `v2`
 in `tool-v2` and type `v3` to keep the hyphen and change the version.
+
+Drag from inside the draft to select individual characters. Hold **Shift**
+when pressing the mouse button to continue from the current anchor.
+Double-click and hold the second press to drag by whole name parts.
+Dragging across Clear or the results only changes the selection. Release
+to finish selecting, then type to replace it or press **Esc** to cancel
+the draft.
 
 **Ctrl+Backspace** and **Ctrl+Delete** remove the same span a jump would
 cross, or just the highlighted text if selected. With the caret before
@@ -823,6 +831,8 @@ Separate host tests edit a draft before and after a delayed Apps frame,
 click inside the search field at both viewer scales and hold Delete
 across an update to the Recent list. They also check selection and
 replacement with a mock clipboard, including rejected and stale pastes.
+Drag tests cover reverse selection, Shift, whole name parts, release
+outside the field and cancellation on a queued frame or focus loss.
 Undo tests cover both selection directions, both redo shortcuts,
 the 32-edit limit, focus loss, delayed frames and held keys across
 the Clear Recent confirmation.

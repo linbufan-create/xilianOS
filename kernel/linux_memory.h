@@ -18,6 +18,9 @@ void linux_maps_begin(void);
 // Full profile dispatch. linux_mmap2 below remains the page allocator.
 int linux_map(uint32_t heap, uint32_t hint, unsigned len, unsigned prot,
               unsigned flags, int fd, unsigned pgoff);
+#define LINUX_MAP_FIXED_NOREPLACE 0x100000u
+int linux_map_pages(uint32_t heap, uint32_t hint, unsigned len, int exact, int from_file);
+int linux_mremap(uint32_t heap, uint32_t addr, unsigned old_len, unsigned new_len, unsigned flags);
 int linux_old_mmap(uint32_t heap, uint32_t args);
 int linux_mmap2(uint32_t heap, uint32_t hint, unsigned len, unsigned prot,
                 unsigned flags, int fd, unsigned pgoff);

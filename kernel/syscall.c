@@ -561,6 +561,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       case 192: return linux_mmap2(heap_end, a, b, c, d, (int)e, f);
 #else
       case 90: return linux_old_mmap(heap_end, a);
+      case 163: return linux_mremap(heap_end, a, b, c, d);
       case 192: return linux_map(heap_end, a, b, c, d, (int)e, f);
 #endif
       case 180: case 181: // pread64/pwrite64 use ESI:low, EDI:high on i386.

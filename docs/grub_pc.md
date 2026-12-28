@@ -102,6 +102,10 @@ cooperative switching, TLS selectors, live waits and streaming beyond
 With [POLL.ELF](poll.md) and [makepkg_csvquote.elf](aur.md), add
 `--poll --csvquote` to check descriptor readiness, error paths, i386
 timeout layouts and the exact escaped CSV bytes through the guest UART.
+Use `--remap --fex` with [REMAP.ELF](filemap.md#resize-an-anonymous-mapping)
+and [makepkg_fex.elf](aur.md) for anonymous page relocation and field
+selection. Add `--aur --pipe` with the corresponding package and pipe
+fixtures to pass the output of pacman to the installed fex program.
 Use `--filemap --qprint` with [FILEMAP.ELF](filemap.md) and
 [makepkg_qprint.elf](aur.md) to test private mappings and MIME conversion.
 With `--packages --aur` and pm_qprint.elf this also maps the installed

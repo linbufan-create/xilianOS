@@ -80,6 +80,22 @@ class AurCli(unittest.TestCase):
         self.assertEqual(self.steps.mock_calls, expected)
         self.assertIn("build/pm_qprint.elf", self.output.getvalue())
 
+    def test_extra_inbox_list(self):
+        self.steps.prepare.side_effect = [Path("hello.c"), Path("qprint.c"), Path("fex.c")]
+        self.invoke("-S", "hello", "--repo", "--inbox", "qprint", "fex")
+        self.assertEqual(self.steps.prepare.call_count, 3)
+        self.assertEqual(self.steps.build.call_count, 3)
+        self.steps.bundle.assert_called_once_with([xaur.PORTS["hello"].recipe])
+        for name in ("qprint", "fex"):
+            self.assertIn(f"build/pm_{name}.elf", self.output.getvalue())
+
+    def test_last_extra_rejected_before_compilation(self):
+        self.steps.prepare.side_effect = [Path("hello.c"), Path("qprint.c"), ValueError("bad final")]
+        with self.assertRaisesRegex(ValueError, "bad final"):
+            self.invoke("-S", "hello", "--repo", "--inbox", "qprint", "fex")
+        self.steps.build.assert_not_called()
+        self.steps.bundle.assert_not_called()
+
     def test_inbox_verification_precedes_all_compilation(self):
         self.steps.prepare.side_effect = [Path("hello.c"), ValueError("bad extra port")]
         with self.assertRaisesRegex(ValueError, "bad extra port"):
@@ -111,6 +127,8 @@ class AurCli(unittest.TestCase):
                      ("-S", "qprint", "--repo", "--inbox", "qprint"),
                      ("-S", "qprint", "--repo", "--inbox", "hello", "--inbox", "xdump"),
                      ("-Si", "hello", "--inbox", "qprint"),
+                     ("-S", "hello", "--repo", "--inbox", "fex", "fex"),
+                     ("-S", "hello", "--repo", "--inbox", "fex", "hello"),
                      ("-S", "urlencode", "-S", "urlencode"),
                      ("-S", "urlencode", "--repo", "--fetch-only"),
                      ("-Si", "hello", "--repo"), ("-Si", "hello", "--offline"),
@@ -201,6 +219,23 @@ class Aur(unittest.TestCase):
             moving = replace(port, download=port.download.rsplit("/", 1)[0] + "/HEAD")
             with contextlib.redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "VCS"):
                 xaur.prepare(moving, cache, True)
+
+    def test_fex_source(self):
+        port = xaur.PORTS["fex"]
+        self.assertEqual(port.recipe, xaur.xos.FEX)
+        self.assertEqual(port.recipe.version, "2.0.0-1")
+        self.assertEqual(port.members, ("fex.c", "fex.h", "LICENSE", "VERSION"))
+        self.assertEqual(port.archive, "v2.0.0.tar.gz")
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+            cache = Path(temp) / "copy"
+            shutil.copytree(ROOT / "build/aur" / port.revision, cache)
+            with contextlib.redirect_stdout(StringIO()):
+                for member in port.members:
+                    # Even a verified tarball needs the audited member pins.
+                    pins = dict(port.digests)
+                    pins[member] = "0" * 64
+                    with self.subTest(member=member), self.assertRaises(ValueError):
+                        xaur.prepare(replace(port, digests=pins), cache, True)
 
     def test_qprint_source(self):
         port = xaur.PORTS["qprint"]

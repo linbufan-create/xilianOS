@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Attach to an idle, already staged session. Use only this run's private root.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
-      [ValidateSet('vercmp','xostext','hello','xdump','urlencode','grepcidr','ddate','minised','hexd','csvquote','qprint','pmclient','aur')][string]$Package = 'vercmp')
+      [ValidateSet('vercmp','xostext','hello','xdump','urlencode','grepcidr','ddate','minised','hexd','csvquote','qprint','fex','pmclient','aur')][string]$Package = 'vercmp')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pm = "$root/build/pacman.elf"
@@ -22,7 +22,7 @@ if ($batch) {
   $label = 'vercmp 3.5.4-1'
   $listing = "vercmp $base/bin/vercmp"
   $integrity = 'vercmp: 1 total file, 0 altered files'
-} elseif ($Package -cin @('pmclient','hello','xdump','urlencode','grepcidr','ddate','minised','hexd','csvquote','qprint')) {
+} elseif ($Package -cin @('pmclient','hello','xdump','urlencode','grepcidr','ddate','minised','hexd','csvquote','qprint','fex')) {
   $label = switch ($Package) {
     'hello' { 'hello 2.12.3-1' }
     'xdump' { 'xdump 1.0.0-1' }
@@ -32,6 +32,7 @@ if ($batch) {
     'hexd' { 'hexd 1.1.0-1' }
     'csvquote' { 'csvquote 0.r52.baf37fa-1' }
     'qprint' { 'qprint 1.1-1' }
+    'fex' { 'fex 2.0.0-1' }
     'grepcidr' { 'grepcidr 2.0-1' }
     'pmclient' { 'pmclient 3.5.4-1' }
   }
@@ -114,6 +115,17 @@ try {
     Test-XosShell "linux $base/bin/vercmp 1:1.0-1 9.9-9" "1`nExit 0"
   } elseif ($Package -ceq 'pmclient') {
     Test-XosShell "linux $base/bin/pmclient -Q pacman" "pacman 3.5.4-1`nExit 0"
+  } elseif ($Package -ceq 'fex') {
+    Test-XosShell "ls $base/i" 'Not found'
+    Test-XosShell "write $base/i red:green:blue" 'OK'
+    try {
+      Test-XosShell "linux $base/bin/fex -f $base/i :2" "green`nExit 0"
+      Test-XosShell "linux $base/bin/fex -f $base/i :{1,-1}" "red:blue`nExit 0"
+    } finally {
+      Test-XosShell "cat $base/i" 'red:green:blue'
+      Test-XosShell "rm $base/i" 'OK'
+      Test-XosShell "ls $base/i" 'Not found'
+    }
   } elseif ($Package -ceq 'qprint') {
     Test-XosShell "ls $base/i" 'Not found'
     Test-XosShell "write $base/i X=69lian=21" 'OK'

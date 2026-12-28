@@ -15,7 +15,7 @@ int linux_map(uint32_t heap, uint32_t hint, unsigned len, unsigned prot,
   flags &= ~(DENYWRITE | EXECUTABLE);
   if (flags & ANONYMOUS) return linux_mmap2(heap, hint, len, prot, flags, fd, pgoff);
   if (!len || !(flags & 3) || (flags & 3) == 3) return -22;
-  if (flags != PRIVATE || !(prot & READ) || (prot & ~(READ | WRITE | EXEC))) return -95;
+  if ((flags & ~LINUX_MAP_FIXED_NOREPLACE) != PRIVATE || !(prot & READ) || (prot & ~(READ | WRITE | EXEC))) return -95;
 
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
@@ -24,7 +24,8 @@ int linux_map(uint32_t heap, uint32_t hint, unsigned len, unsigned prot,
   if ((linux_fcntl(fd, 3, 0) & 3) == XOS_O_WRONLY) return -13;
   struct file *file = fs_file(raw);
   if (!file || file->ops == &dev_ops || file->flags == XOS_O_DIRECTORY) return -19;
-  if (len > APP_LIMIT - heap) return -12;
+  int exact = flags & LINUX_MAP_FIXED_NOREPLACE;
+  if (len > APP_LIMIT - (exact ? APP_BASE : heap)) return -12;
 
   // Check in pages before converting to the VFS's 32-bit byte offsets.
   // A Linux access to a page wholly after EOF could raise SIGBUS. Refuse
@@ -37,9 +38,9 @@ int linux_map(uint32_t heap, uint32_t hint, unsigned len, unsigned prot,
   if (span - PAGE >= bytes) return -95;
   if (bytes > span) bytes = span;
 
-  // Reuse the anonymous allocator and its fork reservation. Do not consume
+  // Reuse the shared page allocator and its fork reservation. Do not consume
   // a VFS slot, disturb a dup alias or expose an address after a short read.
-  int addr = linux_mmap2(heap, hint, span, READ | WRITE, PRIVATE | ANONYMOUS, -1, 0);
+  int addr = linux_map_pages(heap, hint, span, exact, 1);
   if (addr < 0) return addr;
   unsigned done = 0;
   while (done < bytes) {

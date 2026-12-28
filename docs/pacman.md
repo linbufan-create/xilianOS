@@ -66,9 +66,9 @@ commands. These are digital checks, independent of a physical display.
 ## Build GNU Hello and test larger packages
 
 The [AUR host adapter](aur.md) builds GNU Hello, urlencode, xdump, grepcidr,
-ddate, hexd, csvquote, minised and qprint. The [offline repository](aur.md#install-by-name)
+ddate, fex, hexd, csvquote, minised and qprint. The [offline repository](aur.md#install-by-name)
 holds eight packages. Install these in two groups to fit the shell's argument
-limit and [use the inbox](aur.md#one-extra-package) for the ninth.
+limit and [use the inbox](aur.md#ten-programs-in-one-session) for qprint and fex.
 The [pipeline example](pipes.md) filters pacman query output with minised.
 To exercise the payload limit with a real executable, use a freshly built
 client in a separate test package called `pmclient`. It contains a second

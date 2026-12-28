@@ -52,7 +52,7 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-The [AUR source adapter](docs/aur.md) cross-builds nine reviewed programs.
+The [AUR source adapter](docs/aur.md) cross-builds ten reviewed programs.
 Run `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.
 It verifies the pinned recipes and sources, then uses local build scripts.
 [Transfer the bundle](docs/aur.md#install-by-name) to populate the offline
@@ -65,10 +65,11 @@ linux /ram/bin/hexd -p -w4 /ram/pm.conf
 linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
 ```
 
-To include the ninth program, append `--inbox qprint` to the PC build
-command. [Transfer its separate archive](docs/aur.md#one-extra-package)
-and install it with `pacman -U`. Use `linux /ram/bin/qprint -d /ram/qp`
-to decode a quoted-printable file to standard output.
+Append `--inbox qprint fex` to the PC command to build both additional
+packages. [Transfer and install each archive](docs/aur.md#one-extra-package)
+separately with `pacman -U`. Use `linux /ram/bin/qprint -d /ram/qp`
+to decode quoted-printable text. If `/ram/fields` contains `red:green:blue`,
+`linux /ram/bin/fex -f /ram/fields :2` prints `green`.
 
 Build `csvquote-git` on the PC and install it as `csvquote`. For example,
 `linux /ram/bin/csvquote -q Q /ram/csv` protects delimiters inside
@@ -255,7 +256,8 @@ the caret or clicking. Once Apps opens, **Ctrl+V** inserts text or replaces
 a selection. Invalid pastes or queries over 22 characters leave the draft
 unchanged. **Ctrl+Z** undoes a draft edit and **Ctrl+Shift+Z** redoes it.
 Use **Ctrl+Left/Right** to move by name segment. Hold **Shift** to extend
-the selection or double-click to select a run of letters and digits or separators.
+the selection. Drag inside the search field to select text. Double-click
+and drag to select whole runs of letters and digits or separators.
 **Ctrl+Backspace** and **Ctrl+Delete** remove part of a name at a time.
 Review a program and press **F10** to run it.
 
@@ -717,6 +719,7 @@ file with that name is left untouched and the test stops. Expect
 | 168, 308, 309, 413, 414 | poll, pselect6, ppoll and time64 forms | Full kernels support [readiness checks and cooperative waits](docs/poll.md). No timed sleep or signal mask |
 | 90, 192 | mmap, mmap2 | Full kernels support [private snapshots of regular files](docs/filemap.md). Pass a byte offset in the old argument block or a page offset to mmap2 |
 | 192 | mmap2 | All profiles support private anonymous read/write pages with prot 3, flags 0x22, fd -1 and offset 0 |
+| 163 | mremap | Full kernels can [resize an anonymous mapping](docs/filemap.md#resize-an-anonymous-mapping). Set MREMAP_MAYMOVE to allow relocation |
 | 91 | munmap | Page-aligned start and a nonzero length rounded up to 4 KiB. A partial unmap preserves both neighbors |
 | 180, 181 | pread64, pwrite64 | Use an explicit 64-bit byte offset without moving the shared file position |
 | 145, 146 | readv, writev | Up to 1024 i386 pointer/length pairs. Skip empty buffers, stop on short transfers and return bytes already transferred on a later error |
@@ -733,6 +736,7 @@ the heap and 0x780000. It tries a page-aligned hint, then searches downward.
 Every allocation is zeroed before use. A conflicting `brk` returns the old
 break. Running out of contiguous pages returns -ENOMEM. Private file
 mappings copy RAMFS or FAT32 data immediately. Changes stay in memory.
+For exact placement, `MAP_FIXED_NOREPLACE` returns `-EEXIST` on collision.
 Shared mappings, MAP_FIXED and protection changes are unsupported. Each Linux launch
 starts with an empty map. The kernel checks syscall buffers against live
 pages, but direct CPU accesses after munmap cannot be trapped on this core.

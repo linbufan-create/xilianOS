@@ -70,6 +70,11 @@ HEXD = Recipe(
     ("scripts/build_hexd.ps1", "ports/aur/hexd", "ports/pacman/entry.s",
      "ports/pacman/getopt.c", "ports/pacman/posix.c", "ports/pacman/strings.c",
      "ports/pacman/include", "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
+FEX = Recipe(
+    "fex", "2.0.0-1", "Flexible field/token extraction", ("fex",),
+    ("scripts/build_fex.ps1", "ports/aur/fex", "ports/pacman/entry.s",
+     "ports/pacman/strings.c", "ports/pacman/posix.c", "ports/pacman/include",
+     "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
 QPRINT = Recipe(
     "qprint", "1.1-1", "Quoted-Printable format (RFC1521) encode / decode.", ("qprint",),
     ("scripts/build_qprint.ps1", "ports/aur/qprint", "ports/pacman/entry.s",

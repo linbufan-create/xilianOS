@@ -82,6 +82,18 @@ PORTS = {
         "ddate.c": "62bbbc20376043f03b6ef67cc4d80f944c53ebd5e47bd9e929aea7fcbd7d23bd",
         "README.org": "45889796e54978d985cf313725fde87ee46a0f7af719adf7e4fb5f37a3fb814b",
     }),
+    "fex": Port(xos.FEX, "73f5d045162bc4d38054923f0b561dea37f87b8e",
+                "https://github.com/jordansissel/fex/archive/v2.0.0.tar.gz",
+                "https://codeload.github.com/jordansissel/fex/tar.gz/refs/tags/v2.0.0",
+                "i686", ("fex.c", "fex.h", "LICENSE", "VERSION"), {
+        ".SRCINFO": "11d097701b06040ffad38f161d83d166f2439d9c6d3ab2e42979a3db125a4fe2",
+        "PKGBUILD": "80f887a24337003b6246d26dde7dbb60a2d0bb9a3435fc982c0d17427566537b",
+        "v2.0.0.tar.gz": "b023711ddab9e656c077921c94d4346e21ab60d8c6d80b00191f3d581f4dfd7c",
+        "fex.c": "e5c53e6ec314e7b6e1cb2f6e9c79751cca50032eaecb94b8a65d80ee4da62945",
+        "fex.h": "244a745ae34028da9c88415f133d42be6721a08840be9b2d23140c66212bfa1f",
+        "LICENSE": "2550bced318d7d61ffdfdf7fe8e088183878c1335f14732ea2ef550ce4b30e0e",
+        "VERSION": "f44cfd9cf11c22a66d4d46b98d549d4c371e51a52d70ba12f8dc0adf58af1273",
+    }),
     "grepcidr": Port(xos.GREPCIDR, "eebb307fb2c9c20125ff604780a8421b999046df",
                      "http://www.pc-tools.net/files/unix/grepcidr-2.0.tar.gz",
                      "https://www.pc-tools.net/files/unix/grepcidr-2.0.tar.gz",
@@ -278,8 +290,8 @@ def main():
     parser.add_argument("--offline", action="store_true", help="reuse pinned metadata and source")
     parser.add_argument("--fetch-only", action="store_true", help="verify and cache without compiling")
     parser.add_argument("--repo", action="store_true", help="bundle selected ports as build/pm_aur.elf")
-    parser.add_argument("--inbox", choices=PORTS, action="append", metavar="BASE",
-                        help="build one extra port for pacman -U outside the --repo catalog")
+    parser.add_argument("--inbox", choices=PORTS, nargs="+", action="append", metavar="BASE",
+                        help="build separate pacman -U carriers outside the --repo catalog")
     parser.add_argument("--msys", type=Path, default=Path("C:/msys64"))
     args = parser.parse_args()
     if xos.BUILD.resolve() != xos.BUILD:
@@ -294,10 +306,11 @@ def main():
     if args.fetch_only and args.repo:
         parser.error("--fetch-only cannot produce a repository")
     if args.repo and len(args.build) > aur_repo.MAX_PACKAGES:
-        parser.error("at most eight catalog packages, use --inbox BASE for one separate package")
+        parser.error("at most eight catalog packages, use --inbox BASE ... for separate packages")
     if args.inbox and (not args.repo or len(args.inbox) != 1):
-        parser.error("--inbox requires --repo and exactly one additional package")
-    names = args.build + (args.inbox or [])
+        parser.error("use --repo and one --inbox list of extra packages")
+    extras = args.inbox[0] if args.inbox else []
+    names = args.build + extras
     if len(set(names)) != len(names):
         parser.error("duplicate package")
     # Verify every release before launching any of the local builds.
@@ -314,8 +327,8 @@ def main():
         xos.build(recipe, args.msys, source)
     if args.repo:
         aur_repo.build([PORTS[base].recipe for base in args.build])
-        if args.inbox:
-            name = PORTS[args.inbox[0]].recipe.name
+        for base in extras:
+            name = PORTS[base].recipe.name
             print(f"Separate inbox package: build/pm_{name}.elf (put, then pacman -U)")
 
 

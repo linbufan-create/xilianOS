@@ -159,6 +159,10 @@ filter within the simulator's cycle budget. See the [fork replay](fork.md)
 for the standalone `--fork` and `--fork-packages` checks. The
 [pipe replay](pipes.md) uses `--pipe --minised` to exercise the FIFO and
 the editor, then `--pipe-packages` separately for pacman output filtering.
+Use `--remap --fex` with [REMAP.ELF](filemap.md#resize-an-anonymous-mapping)
+and [makepkg_fex.elf](aur.md) to check allocation, relocation and field
+selection. Run `--fex-packages` separately with PIPELINE.ELF and the
+pacman and fex carriers for the installed `pacman -Q fex | fex 2` test.
 Use `--filemap --qprint` with [FILEMAP.ELF](filemap.md) and
 makepkg_qprint.elf for private mappings and quoted-printable conversions.
 Run `--filemap-packages` separately to install, map, execute, check and

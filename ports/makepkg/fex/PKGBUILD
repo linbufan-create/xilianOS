@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Compile the reviewed standalone C program without configure or make.
+pkgname=fex
+pkgver=2.0.0
+pkgrel=1
+pkgdesc='Flexible field/token extraction'
+arch=('i386')
+url='https://github.com/jordansissel/fex'
+# The Apache-2.0 program is linked with the XilianOS GPL runtime.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'fex.c')
+sha256sums=("$XOS_PORT_SHA256"
+            'e5c53e6ec314e7b6e1cb2f6e9c79751cca50032eaecb94b8a65d80ee4da62945')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_fex.ps1 -Source fex.c
+}
+
+package() {
+  install -Dm755 xos/build/fex.elf "$pkgdir/bin/fex"
+}

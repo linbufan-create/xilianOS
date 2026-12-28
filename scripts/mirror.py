@@ -530,6 +530,7 @@ class Viewer:
         self.opening_search = False  # Alt+F2 is waiting for the first Apps frame.
         self.filter_text = None  # An empty draft is a request to clear the filter.
         self.filter_cursor = self.filter_anchor = 0
+        self.filter_drag = None  # Original caret or double-clicked run.
         self.filter_undo = deque(maxlen=32)
         self.filter_redo = deque(maxlen=32)
         self.argument_history = {}  # Exact basenames, confined to this viewer.
@@ -964,6 +965,8 @@ class Viewer:
         return True
 
     def key(self, event):
+        if event.keysym not in ("Shift_L", "Shift_R"):
+            self.filter_drag = None
         if event.keysym in ("Control_L", "Control_R", "Shift_L", "Shift_R"):
             self.blurred_arrows.clear()
         if event.keysym in ("Control_L", "Control_R"):
@@ -999,6 +1002,7 @@ class Viewer:
 
     def cancel_filter(self):
         self.opening_search = False
+        self.filter_drag = None
         if self.filter_text is not None:
             self.filter_text = None
             self.filter_cursor = self.filter_anchor = 0
@@ -1272,6 +1276,11 @@ class Viewer:
                                    tags=("drop-label", "drop-caption"))
 
     def hover(self, event):
+        if self.filter_drag is not None:
+            if getattr(event, "state", 0) & 0x100:  # Tk Button1Mask
+                self.filter_click(event, dragging=True)
+                return
+            self.filter_drag = None  # Lost release outside the viewer.
         if self.busy or not self.view:
             return
         if self.filter_text is not None:
@@ -1322,26 +1331,41 @@ class Viewer:
         return (not (event.state & CTRL_SHIFT or self.controls or self.cycle) and
                 self.view.floating_at(x, y) and self.root.focus_displayof() is not None)
 
-    def filter_click(self, event, *, double=False):
+    def filter_click(self, event, *, double=False, dragging=False):
         state = getattr(event, "state", 0)
+        origin = self.filter_drag if dragging else None
+        self.filter_drag = None
         if (self.opening_search or self.busy or self.closing or not self.launcher_keys
                 or self.view.page != "Apps" or not self.inbox.empty() or self.drag or self.cycle
                 or self.window_menu or self.controls or state & (ALT | 4)
                 or self.root.focus_displayof() is None):
             return
-        key = self.view.key(*self.position(event))
+        # Once pressed inside the draft, dragging across Clear or a result
+        # only moves the selection to the nearest text boundary.
+        key = "F11" if dragging else self.view.key(*self.position(event))
         if key == "F11":
             # Map the entire field height to the text baseline for hit testing.
             left, y = self.panel.coords("filter-value")
             index = self.panel.index("filter-value", f"@{event.x},{int(y)}")
-            if not double:
-                self.edit_filter(self.filter_text, index, self.filter_anchor if state & 1 else None)
-            elif not state & 1 and event.x >= left:
-                # A double click selects one run, never Clear or a result.
+            if origin is None and not double:
+                anchor = self.filter_anchor if state & 1 else index
+                origin = (anchor, anchor)
+            if double or origin[0] != origin[1]:
+                if double and (state & 1 or event.x < left):
+                    return
                 for run in re.finditer(r"[A-Za-z0-9]+|[._+-]+", self.filter_text):
                     if run.start() <= index < run.end():
-                        self.edit_filter(self.filter_text, run.end(), run.start())
+                        if double:
+                            origin = run.span()
+                        index = run.start() if index < origin[0] else run.end()
                         break
+                if origin is None:
+                    return  # Double click in empty space beyond the name.
+            anchor = origin[1] if index < origin[0] else origin[0]
+            if (index, anchor) != (self.filter_cursor, self.filter_anchor):
+                self.edit_filter(self.filter_text, index, anchor)
+            self.filter_drag = origin
+            self.panel.configure(cursor="xterm")
         elif not double:
             if key == "FIND":
                 self.replace_filter_selection("", delete="Clear")
@@ -1406,6 +1430,12 @@ class Viewer:
             self.send(key)
 
     def release(self, event):
+        if self.filter_drag is not None:
+            # Tk may coalesce intermediate motion, so sample the final x too.
+            self.filter_click(event, dragging=True)
+            self.filter_drag = None
+            self.hover(event)
+            return
         if self.drag:
             if not self.inbox.empty():
                 self.cancel_drag()

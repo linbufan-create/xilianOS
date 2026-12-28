@@ -31,7 +31,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-目前有九个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
+目前有十个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
 
 ```text
 pacman -S --noconfirm csvquote ddate grepcidr hello
@@ -40,7 +40,7 @@ linux /ram/bin/hexd -p -w4 /ram/pm.conf
 linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
 ```
 
-如需同时使用第九个程序，在上面的电脑端构建命令末尾加 `--inbox qprint`。按[单包传输步骤](docs/aur.md#one-extra-package)发送 `pm_qprint.elf`，再用 `pacman -U` 安装。输入文件 `/ram/qp` 中若有 `X=69lian=21`，运行 `linux /ram/bin/qprint -d /ram/qp` 会输出 `Xilian!`。离线仓库仍限八个包，AUR 配方审查和编译在电脑上完成。
+在电脑端构建命令末尾加 `--inbox qprint fex` 可同时构建另外两个软件包。按[单包传输步骤](docs/aur.md#one-extra-package)逐个发送 `pm_qprint.elf` 和 `pm_fex.elf`。每次用 `pacman -U` 安装并核对成功，再移除自己的传输文件，给下一个包腾出位置。输入文件 `/ram/qp` 中若有 `X=69lian=21`，运行 `linux /ram/bin/qprint -d /ram/qp` 会输出 `Xilian!`。要从 `red:green:blue` 提取第二列，将这段文字存入 `/ram/fields`，再运行 `linux /ram/bin/fex -f /ram/fields :2`，输出为 `green`。`fex` 也能从管道读入，支持负索引、范围和组合选择，单行最多 4096 字节，暂不支持正则表达式。离线仓库仍限八个包，AUR 配方审查和编译在电脑上完成。
 
 电脑端指定 `csvquote-git`，板端的包名和命令名都是 `csvquote`。用 `linux /ram/bin/csvquote -q Q /ram/csv` 可以保护 Q 引号内的分隔符，对输出流使用 `-u` 可还原。只移植了 C 程序，未包含 `csvheader` 脚本。
 
@@ -128,7 +128,7 @@ pacman -R --noconfirm machine
 
 [紧凑任务栏](docs/desktop.md#compact-hd-panel) 在 1080p 输出下高 60 像素，应用图标为 36×36，点击区域为 60×54。USB 镜像下在文件管理器中按 **Alt+Up** 退出预览或返回上级目录，按 **Ctrl+R** 刷新目录。
 
-在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。用左右键、Home、End 或鼠标点击定位光标，按 Backspace 或 Delete 删除光标两边的字符。等待应用列表时会保留光标位置。按 **Ctrl+A** 全选，按住 Shift 移动光标或单击可选中部分文字。应用列表打开后可用 **Ctrl+V** 在草稿中插入或替换文字。遇到非法字符或总长超过 22 个字符时，粘贴整段取消。按 **Ctrl+Z** 撤销，按 **Ctrl+Shift+Z** 或 **Ctrl+Y** 重做。用 **Ctrl+左/右方向键** 按片段移动，按住 **Shift** 可扩展选区。双击可选中连续的字母数字或分隔符。用 **Ctrl+Backspace** 或 **Ctrl+Delete** 按名称片段删除。当前草稿最多保留 32 步编辑记录。按 **Enter** 提交筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
+在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。用左右键、Home、End 或鼠标点击定位光标，按 Backspace 或 Delete 删除光标两边的字符。等待应用列表时会保留光标位置。按 **Ctrl+A** 全选，按住 Shift 移动光标或单击可选中部分文字。应用列表打开后可用 **Ctrl+V** 在草稿中插入或替换文字。遇到非法字符或总长超过 22 个字符时，粘贴整段取消。按 **Ctrl+Z** 撤销，按 **Ctrl+Shift+Z** 或 **Ctrl+Y** 重做。用 **Ctrl+左/右方向键** 按片段移动，按住 **Shift** 可扩展选区。在搜索框里拖动可选取文字，按住 Shift 拖动可以从原来的起点扩选，双击后拖动可选中整段字母数字或分隔符。用 **Ctrl+Backspace** 或 **Ctrl+Delete** 按名称片段删除。当前草稿最多保留 32 步编辑记录。按 **Enter** 提交筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
 
 按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。搜索忽略英文字母大小写，依次显示名称完全匹配、开头匹配和其他包含关键词的结果，同组保留原顺序，绿色下划线标出匹配位置。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。宽屏列表中，Home 和 End 选中首项和末项，Page Up 和 Page Down 每次移动四项，到头即停。跳转保留筛选条件，不会启动程序。按 **Insert** 可[收藏或取消收藏](docs/desktop.md#launcher-favorites)选中项，最多收藏 8 个应用。搜索框为空时，带金色星标的收藏排在前面。收藏保存在本次系统会话中，重启后清除。
 
@@ -398,6 +398,7 @@ linux /sd/ABI.ELF alpha "two words"
 | 168, 308, 309, 413, 414 | poll、pselect6、ppoll 及 time64 版本 | 完整内核支持[就绪查询和协作等待](docs/poll.md)。暂不支持定时休眠和临时信号掩码 |
 | 90、192 | mmap、mmap2 | 完整内核可为普通文件建立[私有映射](docs/filemap.md)。旧接口的参数块使用字节偏移，mmap2 使用 4 KiB 页偏移 |
 | 192 | mmap2 | 各配置均支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
+| 163 | mremap | 完整内核支持[私有匿名映射缩放](docs/filemap.md#resize-an-anonymous-mapping)，设置 MREMAP_MAYMOVE 后可迁移到新地址 |
 | 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
 | 180、181 | pread64、pwrite64 | 按指定的 64 位字节偏移读写，不移动共享文件位置 |
 | 145, 146 | readv, writev | 最多 1024 组 i386 地址与长度。跳过空缓冲区，遇到短传输停止，后续出错时返回已传输的字节数 |
@@ -409,7 +410,7 @@ linux /sd/ABI.ELF alpha "two words"
 | 122 | uname | 返回 6 个各占 65 字节的字段，系统名为 XilianOS，机器类型为 i386 |
 | 76, 191, 340 | getrlimit, ugetrlimit, prlimit64 | 只读查询本任务的栈上限 448 KiB、描述符上限 32 和地址空间上限 0x6f0000 字节 |
 
-[页分配器](kernel/linux_memory.c)使用堆顶与 0x780000 之间的物理 SDRAM。优先尝试按页对齐的建议地址，找不到时从高地址向下搜索。每次分配都会清零。若 `brk` 与映射冲突，返回原堆顶。连续页不足返回 -ENOMEM。私有文件映射在创建时复制 RAMFS 或 FAT32 文件内容，不移动共享文件位置。关闭或删除原文件后映射仍有效，修改不会写回文件。末页文件结尾后补零，超出文件整页的请求会被拒绝。暂不支持共享映射、MAP_FIXED 和修改保护属性。每次启动 Linux 程序都会重置映射表。内核会检查系统调用缓冲区是否跨入已释放的页，当前精简核无法拦截程序直接访问已释放地址的机器指令。
+[页分配器](kernel/linux_memory.c)使用堆顶与 0x780000 之间的物理 SDRAM。优先尝试按页对齐的建议地址，找不到时从高地址向下搜索。每次分配都会清零。若 `brk` 与映射冲突，返回原堆顶。连续页不足返回 -ENOMEM。私有文件映射在创建时复制 RAMFS 或 FAT32 文件内容，不移动共享文件位置。关闭或删除原文件后映射仍有效，修改不会写回文件。末页文件结尾后补零，超出文件整页的请求会被拒绝。完整内核可用 `MAP_FIXED_NOREPLACE` 请求指定页地址，发生冲突时返回 `-EEXIST` 并保留原有数据。匿名映射扩容时新页清零，迁移失败会保留原映射。暂不支持共享映射、MAP_FIXED 和修改保护属性。每次启动 Linux 程序都会重置映射表。内核会检查系统调用缓冲区是否跨入已释放的页，当前精简核无法拦截程序直接访问已释放地址的机器指令。
 
 [系统调用分发器](kernel/syscall.c)先复制 iovec 表，再向目标缓冲区写入数据，允许目标覆盖后续描述符。总长度超过 INT32_MAX 返回 -EINVAL。串口读取最多取一行。向量调用与普通读写共用文件偏移，dup 得到的描述符也共享偏移。SD 文件保持只读。
 

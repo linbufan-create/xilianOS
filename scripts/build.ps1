@@ -16,9 +16,10 @@ $elfLoader = if ($FitProm) { "$root/kernel/elf32_prom.c" } else { "$root/kernel/
 $dispatcher = if ($FitProm) { "$root/kernel/syscall_prom.c" } else { "$root/kernel/syscall.c" }
 $app = if ($FitProm) { "$root/kernel/app_prom.c" } else { "$root/kernel/app.c" }
 $ramFs = if ($FitProm) { "$root/kernel/ramfs_prom.c" } else { "$root/kernel/ramfs.c" }
+$memory = if ($FitProm) { "$root/kernel/linux_memory_prom.c" } else { "$root/kernel/linux_memory.c" }
 $linuxFs = if ($FitProm) { "$root/kernel/linux_fs_prom.c" } else { "$root/kernel/linux_fs.c" }
 $sources = @("$root/kernel/main.c", $app, "$root/kernel/idt.c", $dispatcher, $elfLoader,
-             "$root/kernel/linux_stack.c", $linuxFs, "$root/kernel/linux_memory.c",
+             "$root/kernel/linux_stack.c", $linuxFs, $memory,
              "$root/kernel/compact_tls.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
              "$root/kernel/path.c", "$root/kernel/vfs.c", $ramFs, "$root/kernel/fs_shell.c", "$root/kernel/fs.c",

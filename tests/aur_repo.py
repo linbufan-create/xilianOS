@@ -67,7 +67,8 @@ SEXTET = ["ddate", "grepcidr", "hello", "minised", "urlencode", "xdump"]
 SEPTET = sorted([*SEXTET, "hexd"])
 OCTET = ["csvquote-git", *SEPTET]
 TEXT_PORTS = sorted([p for p in OCTET if p != "ddate"] + ["qprint"])
-VERSIONS = {"csvquote": "0.r52.baf37fa-1", "ddate": "0.2.2-3", "grepcidr": "2.0-1", "hello": "2.12.3-1",
+FIELD_PORTS = sorted([p for p in OCTET if p != "ddate"] + ["fex"])
+VERSIONS = {"fex": "2.0.0-1", "csvquote": "0.r52.baf37fa-1", "ddate": "0.2.2-3", "grepcidr": "2.0-1", "hello": "2.12.3-1",
             "hexd": "1.1.0-1", "minised": "1.16-2", "qprint": "1.1-1",
             "urlencode": "1.6.0-1", "xdump": "1.0.0-1"}
 
@@ -96,15 +97,16 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
     groups = [ports[:split], ports[split:]] if len(ports) > 5 else [ports]
     for group in groups:
         command("pacman -S --noconfirm " + " ".join(group), expect("installed", group))
-    if inbox:
-        # The additional package is a local transaction. No repository
+    catalog = ports
+    for name, carrier in (inbox or {}).items():
+        # Each additional package is a local transaction. No repository
         # slot is evicted, and pacman -Sl must still show the same catalog.
-        transfer(inbox, "ELF OK\r\nSaved /ram/local.pkg.tar\r\nExit 0", " put")
-        command("pacman -U --noconfirm /ram/local.pkg.tar", "installed qprint 1.1-1\nExit 0")
+        transfer(carrier, "ELF OK\r\nSaved /ram/local.pkg.tar\r\nExit 0", " put")
+        command("pacman -U --noconfirm /ram/local.pkg.tar", expect("installed", [name]))
         command("rm /ram/local.pkg.tar", "OK")
-        command("pacman -Sl", expect("offline", ports, " [installed]"))
-        groups.append(["qprint"])
-        ports = [*ports, "qprint"]
+        command("pacman -Sl", expect("offline", catalog, " [installed]"))
+        groups.append([name])
+        ports = [*ports, name]
     # Keep the six-target integrity check. Larger sets need two calls.
     for group in (groups if len(ports) > 6 else [ports]):
         command("pacman -Qkk " + " ".join(group), "".join(
@@ -113,6 +115,13 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
         command("write /ram/csv 1,Qa,bQ", "OK")
         command("linux /ram/bin/csvquote -q Q /ram/csv", "1,Qa\x1fbQ\nExit 0")
         command("cat /ram/csv", "1,Qa,bQ")
+    if "fex" in ports:
+        command("write /ram/fields red:green:blue", "OK")
+        command("linux /ram/bin/fex -f /ram/fields :2", "green\nExit 0")
+        command("linux /ram/bin/fex -f /ram/fields :{1,-1}", "red:blue\nExit 0")
+        # Keep room for transaction locks. The desktop can reuse /ram/ip.
+        command("cat /ram/fields", "red:green:blue")
+        command("rm /ram/fields", "OK")
     if "qprint" in ports:
         command("write /ram/qp X=69lian=21", "OK")
         command("linux /ram/bin/qprint -d /ram/qp", "Xilian!\nExit 0")
@@ -143,6 +152,15 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
             command("ui open", "UI GUI Confirm csvquote Args [HD]")
             csv_review = command("ui args -u /ram/csv", "UI GUI Confirm csvquote Args -u /ram/csv [HD]")
             csv_out = command("ui launch", "1,Qa,bQ\nExit 0\nUI GUI Output csvquote 1/1 [HD]")
+            command("ui back", "UI GUI Home Files [HD]")
+        if "fex" in ports:
+            command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
+            command("ui find fex", "UI GUI Apps 1/1 [HD]")
+            command("ui open", "UI GUI Confirm fex Args [HD]")
+            # The launcher accepts dots but rejects colon selectors.
+            command("ui args -f /ram/ip :2", "UI GUI Confirm fex Invalid [HD]")
+            fx_review = command("ui args -f /ram/ip .2", "UI GUI Confirm fex Args -f /ram/ip .2 [HD]")
+            fx_out = command("ui launch", "0\nExit 0\nUI GUI Output fex 1/1 [HD]")
             command("ui back", "UI GUI Home Files [HD]")
         if "qprint" in ports:
             command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
@@ -180,6 +198,8 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
         result = command("ui launch", "1\nExit 0\nUI GUI Output grepcidr 1/1 [HD]")
         command("ui back", "UI GUI Home Files [HD]")
         command("ui exit", "UI Shell")
+    if "fex" in ports:
+        command("cat /ram/ip", "192.0.2.7")
     if "qprint" in ports:
         command("cat /ram/qp", "X=69lian=21")
         command("rm /ram/qp", "OK")
@@ -202,6 +222,8 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
             raise AssertionError("Expected distinct review and output frames")
         if "csvquote" in ports and video.frames[csv_review][0] == video.frames[csv_out][0]:
             raise AssertionError("Expected distinct csvquote review and output frames")
+        if "fex" in ports and video.frames[fx_review][0] == video.frames[fx_out][0]:
+            raise AssertionError("Expected distinct fex review and output frames")
         if "qprint" in ports and video.frames[qp_review][0] == video.frames[qp_out][0]:
             raise AssertionError("Expected distinct qprint review and output frames")
         if "hexd" in ports and video.frames[hex_review][0] == video.frames[hex_out][0]:
@@ -213,6 +235,9 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
             if "csvquote" in ports:
                 items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
                     ("csvquote-review", csv_review), ("csvquote-output", csv_out)))
+            if "fex" in ports:
+                items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
+                    ("fex-review", fx_review), ("fex-output", fx_out)))
             if "qprint" in ports:
                 items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
                     ("qprint-review", qp_review), ("qprint-output", qp_out)))
@@ -227,7 +252,7 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
                     ("ddate-review", date_review), ("ddate-output", date_out)))
             save_frames(items, preview, hd={item[1] for item in items})
             save_frames(items, preview)
-    size = {4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT", 9: "NINE"}[len(ports)]
+    size = {4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT", 9: "NINE", 10: "TEN"}[len(ports)]
     print(f"XILIANOS {size} AUR PORTS PASS")
 
 
@@ -378,19 +403,20 @@ if __name__ == "__main__":
     mode.add_argument("--check-only", action="store_true")
     mode.add_argument("--desktop", action="store_true")
     parser.add_argument("--preview", type=Path, metavar="XILIAN32")
-    parser.add_argument("--inbox", choices=["qprint"], help="install qprint alongside the original eight")
+    parser.add_argument("--inbox", choices=["qprint", "fex"], nargs="+",
+                        help="install separate archives alongside the original eight")
     parser.add_argument("--ports", nargs="+", choices=xaur.PORTS, default=TRIO)
     args = parser.parse_args()
     if args.preview and not args.desktop:
         parser.error("Use --preview with --desktop")
-    if not args.check_only and args.ports not in (TRIO, QUARTET, QUINTET, SEXTET, SEPTET, OCTET, TEXT_PORTS):
+    if not args.check_only and args.ports not in (TRIO, QUARTET, QUINTET, SEXTET, SEPTET, OCTET, TEXT_PORTS, FIELD_PORTS):
         parser.error("Expected a sorted trio, quartet, quintet, sextet, septet or a documented eight-port set")
     inbox = None
     if args.inbox:
-        if args.ports != OCTET:
-            parser.error("--inbox qprint needs the original eight-port catalog")
+        if args.ports != OCTET or len(set(args.inbox)) != len(args.inbox):
+            parser.error("--inbox needs distinct extras and the original eight-port catalog")
         from makepkg_i386 import check_package
-        inbox = check_package("qprint")
+        inbox = {name: check_package(name) for name in args.inbox}
     selected = [xaur.PORTS[name].recipe for name in args.ports]
     carrier = validate(selected)
     if not args.check_only:

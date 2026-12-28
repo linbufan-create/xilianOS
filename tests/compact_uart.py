@@ -101,6 +101,16 @@ def run(directory, opts):
         upload(probe, "", "i386 poll OK")
         upload(probe, " -e", "i386 poll errors OK")
         upload(probe, " -t", "i386 poll time OK")
+    if opts.remap:
+        command("cd /ram", "OK")
+        upload("REMAP.ELF", "", "i386 remap OK")
+        command("ls /ram/.remap", "Not found")
+    if opts.fex:
+        command("write /ram/fields red:green:blue", "OK")
+        upload("makepkg_fex.elf", " -f /ram/fields :2", "green")
+        upload("makepkg_fex.elf", " -f /ram/fields :{1,-1}", "red:blue")
+        command("cat /ram/fields", "red:green:blue")
+        command("rm /ram/fields", "OK")
     if opts.filemap:
         command("cd /ram", "OK")
         upload("FILEMAP.ELF", "", "i386 filemap OK")
@@ -140,6 +150,18 @@ def run(directory, opts):
         command("rm /ram/child", "OK")
         command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
     setup = []
+    if opts.fex_packages:
+        upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
+        upload("pm_fex.elf", " put", "Saved /ram/local.pkg.tar")
+        command("pacman -U --noconfirm /ram/local.pkg.tar", "installed fex 2.0.0-1\r\nExit 0")
+        command("rm /ram/local.pkg.tar", "OK")
+        setup = [str(len(tx))]
+        command("cd /ram/bin", "OK")
+        upload("PIPELINE.ELF", " pacman -Q fex | fex 2", "2.0.0-1")
+        command("cd /ram", "OK")
+        command("pacman -Qkk fex", "fex: 1 total file, 0 altered files\r\nExit 0")
+        command("pacman -R --noconfirm fex", "removed fex 2.0.0-1\r\nExit 0")
+        command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     if opts.filemap_packages:
         upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
         upload("pm_qprint.elf", " put", "Saved /ram/local.pkg.tar")
@@ -224,6 +246,8 @@ if __name__ == "__main__":
     parser.add_argument("--grepcidr", action="store_true", help="test the offline text filter")
     parser.add_argument("--reg-bitops", action="store_true", help="test compiler-generated BTS with REG_BITOPS")
     parser.add_argument("--poll", action="store_true", help="check poll, select and time64 layouts")
+    parser.add_argument("--remap", action="store_true", help="resize and move private anonymous pages")
+    parser.add_argument("--fex", action="store_true", help="extract single and grouped fields")
     parser.add_argument("--filemap", action="store_true", help="check private file mappings and fork")
     parser.add_argument("--qprint", action="store_true", help="decode and encode quoted-printable data")
     parser.add_argument("--csvquote", action="store_true", help="check the quoted CSV field bytes")
@@ -235,6 +259,8 @@ if __name__ == "__main__":
     parser.add_argument("--execve", action="store_true", help="replace a running guest via int 80h")
     package_mode = parser.add_mutually_exclusive_group()
     package_mode.add_argument("--repo", action="store_true", help="stage and remove the reviewed repository")
+    package_mode.add_argument("--fex-packages", action="store_true",
+                              help="install fex, pipe a pacman query through it and remove it")
     package_mode.add_argument("--filemap-packages", action="store_true",
                               help="install qprint, map its ELF, run it and check removal")
     package_mode.add_argument("--stream-packages", action="store_true",
@@ -252,6 +278,7 @@ if __name__ == "__main__":
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     opts = parser.parse_args()
     if opts.embedded and (opts.reg_bitops or opts.poll or opts.csvquote or opts.coop or opts.hexd or opts.pipe
+                          or opts.remap or opts.fex or opts.fex_packages
                           or opts.filemap or opts.qprint or opts.filemap_packages
                           or opts.stream_packages or opts.pipe_packages
                           or opts.minised or opts.fork_packages or opts.fork

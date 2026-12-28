@@ -37,6 +37,45 @@ and `munmap`.
   Both copies consume space. Programs still need a compatible static
   image. Reading the bytes of an ELF file does not resolve shared libraries.
 
+## Resize an anonymous mapping
+
+The full kernel supports [mremap](https://man7.org/linux/man-pages/man2/mremap.2.html)
+on a contiguous range within **one** anonymous allocation. In i386 syscall
+163, EBX holds the page-aligned start, ECX and EDX the old and new lengths
+in bytes, and ESI the flags. Both lengths must be nonzero and round up to
+4 KiB. Callers must use the returned address after success.
+
+- A shrink releases the excess pages. In-place growth zeros the new pages.
+  If the next pages are busy, flags 0 gives `-ENOMEM`. With
+  `MREMAP_MAYMOVE` (1), the kernel can reserve a disjoint run, copy the
+  old pages, then release the original span. Failed allocations leave the
+  old mapping intact. Relocation needs enough free space for the new run.
+- A hole, a reserved page or crossing an allocation boundary gives `-EFAULT`.
+  File snapshots cannot be resized. `MREMAP_FIXED` and
+  `MREMAP_DONTUNMAP` are unsupported. The kernel tracks each allocation
+  separately even when neighboring Linux mappings could have merged.
+- For a specific address use `MAP_FIXED_NOREPLACE` (0x100000) with a
+  private file or anonymous mmap. A page-aligned request inside the
+  application arena either takes exactly that range or returns `-EEXIST`.
+  This protects existing allocations, the image, the heap and the live
+  fork reservation. Unaligned hints fail with `-EINVAL` and ranges outside
+  the arena with `-ENOMEM`. Omit `MAP_FIXED`. C2 retains the small
+  anonymous allocator and has no remap syscall.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_remap.c -Output build/REMAP.ELF
+pwsh -NoProfile -File tests/maps.ps1
+pwsh -NoProfile -File tests/linux_snapshot.ps1
+wsl -d Ubuntu --exec python3 -B tests/linux_remap.py --linux
+python -B tests/linux_remap.py
+python -B tests/compact_uart.py --remap
+```
+
+[The same probe](../tests/linux_remap.c) runs against Linux and XilianOS.
+Only the guest checks the reserved RAM and allocation boundary policy.
+The host page tests also force a failed move in a full arena and verify
+file and anonymous page identity through two process switches.
+
 ## Reproduce
 
 Build in a separate checkout with the regular kernel, [pacman](pacman.md)

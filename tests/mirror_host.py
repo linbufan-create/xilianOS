@@ -2156,6 +2156,58 @@ def check_filter_selection(viewer):
             expect(None, sent="FIND mini\n")
             clipboard.reset_mock()
 
+            viewer.draw(apps)
+            name = "mini-sed.v2"
+            for c in name:
+                tap(c)
+            left, y = viewer.panel.coords("filter-value")
+            font = viewer.panel.itemcget("filter-value", "font")
+
+            def point(i, state=0x100):
+                x = left + viewer.root.tk.call("font", "measure", font, name[:i])
+                return SimpleNamespace(x=int(x)+1, y=int(y), state=state)
+
+            viewer.click(point(5, 0))
+            viewer.hover(point(8))
+            expect(name, "sed")
+            viewer.hover(point(2))
+            expect(name, "ni-")
+            viewer.release(point(0))
+            expect(name, "mini-")
+            viewer.click(point(7, 1))
+            viewer.release(point(8))
+            expect(name, "sed")
+            viewer.double_click(point(6, 0))
+            viewer.hover(point(10))
+            expect(name, "sed.v2")
+            viewer.release(point(1))
+            expect(name, "mini-sed")
+            tap("x")
+            expect("x.v2")
+            tap("z", 4)
+            expect(name, "mini-sed")
+            viewer.click(point(5, 0))
+            viewer.hover(SimpleNamespace(x=210*3*scale, y=int(y), state=0x100))
+            expect(name, "sed.v2")
+            viewer.release(SimpleNamespace(x=-5, y=65*3*scale))
+            expect(name, "mini-")
+            assert viewer.filter_drag is None
+            viewer.click(point(1, 0))
+            viewer.inbox.put(home)
+            viewer.hover(point(8))
+            viewer.inbox.get_nowait()
+            viewer.release(point(8))
+            expect(name)
+            viewer.click(point(2, 0))
+            tap("Home")
+            viewer.release(point(8))
+            assert viewer.filter_cursor == 0
+            viewer.click(point(4, 0))
+            viewer.focus_out(None)
+            viewer.release(point(8))
+            expect(None)
+            clipboard.assert_not_called()
+
         viewer.draw(panel("Apps 2/4 Recent", 0))
         for c in "sed":
             tap(c)

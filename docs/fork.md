@@ -95,7 +95,8 @@ Shrink the heap or release unused mappings before retrying. A child can
 still exit and restore its parent without a second snapshot.
 
 While both tasks are live, the reservation excludes brk growth, mmap2,
-munmap and syscall buffers. It is reinstated on every successful execve.
+[mremap](filemap.md#resize-an-anonymous-mapping), munmap and syscall
+buffers. A snapshot preserves mapping type and allocation boundaries. It is reinstated on every successful execve.
 The [loader](../kernel/elf32.c) checks each new image including BSS
 against `0x400000` before writing any segment. A larger file can use
 the high ELF staging area only when that area is free. There is no MMU.

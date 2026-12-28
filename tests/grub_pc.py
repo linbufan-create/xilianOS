@@ -61,7 +61,7 @@ class Serial:
         print("ok", expected, flush=True)
 
 
-def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe, coop, hexd, poll, csvquote, filemap, qprint):
+def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe, coop, hexd, poll, csvquote, filemap, qprint, remap, fex):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -117,6 +117,15 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
         serial.upload("POLL.ELF", "", "i386 poll OK")
         serial.upload("POLL.ELF", " -e", "i386 poll errors OK")
         serial.upload("POLL.ELF", " -t", "i386 poll time OK")
+    if remap:
+        serial.command("cd /ram", "OK")
+        serial.upload("REMAP.ELF", "", "i386 remap OK")
+        serial.command("ls /ram/.remap", "Not found")
+    if fex:
+        serial.command("write /ram/fields red:green:blue", "OK")
+        serial.upload("makepkg_fex.elf", " -f /ram/fields :2", "green")
+        serial.upload("makepkg_fex.elf", " -f /ram/fields :{1,-1}", "red:blue")
+        serial.command("cat /ram/fields", "red:green:blue")
     if filemap:
         serial.command("cd /ram", "OK")
         serial.upload("FILEMAP.ELF", "", "i386 filemap OK")
@@ -157,6 +166,17 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
             serial.command("pacman -R --noconfirm minised", "removed minised 1.16-2\r\nExit 0")
         serial.command("pacman -R --noconfirm xostext", "removed xostext 1.0-1\r\nExit 0")
         serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
+    if aur and fex:
+        serial.command("rm /ram/local.pkg.tar", "OK")
+        serial.upload("pm_fex.elf", " put", "Saved /ram/local.pkg.tar")
+        serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed fex 2.0.0-1\r\nExit 0")
+        serial.command("linux /ram/bin/fex -f /ram/fields :2", "green\r\nExit 0")
+        if pipe:
+            serial.command("cd /ram/bin", "OK")
+            serial.upload("PIPELINE.ELF", " pacman -Q fex | fex 2", "2.0.0-1")
+            serial.command("cd /ram", "OK")
+        serial.command("pacman -Qkk fex", "fex: 1 total file, 0 altered files\r\nExit 0")
+        serial.command("pacman -R --noconfirm fex", "removed fex 2.0.0-1\r\nExit 0")
     if aur and qprint:
         serial.command("rm /ram/local.pkg.tar", "OK")
         serial.upload("pm_qprint.elf", " put", "Saved /ram/local.pkg.tar")
@@ -252,6 +272,8 @@ def main():
     parser.add_argument("--gs-tls", action="store_true", help="also run the compact TLS probes")
     parser.add_argument("--execve", action="store_true", help="test Linux process replacement")
     parser.add_argument("--poll", action="store_true", help="check poll, select and time64 layouts")
+    parser.add_argument("--remap", action="store_true", help="resize and move private anonymous pages")
+    parser.add_argument("--fex", action="store_true", help="check field extraction and optionally --aur --pipe")
     parser.add_argument("--filemap", action="store_true", help="check private file mappings and fork")
     parser.add_argument("--qprint", action="store_true", help="test qprint directly and optionally with --aur")
     parser.add_argument("--csvquote", action="store_true", help="check the quoted CSV field bytes")
@@ -273,7 +295,7 @@ def main():
         try:
             test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls, args.relative,
                  args.execve, args.grepcidr, args.fork, args.ddate, args.pipe, args.coop, args.hexd,
-                 args.poll, args.csvquote, args.filemap, args.qprint)
+                 args.poll, args.csvquote, args.filemap, args.qprint, args.remap, args.fex)
         finally:
             if vm.poll() is None:
                 vm.terminate()
