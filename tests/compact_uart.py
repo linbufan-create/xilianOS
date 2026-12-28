@@ -95,6 +95,13 @@ def run(directory, opts):
         command("write /ram/ip 192.0.2.7", "OK")
         upload("makepkg_grepcidr.elf", " -c 192.0.2.0/24 /ram/ip", "1")
         upload("makepkg_grepcidr.elf", " -c 192.0.2.8 /ram/ip", "0\r\nExit 1", success=False)
+    if opts.hexd:
+        command("write /ram/hex XOS!", "OK")
+        upload("makepkg_hexd.elf", " -p -w4 /ram/hex", "    0000  58 4f 53 21  XOS!")
+    if opts.coop:
+        upload("COOP.ELF", "", "i386 coop OK")
+        if opts.gs_tls:
+            upload("COOP.ELF", " -t", "i386 coop TLS OK")
     if opts.pipe:
         upload("PIPE.ELF", "", "i386 pipe OK")
     if opts.minised:
@@ -112,6 +119,19 @@ def run(directory, opts):
         upload("EXEC.ELF", " /ram", "i386 execve OK")
         command("rm /ram/child", "OK")
         command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
+    setup = []
+    if opts.stream_packages:
+        upload("COOP.ELF", " -f", "i386 rows ready")
+        upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
+        for name in ("xostext 1.0-1", "minised 1.16-2"):
+            upload("pm_" + name.split()[0] + ".elf", " put", "Saved /ram/local.pkg.tar")
+            command("pacman -U --noconfirm /ram/local.pkg.tar", "installed " + name + "\r\nExit 0")
+            command("rm /ram/local.pkg.tar", "OK")
+        command("cd /ram/bin", "OK")
+        setup = [str(len(tx))]
+        upload("PIPELINE.ELF", " -s cat /ram/rows | minised -n 600p", "red-red")
+        command("cd /ram", "OK")
+        command("rm /ram/rows", "OK")
     if opts.pipe_packages:
         upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
         upload("pm_minised.elf", " put", "Saved /ram/local.pkg.tar")
@@ -156,7 +176,7 @@ def run(directory, opts):
     (directory / "rx.bin").write_bytes(rx)
     (directory / "tx.bin").write_bytes(tx)
     env = compile_cpu(directory, opts.hardware, opts.msys.resolve(), opts.gs_tls)
-    subprocess.run([directory / "obj/sim.exe", "kernel.bin", "rx.bin", "tx.bin"],
+    subprocess.run([directory / "obj/sim.exe", "kernel.bin", "rx.bin", "tx.bin", *setup],
                    env=env, cwd=directory, check=True, timeout=300)
     print("XILIANOS COMPACT RTL UART PASS")
 
@@ -170,12 +190,16 @@ if __name__ == "__main__":
     parser.add_argument("--urlencode", action="store_true", help="encode and decode a RAMFS file")
     parser.add_argument("--ddate", action="store_true", help="run the calendar port on explicit dates")
     parser.add_argument("--grepcidr", action="store_true", help="test the offline text filter")
+    parser.add_argument("--hexd", action="store_true", help="exercise plain hexd output")
+    parser.add_argument("--coop", action="store_true", help="test yield, blocked pipes and live wait")
     parser.add_argument("--pipe", action="store_true", help="exercise Linux pipes, I/O and fork")
     parser.add_argument("--minised", action="store_true", help="exercise the text editor on RAMFS")
     parser.add_argument("--fork", action="store_true", help="exercise i386 fork, exit and wait")
     parser.add_argument("--execve", action="store_true", help="replace a running guest via int 80h")
     package_mode = parser.add_mutually_exclusive_group()
     package_mode.add_argument("--repo", action="store_true", help="stage and remove the reviewed repository")
+    package_mode.add_argument("--stream-packages", action="store_true",
+                              help="install xostext and minised, then stream a 5000-byte file")
     package_mode.add_argument("--pipe-packages", action="store_true",
                               help="pipe a pacman query to the installed minised program")
     package_mode.add_argument("--fork-packages", action="store_true",
@@ -188,7 +212,8 @@ if __name__ == "__main__":
     parser.add_argument("--embedded", action="store_true", help="boot the compressed C2 shell instead")
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     opts = parser.parse_args()
-    if opts.embedded and (opts.pipe or opts.pipe_packages or opts.minised or opts.fork_packages or opts.fork
+    if opts.embedded and (opts.coop or opts.hexd or opts.pipe or opts.stream_packages or opts.pipe_packages
+                          or opts.minised or opts.fork_packages or opts.fork
                           or opts.ddate or opts.relative or opts.gs_tls or opts.legacy_tls or opts.hello or opts.xdump
                           or opts.urlencode or opts.repo or opts.grepcidr or opts.execve or opts.exec_packages):
         parser.error("the embedded shell does not provide the UART ELF transfer command")

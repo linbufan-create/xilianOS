@@ -37,9 +37,10 @@ pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/REPLACE.ELF -Ar
 The [dispatcher](../kernel/syscall.c) accepts explicit absolute or relative
 paths to RAMFS regular files with owner execute permission. No PATH search,
 shebang handling, dynamic interpreter or process isolation is provided.
-A [fork child](fork.md) can replace its image while the parent is suspended.
+Either [foreground task](fork.md) can replace its image while the other is suspended.
 Its PT_LOAD segments including BSS must end at or below `0x400000`. Exec
-preserves the child PID and the parent's reserved snapshot. Use only
+preserves the caller's PID and the peer's reserved snapshot. A successful
+load can still exceed the combined 1144 KiB live switch budget. Use only
 trusted code. The 50 KiB C2 recovery build omits this call and returns
 `-ENOSYS`. The full compact kernel and PC target share the same loader.
 Static TLS still requires the GS extension or the PC target.

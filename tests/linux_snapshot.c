@@ -151,8 +151,113 @@ static void bounds(void) {
   assert(linux_can_grow(MAX_HEAP, APP_LIMIT));
 }
 
+// A failed switch must leave the entire arena (including the other task's
+// snapshot) and all ownership entries untouched. Retry in the same direction.
+static void reject_switch(unsigned out, unsigned in, int child) {
+  uint8_t old[(APP_LIMIT - APP_BASE) / PAGE];
+  for (unsigned i = 0; i < sizeof old; ++i) old[i] = state(APP_BASE + i * PAGE);
+  memcpy(before, ram, sizeof before);
+  assert(linux_maps_switch(out, in, child) == -12);
+  unchanged(APP_BASE, sizeof before);
+  for (unsigned i = 0; i < sizeof old; ++i) assert(state(APP_BASE + i * PAGE) == old[i]);
+}
+
+static void pattern(unsigned addr, unsigned size, unsigned tag, int write) {
+  unsigned index = (addr - APP_BASE) / 4;
+  for (unsigned i = index; i < index + size / 4; ++i) {
+    uint32_t word = i * 0x9e3779b9u ^ tag;
+    if (write) test_words[i] = word;
+    else assert(test_words[i] == word);
+  }
+}
+
+// Each task has one private mapping and another at the same virtual address.
+// Include the final partial heap page and the entire fixed stack.
+static void image(unsigned heap, unsigned mapping, unsigned tag, int write) {
+  assert(linux_buffer_valid(heap, mapping, PAGE));
+  assert(linux_buffer_valid(heap, APP_LIMIT - PAGE, PAGE + STACK_SIZE));
+  pattern(APP_BASE, ((heap + PAGE - 1) & ~(PAGE - 1)) - APP_BASE, tag, write);
+  pattern(mapping, PAGE, tag, write);
+  pattern(APP_LIMIT - PAGE, PAGE + STACK_SIZE, tag, write);
+}
+
+static void rotate(void) {
+  unsigned parent = APP_BASE + PAGE + 1, child = APP_BASE + 5 * PAGE - 1;
+  linux_maps_begin();
+  assert(map(parent, LO - PAGE, PAGE) == LO - PAGE);
+  assert(map(parent, APP_LIMIT - PAGE, PAGE) == APP_LIMIT - PAGE);
+  image(parent, LO - PAGE, 1, 1);
+  assert(!linux_maps_fork(parent));
+  image(parent, LO - PAGE, 1, 0);
+  // Child execve installs a different image and sparse map.
+  linux_maps_begin();
+  reject_switch(child, parent, 1);
+  linux_maps_reserve();
+  assert(map(child, HI, PAGE) == HI);
+  assert(map(child, APP_LIMIT - PAGE, PAGE) == APP_LIMIT - PAGE);
+  for (unsigned i = 1; i <= 3; ++i) {
+    image(child, HI, 100 + i, 1);
+    assert(!linux_maps_switch(child, parent, 2));
+    assert(state(HI) == 2 && linux_munmap(parent, LO, PAGE) == -22);
+    image(parent, LO - PAGE, i, 0);
+    parent += PAGE;
+    image(parent, LO - PAGE, i + 1, 1);
+    assert(!linux_maps_switch(parent, child, 0));
+    assert(state(LO - PAGE) == 2 && !linux_can_grow(LO, HI));
+    image(child, HI, 100 + i, 0);
+    child -= PAGE;
+  }
+  overwrite_child();
+  linux_maps_resume(parent);
+  image(parent, LO - PAGE, 4, 0);
+  assert(state(HI) == 2 && linux_can_grow(LO, HI));
+}
+
+static void switch_bounds(void) {
+  // Two ledgers, two stacks, four mapped pages and two heaps fit exactly.
+  const unsigned parent = APP_BASE + 128 * PAGE;
+  const unsigned child = APP_BASE + (HI - LO) - 2 * STACK_SIZE - 6 * PAGE - (parent - APP_BASE);
+  linux_maps_begin();
+  assert(map(parent, LO - PAGE, PAGE) == LO - PAGE);
+  assert(map(parent, APP_LIMIT - PAGE, PAGE) == APP_LIMIT - PAGE);
+  image(parent, LO - PAGE, 10, 1);
+  assert(!linux_maps_fork(parent));
+  assert(!linux_munmap(child, LO - PAGE, PAGE));
+  assert(map(child, HI, PAGE) == HI);
+  image(child, HI, 20, 1);
+  reject_switch(child, parent, 0);
+  reject_switch(child, parent - 1, 1);
+  reject_switch(UINT32_MAX, parent, 1);
+  reject_switch(child + 1, parent, 1);
+  assert(!linux_maps_switch(child, parent, 1));
+  image(parent, LO - PAGE, 10, 0);
+  image(parent, LO - PAGE, 11, 1);
+  assert(map(parent, HI + PAGE, PAGE) == HI + PAGE);
+  reject_switch(parent, child, 0);
+  assert(!linux_munmap(parent, HI + PAGE, PAGE));
+  assert(!linux_maps_switch(parent, child, 0));
+  image(child, HI, 20, 0);
+  linux_maps_resume(parent);
+  image(parent, LO - PAGE, 11, 0);
+  assert(linux_can_grow(LO, HI));
+
+  // A parent may consume the entire reservation at fork. Its child can
+  // still exit normally when even the smallest second snapshot cannot fit.
+  linux_maps_begin();
+  pattern(APP_BASE, MAX_HEAP - APP_BASE, 42, 1);
+  assert(!linux_maps_fork(MAX_HEAP));
+  overwrite_child();
+  reject_switch(APP_BASE, MAX_HEAP, 1);
+  linux_maps_resume(MAX_HEAP);
+  pattern(APP_BASE, MAX_HEAP - APP_BASE, 42, 0);
+  assert(linux_can_grow(MAX_HEAP, APP_LIMIT));
+}
+
 int main(void) {
   sparse();
   bounds();
+  rotate();
+  switch_bounds();
+  puts("XILIANOS LINUX SNAPSHOT SWITCH PASS");
   puts("XILIANOS LINUX SNAPSHOT PASS");
 }

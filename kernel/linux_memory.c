@@ -98,15 +98,24 @@ int linux_munmap(uint32_t heap, uint32_t addr, unsigned len) {
   return 0;
 }
 
-// Save the page ledger separately from the guest image. The child cannot
+// Save the page ledger separately from the guest image. Neither task can
 // release this storage with munmap, map it or pass it as a syscall buffer.
 // Direct loads and stores are still trusted on both flat-memory targets.
+#define SAVE_BYTES (LINUX_SAVE_END - LINUX_SAVE_BASE)
 _Static_assert(sizeof live <= PAGE, "snapshot ledger");
 _Static_assert(LINUX_SAVE_BASE >= APP_BASE && LINUX_SAVE_END <= APP_LIMIT &&
                !((LINUX_SAVE_BASE | LINUX_SAVE_END) & MASK), "snapshot area");
 
+// Only the suspended image is authoritative between switches. An execve
+// replaces the active ledger with linux_maps_begin but must keep this state.
+static struct {
+  uint32_t heap;
+  unsigned bytes;
+  int child;
+} suspended;
+
 void linux_maps_reserve(void) {
-  memset(live + index_of(LINUX_SAVE_BASE), 2, (LINUX_SAVE_END - LINUX_SAVE_BASE) / PAGE);
+  memset(live + index_of(LINUX_SAVE_BASE), 2, SAVE_BYTES / PAGE);
 }
 
 static void copy_page(uint32_t *dest, const uint32_t *src) {
@@ -119,30 +128,52 @@ static void copy_page(uint32_t *dest, const uint32_t *src) {
   }
 }
 
-static void snapshot_pages(uint32_t heap, int restore) {
-  unsigned next = LINUX_SAVE_BASE + PAGE;
+// Each ledger is one page. Parent data follows the low ledger upwards,
+// child data follows the high ledger downwards. Skip the reservation itself.
+static void snapshot_pages(uint32_t heap, int child, int restore) {
+  unsigned next = child ? LINUX_SAVE_END - PAGE : LINUX_SAVE_BASE;
+  if (restore) memcpy(live, BACKING(next), sizeof live);
+  else memcpy(BACKING(next), live, sizeof live);
   for (unsigned addr = APP_BASE; addr < LINUX_STACK_TOP; addr += PAGE) {
-    if (addr >= heap && addr < APP_LIMIT && !live[index_of(addr)]) continue;
+    if (addr >= heap && addr < APP_LIMIT && live[index_of(addr)] != 1) continue;
+    next = child ? next - PAGE : next + PAGE;
     if (restore) copy_page(BACKING(addr), BACKING(next));
     else copy_page(BACKING(next), BACKING(addr));
-    next += PAGE;
   }
 }
 
-int linux_maps_fork(uint32_t heap) {
-  if (heap < APP_BASE || heap > LINUX_SAVE_BASE ||
-      !uniform(LINUX_SAVE_BASE, LINUX_SAVE_END - LINUX_SAVE_BASE, 0)) return -12;
+static int save_image(uint32_t heap, int child, unsigned available) {
+  if (heap < APP_BASE || heap > LINUX_SAVE_BASE) return -12;
   unsigned needed = PAGE + round_up(heap) - APP_BASE + LINUX_STACK_TOP - APP_LIMIT;
   for (unsigned i = 0; i < sizeof live; ++i)
-    if (live[i]) needed += PAGE;
-  if (needed > LINUX_SAVE_END - LINUX_SAVE_BASE) return -12;
-  memcpy(BACKING(LINUX_SAVE_BASE), live, sizeof live);
-  snapshot_pages(heap, 0);
+    if (live[i] == 1) needed += PAGE;
+  if (needed > available) return -12;
+  snapshot_pages(heap, child, 0);
+  suspended.heap = heap;
+  suspended.bytes = needed;
+  suspended.child = child;
+  return 0;
+}
+
+int linux_maps_fork(uint32_t heap) {
+  if (!uniform(LINUX_SAVE_BASE, SAVE_BYTES, 0) || save_image(heap, 0, SAVE_BYTES)) return -12;
+  linux_maps_reserve();
+  return 0;
+}
+
+int linux_maps_switch(uint32_t outgoing_heap, uint32_t incoming_heap, int outgoing_child) {
+  outgoing_child = !!outgoing_child;
+  if (!suspended.bytes || incoming_heap != suspended.heap || outgoing_child == suspended.child ||
+      !uniform(LINUX_SAVE_BASE, SAVE_BYTES, 2)) return -12;
+  // Keep the incoming snapshot intact until the outgoing copy is complete.
+  if (save_image(outgoing_heap, outgoing_child, SAVE_BYTES - suspended.bytes)) return -12;
+  snapshot_pages(incoming_heap, !outgoing_child, 1);
   linux_maps_reserve();
   return 0;
 }
 
 void linux_maps_resume(uint32_t heap) {
-  memcpy(live, BACKING(LINUX_SAVE_BASE), sizeof live);
-  snapshot_pages(heap, 1);
+  snapshot_pages(heap, 0, 1);
+  memset(live + index_of(LINUX_SAVE_BASE), 0, SAVE_BYTES / PAGE);
+  suspended.bytes = 0;
 }

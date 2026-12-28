@@ -9,6 +9,7 @@ import tarfile
 BUILD = Path(__file__).resolve().parents[1] / "build"
 # Independent expectations for makepkg ports and one locally packed size probe.
 RECIPES = {
+    "hexd": ("1.1.0-1", "colourful, human-friendly hexdump tool", ("hexd",)),
     "minised": ("1.16-2", "Smaller, faster sed implementation", ("minised",)),
     "ddate": ("0.2.2-3", "PERPETUAL DATE CONVERTER FROM GREGORIAN TO POEE CALENDAR", ("ddate",)),
     "grepcidr": ("2.0-1", "Filter IPv4 and IPv6 addresses matching CIDR patterns", ("grepcidr",)),
@@ -23,6 +24,7 @@ RECIPES = {
 
 DUMP = ("00000000  5b 6f  70 74  |[opt|\r\n00000004  69 6f  6e 73  |ions|\r\n"
         "00000008  5d 0a         |].|\r\n0000000a\r\nExit 0")
+HEXD = "    0000  58 4f 53 21  XOS!\r\nExit 0"
 
 
 def artifact(name):
@@ -94,6 +96,13 @@ def run(kernel, name, carrier):
             (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
             (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
         ])
+    elif name == "hexd":
+        cases.extend([
+            (f"write {base}/i XOS!", "OK"),
+            (f"linux {base}/bin/hexd -p -w4 {base}/i", HEXD),
+            (f"cat {base}/i", "XOS!"),
+            (f"rm {base}/i", "OK"),
+        ])
     elif name == "minised":
         cases.extend([
             (f"write {base}/i red-red", "OK"),
@@ -163,6 +172,13 @@ def run(kernel, name, carrier):
     ])
     if name == "vercmp":
         cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
+    elif name == "hexd":
+        cases.extend([
+            ("write /ram/msg XOS!", "OK"),
+            ("linux /ram/bin/hexd -p -w4 /ram/msg", HEXD),
+            ("cat /ram/msg", "XOS!"),
+            ("rm /ram/msg", "OK"),
+        ])
     elif name == "minised":
         cases.append(("linux /ram/bin/minised s/options/XOS/ /ram/pm.conf", "[XOS]\r\nExit 0"))
     elif name == "ddate":

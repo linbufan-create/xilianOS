@@ -521,7 +521,7 @@ class Viewer:
         self.launcher_keys = False
         self.opening_search = False  # Alt+F2 is waiting for the first Apps frame.
         self.filter_text = None  # An empty draft is a request to clear the filter.
-        self.filter_cursor = 0
+        self.filter_cursor = self.filter_anchor = 0
         self.argument_history = {}  # Exact basenames, confined to this viewer.
         self.pending_arguments = None
         self.window_menu = None
@@ -756,6 +756,7 @@ class Viewer:
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
         paste = state & 4 and symbol in ("v", "V")
+        select = state & 4 and symbol in ("a", "A") and self.filter_text is not None
         recall = state & 4 and symbol == "Up" and self.view and self.view.editable
         recent = ctrl and symbol in ("r", "R")
         desktop = ctrl and symbol in ("d", "D")
@@ -789,15 +790,21 @@ class Viewer:
         # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
             return True
-        if paste or recall:
-            # Opening a prefilled dialog requires a fresh, focused chord.
-            # Ctrl+Up remains a reorder command in the Favorites list.
-            if (self.view and self.view.editable and not state & (ALT | 1)
+        if paste or recall or select:
+            # Only a fresh, focused chord can read the host clipboard.
+            # Never paste while waiting for Alt+F2 to open Apps.
+            if (self.view and not state & (ALT | 1)
                     and code not in self.held_navigation and not self.closing
                     and symbol not in self.arrows and symbol not in self.blurred_arrows
                     and not (stamp and self.navigation_release == (code, stamp))
                     and self.inbox.empty() and self.root.focus_displayof() is not None):
-                self.send("F11", args_source="paste" if paste else "recall")
+                if select:
+                    self.edit_filter(self.filter_text, len(self.filter_text), 0)
+                elif self.view.editable:
+                    self.send("F11", args_source="paste" if paste else "recall")
+                elif (paste and apps and self.filter_text is not None and not self.busy
+                      and not self.drag and not self.cycle and not self.window_menu):
+                    self.paste_filter()
             return True
         if review:
             if not ctrl and not state & (ALT | 1) and not self.closing and self.inbox.empty():
@@ -962,14 +969,15 @@ class Viewer:
         self.opening_search = False
         if self.filter_text is not None:
             self.filter_text = None
-            self.filter_cursor = 0
+            self.filter_cursor = self.filter_anchor = 0
             self.panel.delete("app-filter")
             self.status.config(text=self.last)
             self.panel.configure(cursor="")
 
-    def edit_filter(self, text, cursor=0):
+    def edit_filter(self, text, cursor=0, anchor=None):
         self.filter_text = text
         self.filter_cursor = cursor
+        self.filter_anchor = cursor if anchor is None else anchor
         self.cancel_click = True
         self.panel.configure(cursor="")
         self.panel.delete("app-filter")
@@ -984,15 +992,57 @@ class Viewer:
         font = ("Consolas", -8*s, "bold")
         self.panel.create_text(37*s, 48*s, text=">", anchor="w", fill="#9be9d8",
                                font=font, tags="app-filter")
+        caret = 48*s + self.root.tk.call("font", "measure", font, text[:cursor])
+        if self.filter_anchor != cursor:
+            # A canvas highlight avoids exporting the draft as an X11 selection.
+            edge = 48*s + self.root.tk.call("font", "measure", font, text[:self.filter_anchor])
+            self.panel.create_rectangle(min(edge, caret), 43*s, max(edge, caret), 53*s,
+                                        outline="", fill="#624d9c", tags=("app-filter", "filter-selection"))
         self.panel.create_text(48*s, 48*s, text=text, anchor="w", fill="#fffaff",
                                font=font, tags=("app-filter", "filter-value"))
-        caret = 48*s + self.root.tk.call("font", "measure", font, text[:cursor])
         self.panel.create_line(caret, 43*s, caret, 53*s, fill="#ffcbeb", width=s,
                                tags=("app-filter", "filter-caret"))
         if self.opening_search:
             self.status.config(text="Opening Apps   /   Type to search, Esc to cancel")
         else:
-            self.status.config(text=f"Local filter   /   {len(text)}/22   /   Left/Right to edit, Enter to apply, Esc to cancel")
+            self.status.config(text=f"Local filter   /   {len(text)}/22   /   Ctrl+A Select all   "
+                                    "Ctrl+V Paste   Enter Apply   Esc Cancel")
+
+    def replace_filter_selection(self, value):
+        if len(value) > 22:
+            return False
+        draft = self.filter_text or ""
+        start, end = sorted((self.filter_cursor, self.filter_anchor))
+        text = draft[:start] + value + draft[end:]
+        if not APP_QUERY.fullmatch(text):
+            return False
+        self.edit_filter(text, start + len(value))
+        return True
+
+    def clipboard_text(self):
+        try:
+            return self.root.clipboard_get()
+        except (tk.TclError, UnicodeError):
+            return ""
+
+    def paste_filter(self):
+        # Clipboard retrieval can dispatch Tk events. Do not submit the old
+        # draft during the read or apply the result to a replacement field.
+        view = self.view
+        label = self.panel.find_withtag("filter-value")
+        self.busy = True
+        value = self.clipboard_text()
+        if self.view is not view:
+            return
+        self.busy = False
+        if self.closing:
+            self.send("Q")
+            return
+        if (not self.inbox.empty() or self.root.focus_displayof() is None
+                or self.panel.find_withtag("filter-value") != label):
+            return
+        if not value or not self.replace_filter_selection(value):
+            self.status.config(text="Paste rejected. Search unchanged. Use 1-22 letters, digits or . _ + -")
 
     def filter_key(self, event):
         symbol = event.keysym
@@ -1002,24 +1052,24 @@ class Viewer:
         i = self.filter_cursor
         char = getattr(event, "char", symbol)
         if len(char) == 1 and APP_QUERY.fullmatch(char):
-            draft = text or ""
-            query = draft[:i] + char + draft[i:]
-            if APP_QUERY.fullmatch(query):
-                self.edit_filter(query, i+1)
+            self.replace_filter_selection(char)
         elif text is None:
             # Unsupported input from a different layout must not fall
             # through to a physical letter or digit shortcut (Q, 3, ...).
             return len(symbol) == 1 or key_name(symbol) in TASK_DIGITS
         elif symbol == "Escape":
             self.cancel_filter()
-        elif symbol == "Home":
-            self.edit_filter(text, 0)
-        elif symbol == "End":
-            self.edit_filter(text, len(text))
-        elif symbol == "Left" and i:
-            self.edit_filter(text, i-1)
-        elif symbol == "Right" and i < len(text):
-            self.edit_filter(text, i+1)
+        elif symbol in ("Home", "End", "Left", "Right"):
+            anchor = self.filter_anchor if getattr(event, "state", 0) & 1 else None
+            if symbol in ("Home", "End"):
+                i = 0 if symbol == "Home" else len(text)
+            elif anchor is None and i != self.filter_anchor:
+                i = min(i, self.filter_anchor) if symbol == "Left" else max(i, self.filter_anchor)
+            else:
+                i = max(0, i-1) if symbol == "Left" else min(len(text), i+1)
+            self.edit_filter(text, i, anchor)
+        elif symbol in ("BackSpace", "Delete") and i != self.filter_anchor:
+            self.replace_filter_selection("")
         elif symbol == "BackSpace" and i:
             self.edit_filter(text[:i-1] + text[i:], i-1)
         elif symbol == "Delete" and i < len(text):
@@ -1210,7 +1260,8 @@ class Viewer:
             elif key == "F11":
                 # Map the entire field height to the text baseline for hit testing.
                 y = 48 * (self.picture.width() // 320)
-                self.edit_filter(self.filter_text, self.panel.index("filter-value", f"@{event.x},{y}"))
+                anchor = self.filter_anchor if getattr(event, "state", 0) & 1 else None
+                self.edit_filter(self.filter_text, self.panel.index("filter-value", f"@{event.x},{y}"), anchor)
             else:
                 self.cancel_filter()  # Never pick a stale result.
             return
@@ -1359,10 +1410,7 @@ class Viewer:
                     self.status.config(text="No saved arguments for this program. Use F11 to edit.")
                     return
             elif args_source == "paste":
-                try:
-                    initial = self.root.clipboard_get()
-                except (tk.TclError, UnicodeError):
-                    initial = ""
+                initial = self.clipboard_text()
                 # Reject entire input, never trim or forward a partial line.
                 if len(initial) > 30 or not APP_ARGS.fullmatch(initial):
                     self.busy = False
@@ -1430,6 +1478,7 @@ class Viewer:
     def draw(self, line):
         draft = self.filter_text if self.opening_search else None
         draft_cursor = self.filter_cursor
+        draft_anchor = self.filter_anchor
         self.cancel_filter()
         self.dismiss_window_menu(stale=True)
         tag, encoded, status = line.split(" ", 2)
@@ -1517,7 +1566,7 @@ class Viewer:
         if (draft is not None and self.launcher_keys and self.view.page == "Apps"
                 and re.fullmatch(r"UI GUI Apps 1/[1-9][0-9]? \[HD\]", status)
                 and not self.closing and self.inbox.empty() and self.root.focus_displayof() is not None):
-            self.edit_filter(draft, draft_cursor)
+            self.edit_filter(draft, draft_cursor, draft_anchor)
         if self.check:
             pixels = self.root.tk.call(photo, "data", "-format", "PPM")
             if frame != pixels:

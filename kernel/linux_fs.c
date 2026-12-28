@@ -19,13 +19,13 @@ static struct descriptor fds[FD_COUNT];
 static struct description open_files[7];
 static unsigned creation_mask;
 #ifndef XOS_NO_FORK
-// A suspended parent keeps its references to the same open descriptions.
+// A suspended task keeps its references to the same open descriptions.
 // Share offsets, status flags and directory cookies, but not FD_CLOEXEC.
-static struct descriptor parent_fds[FD_COUNT];
-static unsigned parent_mask;
-static int parent_active;
+static struct descriptor saved_fds[FD_COUNT];
+static unsigned saved_mask;
+static int saved_active;
 
-// Only one runnable process, so both endpoints can use one bounded FIFO.
+// Both tasks share the same bounded FIFO.
 // All aliases of an endpoint share its status, including across fork.
 enum { NONBLOCK = 0x800 };
 static struct {
@@ -45,7 +45,7 @@ void linux_fd_begin(void) {
   // may leave a restrictive mask even on an abnormal exit.
   creation_mask = 0022;
 #ifndef XOS_NO_FORK
-  parent_active = 0;
+  saved_active = 0;
   fifo.open[0] = fifo.open[1] = 0;
 #endif
   memset(open_files, 0, sizeof open_files);
@@ -123,9 +123,12 @@ int linux_pipe(void *pair, unsigned flags) {
 
 int linux_pipe_bytes(void) { return (int)fifo.count; }
 
-// Called once on the combined writev length before touching the ring.
-// A blocked peer cannot run until we return. Report EAGAIN on a stall
-// even on a blocking descriptor, and EPIPE without signal delivery.
+int linux_pipe_nonblock(unsigned raw) {
+  return linux_pipe_end(raw) && (fifo.flags[raw - LINUX_PIPE_R] & NONBLOCK);
+}
+
+// Check the whole writev before touching the ring. The dispatcher can
+// hand off a stalled blocking request before any byte has moved.
 int linux_pipe_check(unsigned raw, int write, unsigned len) {
   if (raw != (unsigned)(write ? LINUX_PIPE_W : LINUX_PIPE_R)) return -9;
   if (!len) return 0;
@@ -168,9 +171,9 @@ int linux_close(unsigned fd) {
   for (unsigned i = 0; i < FD_COUNT; ++i)
     if (fds[i].raw == raw) return 0;
 #ifndef XOS_NO_FORK
-  if (parent_active)
+  if (saved_active)
     for (unsigned i = 0; i < FD_COUNT; ++i)
-      if (parent_fds[i].raw == raw) return 0;
+      if (saved_fds[i].raw == raw) return 0;
   if (linux_pipe_end(raw)) {
     fifo.open[raw - LINUX_PIPE_R] = 0;
     return 0;
@@ -181,18 +184,27 @@ int linux_close(unsigned fd) {
 
 #ifndef XOS_NO_FORK
 void linux_fds_fork(void) {
-  memcpy(parent_fds, fds, sizeof fds);
-  parent_mask = creation_mask;
-  parent_active = 1;
+  memcpy(saved_fds, fds, sizeof fds);
+  saved_mask = creation_mask;
+  saved_active = 1;
+}
+
+void linux_fds_switch(void) {
+  struct descriptor tmp[FD_COUNT];
+  unsigned mask = saved_mask;
+  memcpy(tmp, saved_fds, sizeof tmp);
+  linux_fds_fork();
+  memcpy(fds, tmp, sizeof tmp);
+  creation_mask = mask;
 }
 
 void linux_fds_resume(void) {
   // Close the child table while parent references still pin their VFS slots.
   for (unsigned i = 0; i < FD_COUNT; ++i)
     if (fds[i].raw >= 0) linux_close(i);
-  memcpy(fds, parent_fds, sizeof fds);
-  creation_mask = parent_mask;
-  parent_active = 0;
+  memcpy(fds, saved_fds, sizeof fds);
+  creation_mask = saved_mask;
+  saved_active = 0;
 }
 #endif
 

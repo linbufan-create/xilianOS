@@ -127,7 +127,7 @@ __asm__(
   "  popl %ebp\n"
   "  ret\n"
 #ifndef XOS_NO_FORK
-  // Resume through the parent's original interrupt frame. The caller's
+  // Resume through the suspended task's interrupt frame. The caller's
   // ECX, EDX, EIP and EFLAGS are already in the restored application stack.
   "  .global app_resume\n"
   "app_resume:\n"

@@ -58,6 +58,18 @@ void linux_tls_resume(void) {
   }
 }
 
+void linux_tls_switch(void) {
+  if (!compact_tls_available()) return;
+  uint32_t base = slot_base;
+  int active = present;
+  uint16_t gs;
+  __asm__ volatile("movw %%gs,%0" : "=r"(gs));
+  linux_tls_resume();
+  parent_base = base;
+  parent_present = active;
+  parent_gs = gs;
+}
+
 int linux_set_thread_area(uint32_t heap, uint32_t addr) {
   if (!compact_tls_available()) return -38;
   struct user_desc arg;

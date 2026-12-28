@@ -159,6 +159,12 @@ filter within the simulator's cycle budget. See the [fork replay](fork.md)
 for the standalone `--fork` and `--fork-packages` checks. The
 [pipe replay](pipes.md) uses `--pipe --minised` to exercise the FIFO and
 the editor, then `--pipe-packages` separately for pacman output filtering.
+Use `--coop --hexd` with COOP.ELF and makepkg_hexd.elf for two-way pipe
+traffic and a plain hex dump. Adding `--gs-tls` with the GS and musl
+fixtures also checks restoration of two distinct live GS bases.
+Run `--stream-packages` separately to install both packages and read
+line 600 from a file larger than the pipe. See the [two phases](pipes.md#reproduce-the-checks)
+for the inputs and cycle limits.
 Use `--relative` with `REL.ELF` to exercise the guest startup path twice.
 The [harness](../tests/compact_uart.cpp) runs the actual compact core, decoder,
 register file, ALU and iterative multiplier/divider. It starts with the kernel

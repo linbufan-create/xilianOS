@@ -2077,6 +2077,127 @@ def check_inline_filter(viewer, legacy):
         expect(sent="W\n")
 
 
+def check_filter_selection(viewer):
+    home, apps = panel("Home Files", 0), panel("Apps 1/3", 0)
+    out = StringIO()
+
+    def tap(key, state=0):
+        event = SimpleNamespace(keysym=key, state=state)
+        viewer.key(event)
+        viewer.key_release(event)
+
+    def expect(text, selected="", sent=""):
+        assert viewer.filter_text == text, (viewer.filter_text, text)
+        assert bool(viewer.panel.find_withtag("filter-selection")) == bool(selected)
+        if text is not None:
+            a, b = sorted((viewer.filter_anchor, viewer.filter_cursor))
+            assert text[a:b] == selected
+        assert out.getvalue() == sent, out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof", return_value=viewer.root) as focus, \
+            patch.object(viewer.root, "clipboard_get", return_value="mini") as clipboard, \
+            patch.object(simpledialog, "askstring") as ask:
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            viewer.draw(home)
+            tap("F2", 8)
+            for c in "xxsed":
+                tap(c)
+            tap("Home")
+            tap("Right", 1)
+            tap("Right", 1)
+            tap("v", 4)
+            expect("xxsed", "xx", "F9\n")
+            viewer.draw(apps)
+            expect("xxsed", "xx")
+            assert "Ctrl+V" in viewer.status.cget("text")
+            for state in (5, 12, 0x20004):
+                tap("v", state)
+            viewer.inbox.put(home)
+            tap("v", 4)
+            viewer.inbox.get_nowait()
+            focus.return_value = None
+            tap("v", 4)
+            focus.return_value = viewer.root
+            clipboard.assert_not_called()
+            v = SimpleNamespace(keysym="v", state=4)
+            viewer.key(v)
+            viewer.key(v)
+            viewer.key_release(v)
+            clipboard.assert_called_once_with()
+            expect("minised")
+            tap("Home", 1)
+            expect("minised", "mini")
+            x1, _, x2, _ = viewer.panel.coords("filter-selection")
+            assert x1 == 48*3*scale < x2 < 195*3*scale
+            tap("Right")
+            assert viewer.filter_cursor == 4
+            tap("End", 1)
+            expect("minised", "sed")
+            tap("Left")
+            assert viewer.filter_cursor == 4
+            viewer.click(SimpleNamespace(x=int(x1), y=48*3*scale, state=1))
+            expect("minised", "mini")
+            tap("BackSpace")
+            expect("sed")
+            tap("v", 4)
+            expect("minised")
+            tap("a", 4)
+            expect("minised", "minised")
+            tap("d")
+            expect("d")
+            tap("a", 4)
+            tap("Delete")
+            expect("")
+            tap("v", 4)
+            tap("Return")
+            expect(None, sent="FIND mini\n")
+            clipboard.reset_mock()
+
+        viewer.draw(panel("Apps 2/4 Recent", 0))
+        for c in "sed":
+            tap(c)
+        tap("Left", 1)
+        for bad in ("", "a b", "x/F10", "x\nF10", "\u0100", "a"*21, "b"*23):
+            clipboard.return_value = bad
+            tap("v", 4)
+            expect("sed", "d")
+            assert "Paste rejected" in viewer.status.cget("text")
+        clipboard.side_effect = tk.TclError("no text")
+        tap("v", 4)
+        expect("sed", "d")
+        clipboard.side_effect = None
+        clipboard.return_value = "z"*20
+        tap("v", 4)
+        expect("se"+"z"*20)
+        tap("a", 4)
+        clipboard.return_value = "abc._+-9"
+        tap("v", 4)
+        expect("abc._+-9")
+
+        # A nested event while obtaining clipboard text can invalidate the
+        # target, even if another draft has identical contents.
+        def change_draft():
+            tap("Return")
+            viewer.focus_out(None)
+            viewer.draw(apps)
+            tap("x")
+            return "stale"
+
+        tap("a", 4)
+        tap("x")
+        clipboard.side_effect = change_draft
+        tap("v", 4)
+        expect("x")
+        clipboard.side_effect = lambda: viewer.focus_out(None) or "stale"
+        tap("v", 4)
+        expect(None)
+        assert not viewer.busy
+        ask.assert_not_called()
+
+
 def check_app_list_keys(viewer, legacy):
     apps = panel("Apps 2/6", 0)
     keys = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
@@ -2708,6 +2829,7 @@ def run(root, hardware):
     check_launcher_keys(viewer, desktop, frame)
     check_quick_search(viewer, frame)
     check_inline_filter(viewer, frame)
+    check_filter_selection(viewer)
     check_app_list_keys(viewer, frame)
     check_apps(viewer, desktop)
     check_argument_paste(viewer, desktop)

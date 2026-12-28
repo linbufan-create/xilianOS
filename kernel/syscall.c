@@ -22,16 +22,21 @@ static char line[64];
 static unsigned pos, used;
 
 #ifndef XOS_NO_EXECVE
-// Only one task runs. The parent is suspended until its child exits.
-static struct {
+// Only the running task owns the application address range. The other
+// task sleeps in its original int 0x80 frame, never on the kernel stack.
+struct task {
   uint32_t base, end, frame, ebx, esi, edi;
+  unsigned nr, b, c, need;
   char cwd[XOS_PATH_MAX];
-} parent;
+};
+static struct task peer;
+static unsigned vector_bytes;
+static int paired; // Child PID until exit, even when the parent is running.
 uint32_t linux_frame; // Written in syscall_gate before switching stacks.
 int linux_child; // Running child PID, also tested by the assembly exit gate.
 static int last_pid, zombie, exit_status;
 #else
-enum { linux_child = 0, zombie = 0 };
+enum { linux_child = 0, paired = 0, zombie = 0 };
 #endif
 
 // Read by the assembly exit path. Every launch explicitly sets the ABI.
@@ -39,7 +44,7 @@ int linux_mode;
 void syscall_begin(uint32_t end, int linux_abi) {
   linux_mode = linux_abi;
 #ifndef XOS_NO_EXECVE
-  linux_child = zombie = 0;
+  linux_child = paired = zombie = 0;
   last_pid = 1;
 #endif
   memcpy(guest_cwd, shell_cwd, path_size(shell_cwd));
@@ -143,6 +148,9 @@ static int vector_io(int write, unsigned fd, uint32_t addr, unsigned count) {
   if (linux_pipe_end(raw)) {
     for (unsigned i = 0; i < count; ++i)
       if (!valid(vec[i].base, vec[i].len)) return -14;
+#ifndef XOS_NO_EXECVE
+    vector_bytes = total;
+#endif
     int rc = linux_pipe_check(raw, write, total);
     if (rc) return rc;
     // A large writev may be short. Clip the prefix as a single request
@@ -232,7 +240,7 @@ static int file_call(unsigned nr, unsigned dirfd, uint32_t addr,
   if (nr == XOS_RMDIR) {
     const char *suspended = NULL;
 #ifndef XOS_NO_EXECVE
-    if (linux_child) suspended = parent.cwd;
+    if (paired) suspended = peer.cwd;
 #endif
     return path_rmdir(guest_cwd, name, path, suspended);
   }
@@ -283,53 +291,102 @@ static int rename_at(unsigned oldfd, uint32_t a, unsigned newfd, uint32_t b) {
 #ifndef XOS_NO_EXECVE
 extern _Noreturn void app_replace(uint32_t entry, uint32_t sp);
 extern _Noreturn void app_resume(uint32_t frame, uint32_t ebx, uint32_t esi,
-                                 uint32_t edi, int pid);
+                                 uint32_t edi, int result);
+
+// Save only the registers outside the frame and the pending request.
+// EBP, return PC, EDX, ECX, EIP, CS and EFLAGS are in the guest snapshot.
+static void suspend(unsigned nr, unsigned a, unsigned b, unsigned c,
+                    unsigned d, unsigned e) {
+  peer.base = heap_base;
+  peer.end = heap_end;
+  peer.frame = linux_frame;
+  peer.ebx = a;
+  peer.esi = d;
+  peer.edi = e;
+  peer.nr = nr;
+  peer.b = b;
+  peer.c = c;
+  peer.need = nr >= 145 ? vector_bytes : c;
+  memcpy(peer.cwd, guest_cwd, sizeof peer.cwd);
+}
 
 static int fork32(uint32_t ebx, uint32_t esi, uint32_t edi) {
-  if (linux_child || zombie) return -11; // EAGAIN until wait reaps the child
-  // Saved EBP, return PC, EDX, ECX, EIP, CS and EFLAGS.
+  if (paired || zombie) return -11;
   if (!valid(linux_frame, 7 * sizeof(uint32_t))) return -14;
   int rc = linux_maps_fork(heap_end);
   if (rc) return rc;
-  parent.base = heap_base;
-  parent.end = heap_end;
-  parent.frame = linux_frame;
-  parent.ebx = ebx;
-  parent.esi = esi;
-  parent.edi = edi;
-  memcpy(parent.cwd, guest_cwd, sizeof parent.cwd);
+  suspend(2, ebx, 0, 0, esi, edi);
   linux_fds_fork();
   linux_tls_fork();
   last_pid = last_pid == 32767 ? 2 : last_pid + 1;
-  linux_child = last_pid;
-  return 0; // Child runs first on the original address range.
+  linux_child = paired = last_pid;
+  return 0;
+}
+
+static int wait32(int pid, uint32_t status, unsigned options, uint32_t usage) {
+  if (options & ~(1u | 2u | 8u)) return -22;
+  int child = paired ? paired : zombie;
+  if (linux_child || !child || (pid != -1 && pid != 0 && pid != child)) return -10;
+  if (usage) return -95;
+  if (paired && (options & 1)) return 0;
+  if (status && !valid(status, sizeof exit_status)) return -14;
+  if (paired) return -11; // Internal stall, handled below.
+  if (status) memcpy((void *)status, &exit_status, sizeof exit_status);
+  zombie = 0;
+  return child;
+}
+
+static int io32(unsigned nr, unsigned fd, unsigned buf, unsigned len) {
+  if (nr >= 145) return vector_io(nr == 146, fd, buf, len);
+  int raw = linux_resolve(fd);
+  return raw < 0 ? raw : transfer(nr, raw, buf, len);
+}
+
+static _Noreturn void resume(const struct task *next) {
+  heap_base = next->base;
+  heap_end = next->end;
+  memcpy(guest_cwd, next->cwd, sizeof guest_cwd);
+  int rc = 0;
+  if (next->nr == 2) rc = last_pid;
+  else if (next->nr == 7 || next->nr == 114)
+    rc = wait32((int)next->ebx, next->b, next->c, next->nr == 114 ? next->esi : 0);
+  else if (next->nr != 158)
+    rc = io32(next->nr, next->ebx, next->b, next->c);
+  app_resume(next->frame, next->ebx, next->esi, next->edi, rc);
 }
 
 _Noreturn void linux_child_exit(unsigned code) {
   linux_fds_resume();
   linux_tls_resume();
-  heap_base = parent.base;
-  heap_end = parent.end;
-  linux_maps_resume(heap_end);
-  memcpy(guest_cwd, parent.cwd, sizeof guest_cwd);
+  linux_maps_resume(peer.end);
   exit_status = (code & 255) << 8;
   zombie = linux_child;
-  linux_child = 0;
-  app_resume(parent.frame, parent.ebx, parent.esi, parent.edi, zombie);
+  linux_child = paired = 0;
+  resume(&peer);
 }
 
-static int wait32(int pid, uint32_t status, unsigned options, uint32_t usage) {
-  // No stops or continuations. The only process group is 1.
-  if (options & ~(1u | 2u | 8u)) return -22;
-  if (!zombie || (pid != -1 && pid != 0 && pid != zombie)) return -10;
-  if (usage) return -95; // No resource accounting.
-  if (status) {
-    if (!valid(status, sizeof exit_status)) return -14;
-    memcpy((void *)status, &exit_status, sizeof exit_status);
-  }
-  int child = zombie;
-  zombie = 0;
-  return child;
+static int runnable(void) {
+  if (!paired || peer.nr == 7 || peer.nr == 114) return 0;
+  if (peer.nr == 2 || peer.nr == 158) return 1;
+  int write = peer.nr == XOS_WRITE || peer.nr == 146;
+  return linux_pipe_check(write ? LINUX_PIPE_W : LINUX_PIPE_R, write, peer.need) != -11;
+}
+
+static int handoff(unsigned nr, unsigned a, unsigned b, unsigned c,
+                   unsigned d, unsigned e) {
+  // No timer or third task to break a deadlock. Yield remains a no-op
+  // without a runnable peer. A stalled pipe or wait reports EAGAIN.
+  if (!runnable()) return nr == 158 ? 0 : -11;
+  if (!valid(linux_frame, 7 * sizeof(uint32_t))) return -14;
+  struct task next;
+  memcpy(&next, &peer, sizeof next);
+  int rc = linux_maps_switch(heap_end, next.end, linux_child);
+  if (rc) return rc;
+  suspend(nr, a, b, c, d, e);
+  linux_fds_switch();
+  linux_tls_switch();
+  linux_child = linux_child ? 0 : paired;
+  resume(&next);
 }
 
 // Pointer vectors may be unaligned and can straddle a mapping boundary.
@@ -377,7 +434,7 @@ static int exec_image(const char *path, struct elf32_info *info) {
 #ifndef XOS_PC
   if (compact_tls_available()) mode = ELF32_LINUX_TLS;
 #endif
-  unsigned limit = linux_child ? LINUX_SAVE_BASE : APP_LIMIT;
+  unsigned limit = paired ? LINUX_SAVE_BASE : APP_LIMIT;
   return elf32_prepare_below((const uint8_t *)stage, size, (uint8_t *)APP_BASE,
                              info, mode, limit) ? -8 : 0;
 }
@@ -411,7 +468,7 @@ static int execve32(uint32_t name, uint32_t args, uint32_t env) {
   linux_fs_exec();
   linux_tls_reset();
   linux_maps_begin();
-  if (linux_child) linux_maps_reserve();
+  if (paired) linux_maps_reserve();
   heap_base = heap_end = (info.end + 15u) & ~15u;
   app_replace(info.entry, plan.sp);
 }
@@ -432,8 +489,11 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       return linux_pipe((void *)a, nr == 331 ? b : 0);
     }
     if (legacy_nr == 2) return fork32(a, d, e);
-    if (legacy_nr == 7) return wait32((int)a, b, c, 0);
-    if (legacy_nr == 114) return wait32((int)a, b, c, d);
+    if (legacy_nr == 158) return handoff(nr, a, b, c, d, e);
+    if (legacy_nr == 7 || legacy_nr == 114) {
+      int rc = wait32((int)a, b, c, nr == 114 ? d : 0);
+      return rc == -11 ? handoff(nr, a, b, c, d, e) : rc;
+    }
     if (legacy_nr == 11) return execve32(a, b, c);
 #endif
     switch (nr) {
@@ -444,7 +504,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       case 60: return linux_umask(a);
       case 64: return linux_child ? 1 : 0;
       case 132: case 147: // getpgid, getsid
-        return a <= 1 || a == (unsigned)linux_child || a == (unsigned)zombie ? 1 : -3;
+        return a <= 1 || a == (unsigned)paired || a == (unsigned)zombie ? 1 : -3;
       case 47: case 49: case 50:
       case 199: case 200: case 201: case 202: return LINUX_ID;
       case 12: { // chdir
@@ -480,7 +540,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       case 122: return uname32(a);
       case 76: case 191: return get_limit(a, b, 0);
       case 340: // prlimit64(pid, resource, new_limit, old_limit)
-        if (a > 1 && a != (unsigned)linux_child && a != (unsigned)zombie) return -3;
+        if (a > 1 && a != (unsigned)paired && a != (unsigned)zombie) return -3;
         if (c) return -95;
         return get_limit(b, d, 1);
       case 243: return linux_set_thread_area(heap_end, a);
@@ -489,7 +549,19 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       case 192: return linux_mmap2(heap_end, a, b, c, d, (int)e, f);
       case 180: case 181: // pread64/pwrite64 use ESI:low, EDI:high on i386.
         return linux_positioned(a, nr == 181, valid(b, c) ? (void *)b : NULL, c, d, e);
+#ifndef XOS_NO_EXECVE
+      case 145: case 146: case XOS_READ: case XOS_WRITE: {
+        int rc = io32(nr, a, b, c);
+        if (rc == -11 && paired) {
+          int raw = linux_resolve(a);
+          if (linux_pipe_end(raw) && !linux_pipe_nonblock(raw))
+            return handoff(nr, a, b, c, d, e);
+        }
+        return rc;
+      }
+#else
       case 145: case 146: return vector_io(nr == 146, a, b, c);
+#endif
       case 41: case 63: case 330: return linux_dup(a, b, c, nr);
       case 55: case 221: return linux_fcntl(a, b, c);
       case XOS_CLOSE: return linux_close(a);
@@ -516,12 +588,14 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         if (linux_resolve(a) < 0) return -9;
         if (!valid(b, c)) return -14;
         return linux_dents(a, (void *)b, c, nr == 220);
+#ifdef XOS_NO_EXECVE
       case XOS_READ: case XOS_WRITE: {
         int raw = linux_resolve(a);
         if (raw < 0) return raw;
         a = (unsigned)raw;
         break;
       }
+#endif
       default: break;
     }
   }

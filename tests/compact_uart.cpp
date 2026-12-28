@@ -20,7 +20,7 @@ static std::string load(const char *name) {
 }
 
 int main(int argc, char **argv) {
-  if (argc != 4) return 2;
+  if (argc != 4 && argc != 5) return 2;
   const auto kernel = load(argv[1]);
   const auto rx = load(argv[2]);
   const auto tx = load(argv[3]);
@@ -45,7 +45,14 @@ int main(int argc, char **argv) {
               << " RX=" << sent << " TX=" << received << "\n";
     return 1;
   };
-  for (cycle = 0; cycle < 300000000; ++cycle) {
+  // A streaming test first installs two packages. Count that setup as a
+  // distinct phase only after verifying its entire UART reply. The CPU,
+  // cycle count, injected stalls and guest state continue uninterrupted.
+  const size_t setup = argc == 5 ? std::stoul(argv[4]) : 0;
+  if (argc == 5 && (!setup || setup >= tx.size())) return 2;
+  constexpr unsigned budget = 300000000;
+  unsigned deadline = budget;
+  for (cycle = 0; cycle < deadline; ++cycle) {
     cpu.clk_i = 0;
     cpu.rst_ni = cycle >= 3;
     cpu.eval();
@@ -72,6 +79,10 @@ int main(int argc, char **argv) {
         ++received;
         std::cout.put((char)cpu.io_data_o);
         if (cpu.io_data_o == 10) std::cout.flush();
+        if (received == setup) {
+          std::cerr << "Verified setup in " << cycle << " clocks\n";
+          deadline = cycle + budget;
+        }
       } else {
         switch (cpu.io_port_o) {
           case 0x3fd: cpu.io_data_i = 0x20 | (sent != rx.size()); break;

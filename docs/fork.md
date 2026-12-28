@@ -3,10 +3,11 @@
 The full Tang and PC kernels implement a bounded subset of
 [fork](https://man7.org/linux/man-pages/man2/fork.2.html) and
 [waiting for a child](https://man7.org/linux/man-pages/man2/waitpid.2.html).
-The child runs to completion first. Use this for a command that can finish
-without any help from its parent. The [pipeline example](pipes.md) can pass up to 4096 bytes from a
-producer to a later consumer. There is no time slicing. A child that
-requires the parent to produce input can block indefinitely.
+The child runs first. It can give control back before exiting with
+[sched_yield](https://man7.org/linux/man-pages/man2/sched_yield.2.html)
+or by blocking on an anonymous pipe. The [pipeline example](pipes.md)
+uses this to pass more data than fits in the pipe at once. There is no
+timer preemption. Computation or serial input can still monopolize the CPU.
 
 The [spawn tool](../apps/tools/spawn.c) makes the system calls directly.
 It runs a RAMFS program with its arguments and environment, waits, prints
@@ -27,7 +28,7 @@ date and the parent reports 255. A missing program gives 127.
 
 The [dispatcher](../kernel/syscall.c) accepts these Linux i386 `int 0x80`
 calls. The native XilianOS API is unchanged. The C2 recovery build omits
-fork, wait and execve.
+fork, wait, sched_yield and execve.
 
 | EAX | Arguments in register order | Result |
 | --- | --- | --- |
@@ -35,6 +36,7 @@ fork, wait and execve.
 | 11, execve | EBX path, ECX argv, EDX envp | [Replace this image](execve.md) and retain its PID |
 | 1 or 252, exit or exit_group | EBX code | Restore the suspended parent or return to the shell |
 | 7, waitpid | EBX selector, ECX status, EDX options | Return the reaped child PID |
+| 158, sched_yield | None | Run the peer if ready. Return zero when resumed or if no peer can run |
 | 114, wait4 | As for waitpid, ESI null | Same result, no resource accounting |
 
 Each shell launch starts with PID 1, parent 0. The first child has PID 2
@@ -44,8 +46,14 @@ wrapping to 2. One thread runs per process. The group and session are 1.
 * Wait accepts the child's PID, -1 or 0 for the caller's group. Status
   may be null. Otherwise the low eight bits of the exit code are stored
   in bits 8 through 15 of a 32-bit word. Only normal exits are delivered.
-  WNOHANG, WUNTRACED and WCONTINUED are accepted. By the time the parent
-  resumes the child has exited, so there is no running child to poll.
+  WNOHANG returns zero with the status word untouched while the child
+  lives. A blocking wait resumes the child if it can run. A child blocked
+  on a pipe may need the parent to close or drain an endpoint first.
+  Such a wait returns `-EAGAIN`. WUNTRACED and WCONTINUED are accepted.
+* Child exit restores the parent and leaves one status for collection.
+  A pending wait collects it immediately. Parent exit ends the foreground
+  job and discards any suspended child without running user cleanup.
+  XilianOS does not reparent children or leave background processes.
 * A second fork while the child is running or still awaiting collection
   returns `-EAGAIN`. A missing or already reaped child gives `-ECHILD`.
   Invalid options, an invalid status address or a non-null resource usage
@@ -57,7 +65,7 @@ wrapping to 2. One thread runs per process. The group and session are 1.
   status flags belong to the shared open file descriptions. The child
   can close its aliases without releasing a file still open in the parent.
   There are four underlying VFS slots across both tables. Filesystem
-  changes persist. RAMFS keeps a suspended parent's current directory busy.
+  changes persist. RAMFS keeps a suspended task's current directory busy.
 * The [interrupt gate](../kernel/app.c) restores the original stack frame
   and nonvolatile registers. Exiting a child switches to the kernel stack
   before copying back the parent's memory. Both GDT-based PC TLS and
@@ -76,9 +84,19 @@ the interval, gives `-ENOMEM` without creating a child.
 | Full application stack, `[0x780000,0x7f0000)` | 448 KiB |
 | Program and heap from `0x100000` through the break rounded up to a page, plus every live anonymous page | At most 1596 KiB combined |
 
-During child execution, the reservation excludes brk growth, mmap2,
+A fork followed directly by child exit needs only the parent snapshot.
+A live switch packs the parent from the low end and the child from the
+high end. Two ledgers and two stacks leave **1144 KiB in total** for
+page-rounded images, heaps and anonymous mappings. Capacity is checked
+before saving the outgoing task. Failure returns `-ENOMEM` to the caller
+without changing the suspended task or consuming a pipe byte. A successful
+execve or heap expansion does not guarantee a future switch will fit.
+Shrink the heap or release unused mappings before retrying. A child can
+still exit and restore its parent without a second snapshot.
+
+While both tasks are live, the reservation excludes brk growth, mmap2,
 munmap and syscall buffers. It is reinstated on every successful execve.
-The [loader](../kernel/elf32.c) checks the child image including BSS
+The [loader](../kernel/elf32.c) checks each new image including BSS
 against `0x400000` before writing any segment. A larger file can use
 the high ELF staging area only when that area is free. There is no MMU.
 A direct store by a misbehaving guest can corrupt the snapshot or kernel.

@@ -96,6 +96,9 @@ The latter flag includes the package tests, so build xostext as well.
 Use [PIPE.ELF and PIPELINE.ELF](pipes.md) with `--pipe --ddate` and
 the xostext, ddate and minised carriers to check two-program pipes after
 a CD boot. A standalone `--pipe` tests the pipe system calls alone.
+Add `--coop` with COOP.ELF, PIPELINE.ELF, xostext and minised to test
+cooperative switching, TLS selectors, live waits and streaming beyond
+4096 bytes. Add `--hexd` for the plain hex display check.
 
 With [FORK.ELF and SPAWN.ELF](fork.md), add `--fork` to check the child
 and restored parent. Use `--ddate` with the xostext and ddate carriers to

@@ -63,8 +63,10 @@ def negative(recipes):
 TRIO = ["hello", "urlencode", "xdump"]
 QUARTET = ["grepcidr", *TRIO]
 QUINTET = ["ddate", *QUARTET]
-ALL_PORTS = ["ddate", "grepcidr", "hello", "minised", "urlencode", "xdump"]
-VERSIONS = dict(zip(ALL_PORTS, ("0.2.2-3", "2.0-1", "2.12.3-1", "1.16-2", "1.6.0-1", "1.0.0-1")))
+SEXTET = ["ddate", "grepcidr", "hello", "minised", "urlencode", "xdump"]
+ALL_PORTS = sorted([*SEXTET, "hexd"])
+VERSIONS = {"ddate": "0.2.2-3", "grepcidr": "2.0-1", "hello": "2.12.3-1",
+            "hexd": "1.1.0-1", "minised": "1.16-2", "urlencode": "1.6.0-1", "xdump": "1.0.0-1"}
 
 
 def exercise_bundle(kernel, guest, desktop, preview, ports):
@@ -73,7 +75,7 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
     from uart_elf import cases, packets, transfer
 
     def command(line, reply):
-        if len(line) > 63:
+        if len(line) > 63 or (line.startswith("pacman ") and len(line.split()) > 8):
             raise AssertionError(f"Long command: {line}")
         cases.append((line, reply.replace("\n", "\r\n")))
         return len(cases)
@@ -81,20 +83,26 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
     def expect(prefix, selected):
         return "".join(f"{prefix} {name} {VERSIONS[name]}\n" for name in selected) + "Exit 0"
 
-    names = " ".join(ports)
     bootstrap = (BUILD / "pacman_bootstrap.elf").read_bytes()
     if bootstrap.count((BUILD / "pacman.elf").read_bytes()) != 1:
         raise AssertionError("Stale pacman bootstrap")
     transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
     transfer(guest, "ELF OK\r\nRepository ready\r\nExit 0", " sync")
     command("pacman -Sl", expect("offline", ports))
-    groups = [ports[:3], ports[3:]] if ports == ALL_PORTS else [ports]
+    groups = [ports[:3], ports[3:]] if len(ports) > 5 else [ports]
     for group in groups:
         command("pacman -S --noconfirm " + " ".join(group), expect("installed", group))
-    command("pacman -Qkk " + names, "".join(
-        f"{n}: 1 total file, 0 altered files\n" for n in ports) + "Exit 0")
+    # Keep the previous six-target integrity check. Seven needs two calls.
+    for group in (groups if len(ports) > 6 else [ports]):
+        command("pacman -Qkk " + " ".join(group), "".join(
+            f"{n}: 1 total file, 0 altered files\n" for n in group) + "Exit 0")
     if "ddate" in ports:
         command("linux /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\nExit 0")
+    if "hexd" in ports:
+        dump = "    0000  58 4f 53 21  XOS!\nExit 0"
+        command("write /ram/hex XOS!", "OK")
+        command("linux /ram/bin/hexd -p -w4 /ram/hex", dump)
+        command("cat /ram/hex", "XOS!")
     if "minised" in ports:
         command("write /ram/msg red-red", "OK")
         command("linux /ram/bin/minised s/red/blue/g /ram/msg", "blue-blue\nExit 0")
@@ -114,6 +122,13 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
             date_out = command("ui launch", "Sweetmorn, Chaos 1, 3192 YOLD\nExit 0\nUI GUI Output ddate 1/1 [HD]")
             command("ui back", "UI GUI Home Files [HD]")
         command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
+        if "hexd" in ports:
+            command("ui find hexd", "UI GUI Apps 1/1 [HD]")
+            command("ui open", "UI GUI Confirm hexd Args [HD]")
+            hex_review = command("ui args -p -w4 /ram/hex", "UI GUI Confirm hexd Args -p -w4 /ram/hex [HD]")
+            hex_out = command("ui launch", dump + "\nUI GUI Output hexd 1/1 [HD]")
+            command("ui back", "UI GUI Home Files [HD]")
+            command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
         if "minised" in ports:
             command("ui find minised", "UI GUI Apps 1/1 [HD]")
             command("ui open", "UI GUI Confirm minised Args [HD]")
@@ -128,6 +143,9 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
         result = command("ui launch", "1\nExit 0\nUI GUI Output grepcidr 1/1 [HD]")
         command("ui back", "UI GUI Home Files [HD]")
         command("ui exit", "UI Shell")
+    if "hexd" in ports:
+        command("cat /ram/hex", "XOS!")
+        command("rm /ram/hex", "OK")
     for group in groups:
         command("pacman -R --noconfirm " + " ".join(group), expect("removed", group))
     command("pacman -Q", "pacman 3.5.4-1\nExit 0")
@@ -139,10 +157,15 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
     if video:
         if video.frames[review][0] == video.frames[result][0]:
             raise AssertionError("Expected distinct review and output frames")
+        if "hexd" in ports and video.frames[hex_review][0] == video.frames[hex_out][0]:
+            raise AssertionError("Expected distinct hexd review and output frames")
         if preview:
             from desktop_i386 import save_frames
             items = [(tag, tag + ".png", video.frames[i][0]) for tag, i in (
                 ("grepcidr-review", review), ("grepcidr-output", result))]
+            if "hexd" in ports:
+                items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
+                    ("hexd-review", hex_review), ("hexd-output", hex_out)))
             if "minised" in ports:
                 items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
                     ("minised-review", edit), ("minised-output", edited)))
@@ -151,7 +174,7 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
                     ("ddate-review", date_review), ("ddate-output", date_out)))
             save_frames(items, preview, hd={item[1] for item in items})
             save_frames(items, preview)
-    size = {4: "FOUR", 5: "FIVE", 6: "SIX"}[len(ports)]
+    size = {4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN"}[len(ports)]
     print(f"XILIANOS {size} AUR PORTS PASS")
 
 
@@ -306,8 +329,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.preview and not args.desktop:
         parser.error("Use --preview with --desktop")
-    if not args.check_only and args.ports not in (TRIO, QUARTET, QUINTET, ALL_PORTS):
-        parser.error("Expected a sorted trio, quartet, quintet or the full six-port set")
+    if not args.check_only and args.ports not in (TRIO, QUARTET, QUINTET, SEXTET, ALL_PORTS):
+        parser.error("Expected a sorted trio, quartet, quintet, sextet or the full seven-port set")
     selected = [xaur.PORTS[name].recipe for name in args.ports]
     carrier = validate(selected)
     if not args.check_only:

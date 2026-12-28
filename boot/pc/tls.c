@@ -101,3 +101,14 @@ void linux_tls_resume(void) {
   for (unsigned i = 0; i < TLS_COUNT; ++i) pc_tls_slots[i] = parent_slots[i];
   __asm__ volatile("movw %0,%%fs; movw %1,%%gs" :: "r"(parent_fs), "r"(parent_gs) : "memory");
 }
+
+void linux_tls_switch(void) {
+  struct descriptor slots[TLS_COUNT];
+  uint16_t fs, gs;
+  __asm__ volatile("movw %%fs,%0; movw %%gs,%1" : "=r"(fs), "=r"(gs));
+  for (unsigned i = 0; i < TLS_COUNT; ++i) slots[i] = pc_tls_slots[i];
+  linux_tls_resume();
+  for (unsigned i = 0; i < TLS_COUNT; ++i) parent_slots[i] = slots[i];
+  parent_fs = fs;
+  parent_gs = gs;
+}

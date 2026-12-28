@@ -34,14 +34,20 @@ class AurCli(unittest.TestCase):
 
     def test_multi_package(self):
         names = ["xdump", "hello", "urlencode", "grepcidr", "ddate", "minised"]
-        ports = [xaur.PORTS[name] for name in names]
         sources = [Path(name + ".c") for name in names[:-1]] + [Path("minised-1.16.tar.gz")]
+        recipes = [xaur.xos.XDUMP, xaur.xos.HELLO, xaur.xos.URLENCODE,
+                   xaur.xos.GREPCIDR, xaur.xos.DDATE, xaur.xos.MINISED]
+        self.check_batch(names, sources, recipes)
+        self.steps.reset_mock()
+        self.check_batch([*names, "hexd"], [*sources, Path("hexd.c")], [*recipes, xaur.xos.HEXD])
+
+    def check_batch(self, names, sources, recipes):
+        ports = [xaur.PORTS[name] for name in names]
         self.steps.prepare.side_effect = sources
         self.invoke("-S", *names, "--offline", "--repo", "--msys", "custom")
         expected = [call.prepare(p, ROOT / "build/aur" / p.revision, True) for p in ports]
         expected += [call.build(p.recipe, Path("custom"), src) for p, src in zip(ports, sources)]
-        expected.append(call.bundle([xaur.xos.XDUMP, xaur.xos.HELLO, xaur.xos.URLENCODE,
-                                     xaur.xos.GREPCIDR, xaur.xos.DDATE, xaur.xos.MINISED]))
+        expected.append(call.bundle(recipes))
         self.assertEqual(self.steps.mock_calls, expected)
 
     def test_batch_failure_stops_before_build(self):
@@ -134,6 +140,8 @@ class Aur(unittest.TestCase):
                 digest.assert_called_once_with((cache / port.archive).read_bytes())
 
     def test_offline(self):
+        self.assertEqual(xaur.PORTS["hexd"].members, ("hexd.c", "LICENSE"))
+        self.assertEqual(xaur.PORTS["hexd"].recipe.version, "1.1.0-1")
         for name, port in xaur.PORTS.items():
             with self.subTest(port=name):
                 self.check_port(port)

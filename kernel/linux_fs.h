@@ -22,6 +22,8 @@ int linux_pipe_check(unsigned raw, int write, unsigned len);
 int linux_pipe_io(unsigned raw, int write, void *buf, unsigned len);
 void linux_fd_begin(void);
 void linux_fds_fork(void);
+void linux_fds_switch(void);
+int linux_pipe_nonblock(unsigned raw);
 void linux_fds_resume(void);
 void linux_fs_exec(void);
 int linux_umask(unsigned mask);

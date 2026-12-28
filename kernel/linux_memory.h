@@ -3,11 +3,13 @@
 #define XOS_LINUX_MEMORY_H
 #include "linux_abi.h"
 
-// Full Linux kernels borrow this hole only while the child is running.
+// The parent and child borrow this hole until the child exits.
 #define LINUX_SAVE_BASE 0x400000u
 #define LINUX_SAVE_END  0x600000u
 int linux_maps_fork(uint32_t heap);
 void linux_maps_reserve(void);
+// Switch only after both snapshots fit. On failure neither image changes.
+int linux_maps_switch(uint32_t outgoing_heap, uint32_t incoming_heap, int outgoing_child);
 void linux_maps_resume(uint32_t heap);
 #ifdef XOS_HOST_TEST
 extern uint32_t test_words[(LINUX_STACK_TOP - APP_BASE) / sizeof(uint32_t)];

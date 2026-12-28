@@ -60,6 +60,8 @@ and accepts the shell commands below.
 | Alt+F2 | HD USB mirror only | Open Apps and start typing a search |
 | Ctrl+F | HD USB mirror only | Search the open application list |
 | Left / Right, Home / End (search draft) | HD USB mirror only | Move the caret one character or jump to the start or end |
+| Shift with Left / Right, Home / End or click | HD USB search draft only | Extend or shrink the selection |
+| Ctrl+A / Ctrl+V (search draft) | HD USB mirror only | Select all / paste a name into the open Apps search |
 | Backspace / Delete (search draft) | HD USB mirror only | Remove the character before or after the caret |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
 | F10 | `ui launch` | Run the reviewed program once and display its console output |
@@ -232,6 +234,19 @@ While editing, Delete leaves Recent alone. Clear empties the draft.
 Press Enter to send the whole filter to the board or Esc to discard it.
 A blank draft clears the filter on submission. Changing focus cancels
 the draft.
+
+Use **Ctrl+A** to select the whole draft, or hold **Shift** while moving
+the caret with Left, Right, Home, End or a click. Typing replaces the
+highlighted text. Delete or Backspace removes it.
+
+Once Apps opens, **Ctrl+V** pastes from the host clipboard into the
+active draft. It replaces a selection or inserts at the caret. For example,
+select `xx` in `xxsed` and paste `mini` to get `minised`. The complete
+query must fit in 22 characters and contain only ASCII letters, digits,
+periods, underscores, plus signs or hyphens. An empty clipboard, bad
+character or oversized paste leaves the draft and selection unchanged.
+The viewer ignores paste while Apps is opening and in a list with no
+draft. Pasting does not submit the search. Press **Enter** to apply it.
 
 Wait for the updated list, then press Enter again to select a result.
 Holding Enter through the update cannot open the selected item. Opening a
@@ -783,7 +798,8 @@ arrives. It checks that only `F9` and the submitted `FIND` reach the
 bridge. A held Enter must never open a result.
 Separate host tests edit a draft before and after a delayed Apps frame,
 click inside the search field at both viewer scales and hold Delete
-across an update to the Recent list.
+across an update to the Recent list. They also check selection and
+replacement with a mock clipboard, including rejected and stale pastes.
 The favorites replay pins `uname` and Notes, checks that the same screen
 returns after leaving for the shell, then unpins both and compares the
 restored list to its original frame. Native checks also exercise name
