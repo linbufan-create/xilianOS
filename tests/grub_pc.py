@@ -45,7 +45,7 @@ class Serial:
         self.expect(PROMPT, command.encode("ascii") + b"\r\n" + expected.encode("ascii") + b"\r\n")
         print("ok", command, repr(expected), flush=True)
 
-    def upload(self, filename, args, expected):
+    def upload(self, filename, args, expected, status=0):
         data = (BUILD / filename).read_bytes()
         cmd = "linux :uart" + args
         print(cmd, filename, "SHA256", sha256(data).hexdigest(), flush=True)
@@ -57,11 +57,11 @@ class Serial:
             if offset == 512:
                 time.sleep(0.10)  # Emulate a sender paused between two blocks.
             self.send(data[offset:offset+512].hex().upper().encode("ascii"))
-        self.expect(PROMPT, b"ELF OK\r\n" + expected.encode("ascii") + b"\r\nExit 0\r\n")
+        self.expect(PROMPT, b"ELF OK\r\n" + expected.encode("ascii") + f"\r\nExit {status}\r\n".encode("ascii"))
         print("ok", expected, flush=True)
 
 
-def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr):
+def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -106,7 +106,12 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr):
             serial.upload("EXEC.ELF", " /ram", "i386 execve OK")
         serial.command("rm /ram/child", "OK")
         serial.command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
-    if packages or aur or grepcidr:
+    if fork:
+        for _ in range(2):
+            serial.upload("FORK.ELF", "", "i386 fork wait OK")
+            serial.command("ls /ram/.fork-data", "Not found")
+        serial.upload("SPAWN.ELF", " /ram/missing", "spawn: cannot execute\r\nchild exit 127", 127)
+    if packages or aur or grepcidr or ddate:
         serial.upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
         serial.upload("pm_xostext.elf", " put", "Saved /ram/local.pkg.tar")
         serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed xostext 1.0-1\r\nExit 0")
@@ -161,6 +166,23 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr):
             serial.upload("REPLACE.ELF", " /ram/bin/pacman -Q grepcidr", "grepcidr 2.0-1")
             serial.upload("REPLACE.ELF", " /ram/bin/grepcidr -c 192.0.2.7 /ram/ip", "1")
         serial.command("pacman -R --noconfirm grepcidr", "removed grepcidr 2.0-1\r\nExit 0")
+    if ddate:
+        if grepcidr or not aur:
+            serial.command("rm /ram/local.pkg.tar", "OK")
+        serial.upload("pm_ddate.elf", " put", "Saved /ram/local.pkg.tar")
+        if fork:
+            serial.upload("SPAWN.ELF", " /ram/bin/pacman -U --noconfirm /ram/local.pkg.tar",
+                          "installed ddate 0.2.2-3\r\nchild exit 0")
+        else:
+            serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed ddate 0.2.2-3\r\nExit 0")
+        serial.command("pacman -Qkk ddate", "ddate: 1 total file, 0 altered files\r\nExit 0")
+        serial.command("linux /ram/bin/ddate 1 1 2026", "Sweetmorn, Chaos 1, 3192 YOLD\r\nExit 0")
+        if fork:
+            serial.upload("SPAWN.ELF", " /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\r\nchild exit 0")
+            serial.upload("SPAWN.ELF", " /ram/bin/ddate 29 2 2023",
+                          "Invalid date -- out of range\r\nchild exit 255", 255)
+        serial.command("pacman -R --noconfirm ddate", "removed ddate 0.2.2-3\r\nExit 0")
+        serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     serial.command("cat /ram/pc", "hello")
     serial.send(b"halt\r")
     serial.expect(b"CPU halted\r\n", b"halt\r\n")
@@ -173,6 +195,8 @@ def main():
     parser.add_argument("--musl", action="store_true", help="also send the static musl probe")
     parser.add_argument("--gs-tls", action="store_true", help="also run the compact TLS probes")
     parser.add_argument("--execve", action="store_true", help="test Linux process replacement")
+    parser.add_argument("--fork", action="store_true", help="test i386 fork and wait")
+    parser.add_argument("--ddate", action="store_true", help="test the calendar port via pacman")
     parser.add_argument("--grepcidr", action="store_true", help="test grepcidr via pacman")
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     args = parser.parse_args()
@@ -185,7 +209,7 @@ def main():
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
         try:
             test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls, args.relative,
-                 args.execve, args.grepcidr)
+                 args.execve, args.grepcidr, args.fork, args.ddate)
         finally:
             if vm.poll() is None:
                 vm.terminate()

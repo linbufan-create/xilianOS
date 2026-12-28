@@ -6,6 +6,8 @@
 #define LINUX_AT_FDCWD ((unsigned)-100)
 
 void linux_fd_begin(void);
+void linux_fds_fork(void);
+void linux_fds_resume(void);
 void linux_fs_exec(void);
 int linux_umask(unsigned mask);
 int linux_mkdir(const char *path, unsigned mode);

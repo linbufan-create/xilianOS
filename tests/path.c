@@ -47,8 +47,8 @@ int main(void) {
   resolve("../../../../dev/./", "/dev");
   resolve("..///test//", "/ram/test/");
   resolve(".././test/.hidden", "/ram/test/.hidden");
-  assert(path_rmdir("/dev", "/ram///test///", "/ram///test///") == -16);
-  assert(path_rmdir("/dev", "/ram/test/.", "/ram/test") == -22);
+  assert(path_rmdir("/dev", "/ram///test///", "/ram///test///", 0) == -16);
+  assert(path_rmdir("/dev", "/ram/test/.", "/ram/test", 0) == -22);
   assert(!fs_mkdir("/ram/test/guest"));
   strcpy(guest, shell_cwd);
   assert(!path_cd(guest, "./guest"));
@@ -94,11 +94,12 @@ int main(void) {
   assert(!fs_stat("/ram/test/.desc.tmp", &st) && st.size == 4);
   assert(!strcmp(guest, "/ram/test/guest") && !strcmp(shell_cwd, "/ram/test"));
   assert(!fs_remove("/ram/test/.desc.tmp", 0));
-  assert(path_rmdir(guest, "guest", guest) == -16);
+  assert(path_rmdir(guest, "guest", guest, 0) == -16);
   assert(!path_cd(guest, "/dev"));
-  assert(!path_rmdir(guest, "/ram/test/guest", "/ram/test/guest"));
+  assert(path_rmdir(guest, "guest", "/ram/test/guest/", "/ram/test/guest") == -16);
+  assert(!path_rmdir(guest, "/ram/test/guest", "/ram/test/guest", 0));
   assert(!path_cd(shell_cwd, ".."));
-  assert(!path_rmdir(shell_cwd, "test", "/ram/test"));
+  assert(!path_rmdir(shell_cwd, "test", "/ram/test", 0));
   assert(probes == 1);
   puts("XILIANOS PATH PASS");
 }

@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define PAGE LINUX_PAGE_SIZE
-extern uint32_t test_words[(APP_LIMIT - APP_BASE) / sizeof(uint32_t)];
+#define ARENA_BYTES (APP_LIMIT - APP_BASE)
 static uint8_t *const test_arena = (uint8_t *)test_words;
 static const unsigned heap = APP_BASE + 19;
 static int alloc(unsigned hint, unsigned len) {
@@ -14,7 +14,7 @@ static int alloc(unsigned hint, unsigned len) {
 
 int main(void) {
   linux_maps_begin();
-  memset(test_arena, 0x55, sizeof test_words);
+  memset(test_arena, 0x55, ARENA_BYTES);
   assert(alloc(0, 0) == -22);
   assert(alloc(0, UINT32_MAX) == -12);
   assert(alloc(0, APP_LIMIT - heap) == -12);
@@ -62,10 +62,10 @@ int main(void) {
   assert(!linux_munmap(heap, first, APP_LIMIT - first));
   assert(linux_can_grow(heap, APP_LIMIT));
   assert((unsigned)alloc(0, 1) == APP_LIMIT - PAGE);
-  test_arena[sizeof test_words - 1] = 0x33;
+  test_arena[ARENA_BYTES - 1] = 0x33;
   linux_maps_begin();
   assert(!linux_buffer_valid(heap, APP_LIMIT - 1, 1));
   assert((unsigned)alloc(0, 1) == APP_LIMIT - PAGE);
-  assert(!test_arena[sizeof test_words - 1]);
+  assert(!test_arena[ARENA_BYTES - 1]);
   puts("XILIANOS LINUX MAPS PASS");
 }

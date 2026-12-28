@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// PC only. One trusted guest owns the three i386 TLS slots until app exit.
+// PC only. The active guest owns the three i386 TLS slots.
 // Like ordinary pointers in this flat kernel, TLS bases are not isolated.
 #include "linux_tls.h"
 #include "linux_memory.h"
@@ -12,6 +12,8 @@ struct descriptor {
 };
 _Static_assert(sizeof(struct descriptor) == 8, "GDT descriptor");
 extern volatile struct descriptor pc_tls_slots[TLS_COUNT]; // start.asm
+static struct descriptor parent_slots[TLS_COUNT];
+static uint16_t parent_fs, parent_gs;
 
 // The low seven bits of the i386 user_desc flags word are significant.
 struct user_desc {
@@ -86,4 +88,16 @@ void linux_tls_reset(void) {
   // Match the flat data selector installed by start.asm before dropping TLS.
   __asm__ volatile("movw %0,%%fs; movw %0,%%gs" :: "r"((uint16_t)0x10) : "memory");
   for (unsigned i = 0; i < TLS_COUNT; ++i) pc_tls_slots[i] = (struct descriptor){0};
+}
+
+void linux_tls_fork(void) {
+  __asm__ volatile("movw %%fs,%0; movw %%gs,%1" : "=r"(parent_fs), "=r"(parent_gs));
+  for (unsigned i = 0; i < TLS_COUNT; ++i) parent_slots[i] = pc_tls_slots[i];
+}
+
+void linux_tls_resume(void) {
+  // Restore GDT entries before reloading the hidden segment bases, even
+  // when the child left the same selectors loaded with different bases.
+  for (unsigned i = 0; i < TLS_COUNT; ++i) pc_tls_slots[i] = parent_slots[i];
+  __asm__ volatile("movw %0,%%fs; movw %1,%%gs" :: "r"(parent_fs), "r"(parent_gs) : "memory");
 }

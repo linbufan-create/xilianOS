@@ -23,6 +23,8 @@ enum { ELF32_NATIVE = 0, ELF32_LINUX = 1, ELF32_LINUX_TLS = 2 };
 struct elf32_info {
   uint32_t entry, end, phdr, phnum;
 };
+const char *elf32_prepare_below(const uint8_t *image, uint32_t size, uint8_t *arena,
+                               struct elf32_info *info, int mode, uint32_t limit);
 const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
                           struct elf32_info *info, int mode);
 

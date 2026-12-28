@@ -370,6 +370,49 @@ static void close_on_exec(void) {
   assert(!ram_unlink("/run/new") && !fs_remove("/ram/run", 1));
 }
 
+#ifndef XOS_NO_FORK
+static void fork_descriptors(void) {
+  enum { GETFD = 1, SETFD = 2, GETFL = 3, SETFL = 4, DUPFD_CLOEXEC = 1030 };
+  unsigned char entry[24];
+  linux_fd_begin();
+  assert(linux_umask(0077) == 0022);
+  int fd = linux_open("/ram/parent", XOS_O_CREAT | XOS_O_RDWR, 0600);
+  int dir = linux_open("/ram", XOS_O_DIRECTORY, 0);
+  assert(fd == 3 && dir == 4 && linux_fcntl(fd, DUPFD_CLOEXEC, 31) == 31);
+  assert(fs_write(3, "abc", 3) == 3 && !linux_seek(fd, 0, 0));
+  assert(!ram_unlink("/parent") && ram_used_kib() == 4);
+
+  linux_fds_fork();
+  assert(linux_umask(0002) == 0077);
+  assert(fs_read(linux_resolve(31), entry, 1) == 1 && entry[0] == 'a');
+  assert(!linux_fcntl(fd, SETFL, XOS_O_APPEND) && !linux_fcntl(fd, SETFD, 1));
+  assert(linux_dents(dir, entry, sizeof entry, 1) == 24 && !linux_close(dir));
+  linux_fs_exec();
+  assert(linux_resolve(fd) == -9 && linux_resolve(31) == -9 && ram_used_kib() == 4);
+
+  // A reused child descriptor gets a fresh raw slot. Both aliases of the
+  // unlinked child file disappear on exit, without releasing the parent.
+  int child = linux_open("/ram/child", XOS_O_CREAT | XOS_O_RDWR, 0600);
+  assert(child == fd && linux_resolve(child) == 5 && linux_dup(child, 1, 0, 63) == 1);
+  assert(fs_write(5, "x", 1) == 1 && !ram_unlink("/child") && ram_used_kib() == 8);
+  linux_fds_resume();
+  assert(!fs_active(5) && ram_used_kib() == 4 && linux_resolve(1) == 1);
+  assert(linux_umask(0022) == 0077 && linux_resolve(fd) == 3 && linux_resolve(31) == 3);
+  assert(!linux_fcntl(fd, GETFD, 0) && linux_fcntl(31, GETFD, 0) == 1);
+  assert(linux_fcntl(31, GETFL, 0) == (XOS_O_RDWR | XOS_O_APPEND));
+  assert(fs_read(3, entry, 1) == 1 && entry[0] == 'b');
+  assert(linux_dents(dir, entry, sizeof entry, 1) == 24 && !strcmp((char *)entry+19, ".."));
+  assert(!linux_close(fd) && !linux_close(31) && !linux_close(dir) && !ram_used_kib());
+
+  // Starting another application must drop stale suspended references.
+  assert(linux_open("/ram", 0, 0) == 3);
+  linux_fds_fork();
+  fs_cleanup();
+  linux_fd_begin();
+  assert(linux_open("/ram", 0, 0) == 3 && !linux_close(3) && !fs_active(3));
+}
+#endif
+
 int main(void) {
   unsigned char data[513], *p = data + 1;
   linux_fd_begin();
@@ -446,6 +489,10 @@ int main(void) {
   access_checks();
   positioned_io();
   close_on_exec();
+#ifndef XOS_NO_FORK
+  fork_descriptors();
+  puts("XILIANOS LINUX FORK DESCRIPTORS HOST PASS");
+#endif
   puts("XILIANOS LINUX CLOSE ON EXEC HOST PASS");
   puts("XILIANOS LINUX POSITIONED HOST PASS");
   puts("XILIANOS LINUX CHMOD HOST PASS");

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../kernel/elf32.h"
+#include "../kernel/linux_memory.h"
 #include "../kernel/linux_stack.h"
 
 static const uint8_t original[] = {
@@ -123,6 +124,18 @@ static void test_startup(void) {
 }
 
 static void test_staging(void) {
+  // A valid child file must not reach the parent even through BSS.
+  struct elf32_info info;
+  memcpy(image, original, sizeof image);
+  unsigned bytes = LINUX_SAVE_BASE - APP_BASE;
+  memset(arena, 0xa5, bytes + 1);
+  word(104, bytes - 4096 + 1);
+  assert(elf32_prepare_below(image, sizeof image, arena, &info, ELF32_LINUX, LINUX_SAVE_BASE));
+  assert(!info.entry && arena[0] == 0xa5 && arena[4096] == 0xa5 && arena[bytes] == 0xa5);
+  word(104, bytes - 4096);
+  assert(!elf32_prepare_below(image, sizeof image, arena, &info, ELF32_LINUX, LINUX_SAVE_BASE));
+  assert(info.end == LINUX_SAVE_BASE && !arena[bytes-1] && arena[bytes] == 0xa5);
+
   assert(elf32_stage(ELF_STAGE_BYTES) == FILE_BASE);
   assert(elf32_stage(ELF_STAGE_BYTES + 1) == APP_LIMIT - ELF_STAGE_BYTES - 16);
   assert(elf32_stage(ELF_FILE_LIMIT) == APP_LIMIT - ELF_FILE_LIMIT);

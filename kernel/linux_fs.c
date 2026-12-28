@@ -18,6 +18,13 @@ struct description {
 static struct descriptor fds[FD_COUNT];
 static struct description open_files[7];
 static unsigned creation_mask;
+#ifndef XOS_NO_FORK
+// A suspended parent keeps its references to the same open descriptions.
+// Share offsets, status flags and directory cookies, but not FD_CLOEXEC.
+static struct descriptor parent_fds[FD_COUNT];
+static unsigned parent_mask;
+static int parent_active;
+#endif
 // One canonical directory path per VFS slot, shared by all dup aliases.
 // RAMFS cannot move directories or unlink an open directory. The other
 // mounts are read-only, so the path remains valid until the last close.
@@ -27,6 +34,9 @@ void linux_fd_begin(void) {
   // Each Linux launch starts with the shell default. A previous guest
   // may leave a restrictive mask even on an abnormal exit.
   creation_mask = 0022;
+#ifndef XOS_NO_FORK
+  parent_active = 0;
+#endif
   memset(open_files, 0, sizeof open_files);
   for (int i = 0; i < FD_COUNT; ++i)
     fds[i] = (struct descriptor){i < 3 ? i : -1, 0};
@@ -86,8 +96,30 @@ int linux_close(unsigned fd) {
   if (raw < 3) return 0;
   for (unsigned i = 0; i < FD_COUNT; ++i)
     if (fds[i].raw == raw) return 0;
+#ifndef XOS_NO_FORK
+  if (parent_active)
+    for (unsigned i = 0; i < FD_COUNT; ++i)
+      if (parent_fds[i].raw == raw) return 0;
+#endif
   return fs_close(raw);
 }
+
+#ifndef XOS_NO_FORK
+void linux_fds_fork(void) {
+  memcpy(parent_fds, fds, sizeof fds);
+  parent_mask = creation_mask;
+  parent_active = 1;
+}
+
+void linux_fds_resume(void) {
+  // Close the child table while parent references still pin their VFS slots.
+  for (unsigned i = 0; i < FD_COUNT; ++i)
+    if (fds[i].raw >= 0) linux_close(i);
+  memcpy(fds, parent_fds, sizeof fds);
+  creation_mask = parent_mask;
+  parent_active = 0;
+}
+#endif
 
 // Commit only after exec succeeds. Aliases share offsets and directory
 // cookies, but each descriptor has its own close-on-exec bit.

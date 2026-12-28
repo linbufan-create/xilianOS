@@ -190,7 +190,7 @@ static int mutate(unsigned op, char *name, char *rest) {
   if (rc) return rc;
   switch (op) {
     case MKDIR: return fs_mkdir(path);
-    case RMDIR: return path_rmdir(shell_cwd, name, path);
+    case RMDIR: return path_rmdir(shell_cwd, name, path, 0);
     case REMOVE: return fs_remove(path, 0);
     case COPY:
       rc = path_resolve(shell_cwd, rest, dest);

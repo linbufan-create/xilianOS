@@ -9,7 +9,7 @@
 static uint8_t live[SPAN / PAGE];
 
 #ifdef XOS_HOST_TEST
-uint32_t test_words[SPAN / sizeof(uint32_t)];
+uint32_t test_words[(LINUX_STACK_TOP - APP_BASE) / sizeof(uint32_t)];
 #define BACKING(addr) (test_words + ((addr) - APP_BASE) / sizeof(uint32_t))
 #else
 #define BACKING(addr) ((uint32_t *)(addr))
@@ -92,6 +92,57 @@ int linux_munmap(uint32_t heap, uint32_t addr, unsigned len) {
   // Holes are harmless. Never remove the image, heap or fixed stack.
   if (!len || (addr & MASK) || addr < heap || addr >= APP_LIMIT ||
       len > APP_LIMIT - addr) return -22;
+  if (addr < LINUX_SAVE_END && addr + len > LINUX_SAVE_BASE &&
+      live[index_of(LINUX_SAVE_BASE)] == 2) return -22;
   memset(live + index_of(addr), 0, round_up(len) / PAGE);
   return 0;
+}
+
+// Save the page ledger separately from the guest image. The child cannot
+// release this storage with munmap, map it or pass it as a syscall buffer.
+// Direct loads and stores are still trusted on both flat-memory targets.
+_Static_assert(sizeof live <= PAGE, "snapshot ledger");
+_Static_assert(LINUX_SAVE_BASE >= APP_BASE && LINUX_SAVE_END <= APP_LIMIT &&
+               !((LINUX_SAVE_BASE | LINUX_SAVE_END) & MASK), "snapshot area");
+
+void linux_maps_reserve(void) {
+  memset(live + index_of(LINUX_SAVE_BASE), 2, (LINUX_SAVE_END - LINUX_SAVE_BASE) / PAGE);
+}
+
+static void copy_page(uint32_t *dest, const uint32_t *src) {
+  // The compact core has no REP MOVS. Keep these as aligned word accesses.
+  for (unsigned i = 0; i < PAGE / sizeof *src; i += 4) {
+    dest[i] = src[i];
+    dest[i+1] = src[i+1];
+    dest[i+2] = src[i+2];
+    dest[i+3] = src[i+3];
+  }
+}
+
+static void snapshot_pages(uint32_t heap, int restore) {
+  unsigned next = LINUX_SAVE_BASE + PAGE;
+  for (unsigned addr = APP_BASE; addr < LINUX_STACK_TOP; addr += PAGE) {
+    if (addr >= heap && addr < APP_LIMIT && !live[index_of(addr)]) continue;
+    if (restore) copy_page(BACKING(addr), BACKING(next));
+    else copy_page(BACKING(next), BACKING(addr));
+    next += PAGE;
+  }
+}
+
+int linux_maps_fork(uint32_t heap) {
+  if (heap < APP_BASE || heap > LINUX_SAVE_BASE ||
+      !uniform(LINUX_SAVE_BASE, LINUX_SAVE_END - LINUX_SAVE_BASE, 0)) return -12;
+  unsigned needed = PAGE + round_up(heap) - APP_BASE + LINUX_STACK_TOP - APP_LIMIT;
+  for (unsigned i = 0; i < sizeof live; ++i)
+    if (live[i]) needed += PAGE;
+  if (needed > LINUX_SAVE_END - LINUX_SAVE_BASE) return -12;
+  memcpy(BACKING(LINUX_SAVE_BASE), live, sizeof live);
+  snapshot_pages(heap, 0);
+  linux_maps_reserve();
+  return 0;
+}
+
+void linux_maps_resume(uint32_t heap) {
+  memcpy(live, BACKING(LINUX_SAVE_BASE), sizeof live);
+  snapshot_pages(heap, 1);
 }

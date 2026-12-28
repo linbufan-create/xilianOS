@@ -61,10 +61,12 @@ def negative(recipes):
 
 
 TRIO = ["hello", "urlencode", "xdump"]
-ALL_PORTS = ["grepcidr", *TRIO]
+QUARTET = ["grepcidr", *TRIO]
+ALL_PORTS = ["ddate", *QUARTET]
+VERSIONS = dict(zip(ALL_PORTS, ("0.2.2-3", "2.0-1", "2.12.3-1", "1.6.0-1", "1.0.0-1")))
 
 
-def exercise_four(kernel, guest, desktop, preview):
+def exercise_bundle(kernel, guest, desktop, preview, ports):
     """One transaction under /ram, within the 63-byte shell command limit."""
     from boot_i386 import boot
     from uart_elf import cases, packets, transfer
@@ -76,10 +78,9 @@ def exercise_four(kernel, guest, desktop, preview):
         return len(cases)
 
     def expect(prefix):
-        return "".join(f"{prefix} {name} {version}\n" for name, version in zip(
-            ALL_PORTS, ("2.0-1", "2.12.3-1", "1.6.0-1", "1.0.0-1"))) + "Exit 0"
+        return "".join(f"{prefix} {name} {VERSIONS[name]}\n" for name in ports) + "Exit 0"
 
-    names = " ".join(ALL_PORTS)
+    names = " ".join(ports)
     bootstrap = (BUILD / "pacman_bootstrap.elf").read_bytes()
     if bootstrap.count((BUILD / "pacman.elf").read_bytes()) != 1:
         raise AssertionError("Stale pacman bootstrap")
@@ -88,7 +89,9 @@ def exercise_four(kernel, guest, desktop, preview):
     command("pacman -Sl", expect("offline"))
     command("pacman -S --noconfirm " + names, expect("installed"))
     command("pacman -Qkk " + names, "".join(
-        f"{n}: 1 total file, 0 altered files\n" for n in ALL_PORTS) + "Exit 0")
+        f"{n}: 1 total file, 0 altered files\n" for n in ports) + "Exit 0")
+    if "ddate" in ports:
+        command("linux /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\nExit 0")
     command("write /ram/ip 192.0.2.7", "OK")
     command("linux /ram/bin/grepcidr -c 192.0.2.8 /ram/ip", "0\nExit 1")
     video = None
@@ -96,7 +99,14 @@ def exercise_four(kernel, guest, desktop, preview):
         from desktop_i386 import Wide
         video = Wide()
         command("gui", "UI GUI Home Files [HD]")
-        command("ui apps", "UI GUI Apps 1/8 [HD]")
+        if "ddate" in ports:
+            command("ui apps", "UI GUI Apps 1/9 [HD]")
+            command("ui find ddate", "UI GUI Apps 1/1 [HD]")
+            command("ui open", "UI GUI Confirm ddate Args [HD]")
+            date_review = command("ui args 1 1 2026", "UI GUI Confirm ddate Args 1 1 2026 [HD]")
+            date_out = command("ui launch", "Sweetmorn, Chaos 1, 3192 YOLD\nExit 0\nUI GUI Output ddate 1/1 [HD]")
+            command("ui back", "UI GUI Home Files [HD]")
+        command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
         command("ui find grep", "UI GUI Apps 1/1 [HD]")
         command("ui open", "UI GUI Confirm grepcidr Args [HD]")
         review = command("ui args -c 192.0.2.7 /ram/ip",
@@ -106,7 +116,7 @@ def exercise_four(kernel, guest, desktop, preview):
         command("ui exit", "UI Shell")
     command("pacman -R --noconfirm " + names, expect("removed"))
     command("pacman -Q", "pacman 3.5.4-1\nExit 0")
-    for name in ALL_PORTS:
+    for name in ports:
         command("ls /ram/bin/" + name, "Not found")
     image = kernel.read_bytes()
     print(kernel.name, "SHA256", sha256(image).hexdigest())
@@ -118,9 +128,12 @@ def exercise_four(kernel, guest, desktop, preview):
             from desktop_i386 import save_frames
             items = [(tag, tag + ".png", video.frames[i][0]) for tag, i in (
                 ("grepcidr-review", review), ("grepcidr-output", result))]
+            if "ddate" in ports:
+                items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
+                    ("ddate-review", date_review), ("ddate-output", date_out)))
             save_frames(items, preview, hd={item[1] for item in items})
             save_frames(items, preview)
-    print("XILIANOS FOUR AUR PORTS PASS")
+    print("XILIANOS FIVE AUR PORTS PASS" if "ddate" in ports else "XILIANOS FOUR AUR PORTS PASS")
 
 
 def exercise(kernel, guest, desktop=False, preview=None):
@@ -274,12 +287,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.preview and not args.desktop:
         parser.error("Use --preview with --desktop")
-    if not args.check_only and args.ports not in (TRIO, ALL_PORTS):
-        parser.error("Guest transaction test expects [grepcidr] hello urlencode xdump in order")
+    if not args.check_only and args.ports not in (TRIO, QUARTET, ALL_PORTS):
+        parser.error("Guest transaction test expects [[ddate] grepcidr] hello urlencode xdump in order")
     selected = [xaur.PORTS[name].recipe for name in args.ports]
     carrier = validate(selected)
     if not args.check_only:
         negative(selected)
-        run = exercise_four if args.ports == ALL_PORTS else exercise
-        run(args.kernel, carrier, args.desktop, args.preview)
+        if args.ports == TRIO:
+            exercise(args.kernel, carrier, args.desktop, args.preview)
+        else:
+            exercise_bundle(args.kernel, carrier, args.desktop, args.preview, args.ports)
     print("XILIANOS AUR REPOSITORY PASS")

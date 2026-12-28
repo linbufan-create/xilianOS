@@ -93,6 +93,11 @@ Add `--execve` after building the [replacement probes](execve.md) and
 `--grepcidr` after building [the fourth port](aur.md). Together they
 also replace a running program with pacman and the installed filter.
 The latter flag includes the package tests, so build xostext as well.
+With [FORK.ELF and SPAWN.ELF](fork.md), add `--fork` to check the child
+and restored parent. Use `--ddate` with the xostext and ddate carriers to
+test installation of the calendar port. Together these options launch
+pacman and ddate through fork, execve and waitpid, including a rejected
+date with status 255.
 Add `--relative` after building [REL.ELF](uart_elf.md#static-pie) to test
 the self-relocating probe twice. The default PC test
 also exercises the [static PIE](uart_elf.md#static-pie) probe and runs

@@ -2436,6 +2436,112 @@ def check_argument_paste(viewer, desktop):
         assert output.getvalue() == "ARGS " + edited + "\nF10\n"
 
 
+def check_argument_recall(viewer):
+    card = panel("Confirm xdump Args", 0)
+    old = "-w 4 /ram/pm.conf"
+    new = "-w 8 /ram/pm.conf"
+    echoed = panel("Confirm xdump Args " + old, 0)
+    blocked = panel("Confirm xdump Invalid", 0)
+    out = StringIO()
+
+    def tap(state=4):
+        viewer.key(SimpleNamespace(keysym="Up", state=state))
+        viewer.key_release(SimpleNamespace(keysym="Up"))
+
+    def expect(sent=""):
+        assert out.getvalue() == sent and viewer.busy == bool(sent), out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof", return_value=viewer.root) as focus, \
+            patch.object(simpledialog, "askstring", return_value=old) as ask:
+        # A card encountered on attach is not a submitted argument line.
+        viewer.draw(echoed)
+        tap()
+        ask.assert_not_called()
+        expect()
+        for stale in (panel("Confirm XDUMP Args " + old, 0),
+                      panel("Confirm xdump Args " + new, 0), blocked, panel("Confirm xdump", 0)):
+            viewer.draw(card)
+            viewer.send("F11")
+            expect("ARGS " + old + "\n")
+            viewer.draw(stale)
+            viewer.draw(echoed)  # A late reply must not populate history.
+            assert "xdump" not in viewer.argument_history
+
+        viewer.draw(card)
+        viewer.send("F11")
+        expect("ARGS " + old + "\n")
+        viewer.draw(echoed)
+        viewer.send("F10")
+        expect("F10\n")
+        ask.reset_mock()
+        for frame in (panel("Output xdump 1/1", 0), panel("Confirm xdump", 0),
+                      panel("Confirm XDUMP Args", 0), panel("Confirm xdum Args", 0)):
+            viewer.draw(frame)
+            assert "Ctrl+Up" not in viewer.hint.cget("text")
+            tap()
+        viewer.draw(card)
+        assert "Ctrl+Up" in viewer.hint.cget("text") and not viewer.view.arguments
+        focus.return_value = None
+        tap()
+        focus.return_value = viewer.root
+        tap(5)
+        tap(4 | 0x20000)
+        viewer.inbox.put(card)
+        tap()
+        viewer.draw(viewer.inbox.get_nowait())
+        ask.assert_not_called()
+        expect()
+
+        # Cancel preserves the prior value. A frame arriving with the
+        # dialog open prevents an edit from reaching another program.
+        ask.return_value = None
+        tap()
+        assert ask.call_args.kwargs["initialvalue"] == old
+        expect()
+
+        def stale_edit(*args, **kwargs):
+            viewer.draw(panel("Confirm hello Args", 0))
+            return new
+
+        ask.side_effect = stale_edit
+        tap()
+        expect()
+        ask.side_effect = None
+        ask.return_value = new
+        viewer.draw(blocked)
+        viewer.key(SimpleNamespace(keysym="Up", state=4))
+        assert ask.call_args.kwargs["initialvalue"] == old
+        viewer.send("F10")  # Await acknowledgement.
+        expect("ARGS " + new + "\n")
+        viewer.draw(panel("Confirm xdump Args " + new, 0))
+        tap()  # A held Ctrl+Up does not reopen the dialog.
+        assert ask.call_count == 3 and viewer.argument_history["xdump"] == new
+        expect()
+        viewer.draw(card)
+        ask.return_value = ""
+        tap()
+        assert ask.call_args.kwargs["initialvalue"] == new
+        expect("ARGS\n")
+        viewer.draw(card)
+        assert "xdump" not in viewer.argument_history
+
+        # Bound session data and verify that confirming Clear Recent
+        # forgets local argument lines, including unlaunched edits.
+        ask.return_value = "-q"
+        for name in "abcdefghcij":
+            viewer.draw(panel("Confirm " + name + " Args", 0))
+            viewer.send("F11")
+            expect("ARGS -q\n")
+            viewer.draw(panel("Confirm " + name + " Args -q", 0))
+        assert list(viewer.argument_history) == list("defghcij")
+        viewer.draw(panel("Clear Recent", 0))
+        viewer.send("APP FORGET ALL")
+        expect("APP FORGET ALL\n")
+        assert not viewer.argument_history
+
+
 def check_output(viewer, desktop):
     status = "UI GUI Output test-app 2/3 [HD]"
     assert wide_key(status, 27, 118) == wide_key(status, 77, 133) == "LeftArrow"
@@ -2537,6 +2643,7 @@ def run(root, hardware):
     check_app_list_keys(viewer, frame)
     check_apps(viewer, desktop)
     check_argument_paste(viewer, desktop)
+    check_argument_recall(viewer)
     check_output(viewer, desktop)
     out = StringIO()
     with redirect_stdout(out):

@@ -91,7 +91,17 @@ __asm__(
   "  jne 1f\n"
   "3:\n"
   "  movzbl %bl, %eax\n"
+#ifndef XOS_NO_FORK
+  "  cmpl $0, linux_child\n"
+  "  je app_done\n"
+  // Leave the child's stack before restoring even the first parent page.
+  "  movl kernel_sp, %esp\n"
+  "  subl $8, %esp\n"
+  "  pushl %eax\n"
+  "  call linux_child_exit\n"
+#else
   "  jmp app_done\n"
+#endif
   "2:\n"
   "  cmpl $1, %eax\n"
   "  jne 1f\n"
@@ -100,6 +110,9 @@ __asm__(
   "1:\n"
   "  pushl %ebp\n"
   "  movl %esp, %ebp\n"
+#ifndef XOS_NO_FORK
+  "  movl %ebp, linux_frame\n"
+#endif
   "  movl kernel_sp, %esp\n"
   // Seven cdecl words align the kernel call site. The saved EBP is arg 6.
   "  pushl (%ebp)\n"
@@ -113,6 +126,19 @@ __asm__(
   "  movl %ebp, %esp\n"
   "  popl %ebp\n"
   "  ret\n"
+#ifndef XOS_NO_FORK
+  // Resume through the parent's original interrupt frame. The caller's
+  // ECX, EDX, EIP and EFLAGS are already in the restored application stack.
+  "  .global app_resume\n"
+  "app_resume:\n"
+  "  movl 20(%esp), %eax\n"
+  "  movl 16(%esp), %edi\n"
+  "  movl 12(%esp), %esi\n"
+  "  movl 8(%esp), %ebx\n"
+  "  movl 4(%esp), %esp\n"
+  "  popl %ebp\n"
+  "  ret\n"
+#endif
   "app_enter:\n"
   "  pushl %ebp\n"
   "  pushl %ebx\n"

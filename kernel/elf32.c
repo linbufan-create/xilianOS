@@ -139,6 +139,11 @@ static int static_pie(const uint8_t *image, const struct proghdr *ph, unsigned n
 
 const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
                           struct elf32_info *info, int mode) {
+  return elf32_prepare_below(image, size, arena, info, mode, APP_LIMIT);
+}
+
+const char *elf32_prepare_below(const uint8_t *image, uint32_t size, uint8_t *arena,
+                               struct elf32_info *info, int mode, uint32_t limit) {
   int require_phdr = mode != ELF32_NATIVE;
 #ifdef XOS_PC
   if (mode == ELF32_LINUX) mode = ELF32_LINUX_TLS;
@@ -156,6 +161,9 @@ const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
   } else if (src < base && base - src < size) {
     return "Invalid ELF staging range";
   }
+  // A fork child must leave the suspended parent intact even on a BSS-only load.
+  if (limit < APP_BASE) return "Invalid ELF memory range";
+  if (limit < ceiling) ceiling = limit;
   memcpy(&h, image, sizeof h);
   uint32_t bias = require_phdr && h.type == ET_DYN ? APP_BASE : 0;
   if (h.magic != ELF_MAGIC || h.elf[0] != 1 || h.elf[1] != 1 ||

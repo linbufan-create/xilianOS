@@ -87,15 +87,35 @@ def run(directory, opts):
         command("write /ram/raw a+b%21%0a", "OK")
         upload("makepkg_urlencode.elf", " -f /ram/raw", "a%2bb%2521%250a")
         upload("makepkg_urlencode.elf", " -f /ram/raw -d", "a b!")
+    if opts.ddate:
+        upload("makepkg_ddate.elf", " 1 1 2026", "Sweetmorn, Chaos 1, 3192 YOLD")
+        upload("makepkg_ddate.elf", " 29 2 2024", "St. Tib's Day, 3190 YOLD")
+        upload("makepkg_ddate.elf", " 29 2 2023", "Invalid date -- out of range\r\nExit 255", success=False)
     if opts.grepcidr:
         command("write /ram/ip 192.0.2.7", "OK")
         upload("makepkg_grepcidr.elf", " -c 192.0.2.0/24 /ram/ip", "1")
         upload("makepkg_grepcidr.elf", " -c 192.0.2.8 /ram/ip", "0\r\nExit 1", success=False)
+    if opts.fork:
+        upload("FORK.ELF", "", "i386 fork wait OK")
+        command("ls /ram/.fork-data", "Not found")
+        upload("SPAWN.ELF", " /ram/missing",
+               "spawn: cannot execute\r\nchild exit 127\r\nExit 127", success=False)
     if opts.execve:
         upload("EXECINIT.ELF", "", "exec target ready")
         upload("EXEC.ELF", " /ram", "i386 execve OK")
         command("rm /ram/child", "OK")
         command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
+    if opts.fork_packages:
+        upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
+        upload("pm_ddate.elf", " put", "Saved /ram/local.pkg.tar")
+        upload("SPAWN.ELF", " /ram/bin/pacman -U --noconfirm /ram/local.pkg.tar",
+               "installed ddate 0.2.2-3\r\nchild exit 0")
+        command("pacman -Qkk ddate", "ddate: 1 total file, 0 altered files\r\nExit 0")
+        upload("SPAWN.ELF", " /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\r\nchild exit 0")
+        upload("SPAWN.ELF", " /ram/bin/ddate 29 2 2023",
+               "Invalid date -- out of range\r\nchild exit 255\r\nExit 255", success=False)
+        command("pacman -R --noconfirm ddate", "removed ddate 0.2.2-3\r\nExit 0")
+        command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     if opts.exec_packages:
         # Keep this profile separate from --repo to fit the RTL cycle budget.
         upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
@@ -131,10 +151,14 @@ if __name__ == "__main__":
     parser.add_argument("--hello", action="store_true", help="also run the cross-built GNU Hello")
     parser.add_argument("--xdump", action="store_true", help="also test xdump on a RAMFS file")
     parser.add_argument("--urlencode", action="store_true", help="encode and decode a RAMFS file")
+    parser.add_argument("--ddate", action="store_true", help="run the calendar port on explicit dates")
     parser.add_argument("--grepcidr", action="store_true", help="test the offline text filter")
+    parser.add_argument("--fork", action="store_true", help="exercise i386 fork, exit and wait")
     parser.add_argument("--execve", action="store_true", help="replace a running guest via int 80h")
     package_mode = parser.add_mutually_exclusive_group()
     package_mode.add_argument("--repo", action="store_true", help="stage and remove the reviewed repository")
+    package_mode.add_argument("--fork-packages", action="store_true",
+                              help="fork pacman and the installed calendar program")
     package_mode.add_argument("--exec-packages", action="store_true",
                               help="use execve to install, check, run and remove grepcidr")
     profile = parser.add_mutually_exclusive_group()
@@ -143,7 +167,7 @@ if __name__ == "__main__":
     parser.add_argument("--embedded", action="store_true", help="boot the compressed C2 shell instead")
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     opts = parser.parse_args()
-    if opts.embedded and (opts.relative or opts.gs_tls or opts.legacy_tls or opts.hello or opts.xdump
+    if opts.embedded and (opts.fork_packages or opts.fork or opts.ddate or opts.relative or opts.gs_tls or opts.legacy_tls or opts.hello or opts.xdump
                           or opts.urlencode or opts.repo or opts.grepcidr or opts.execve or opts.exec_packages):
         parser.error("the embedded shell does not provide the UART ELF transfer command")
     work = Path(tempfile.mkdtemp(dir=BUILD, prefix="obj_compact_"))

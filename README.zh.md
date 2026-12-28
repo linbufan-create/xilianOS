@@ -2,7 +2,7 @@
 
 ## XilianOS 0.3-dev (中文)
 
-星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的单任务 32 位操作环境，支持串口和可选的屏幕输出。灵感来自昔涟。
+星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的 32 位操作环境，支持串口和可选的屏幕输出。灵感来自昔涟。
 
 另有独立的 [GNU GRUB 启动版](docs/grub_pc.md)。在 QEMU 中从光盘镜像启动 i386 PC 内核，通过 Multiboot v1 进入 XilianOS。PC 版使用 COM1 串口和临时 RAMFS，保留 Tang Nano 20K 原有启动方式。
 
@@ -12,7 +12,7 @@ wsl -d Ubuntu --exec python3 -B scripts/grub_iso.py
 wsl -d Ubuntu --exec python3 -B tests/grub_pc.py
 ```
 
-[内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
+[内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。同一时刻只运行一个任务。父进程可以启动一个子进程并取得退出状态。进程之间没有硬件内存隔离。
 
 [离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。XPM 使用独立的内置目录。
 
@@ -31,7 +31,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-目前有四个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S hello urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，便可用 `pacman -S --noconfirm hello urlencode xdump` 一次按名称安装三个程序。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。在构建和安装命令的包名列表开头都加上 `grepcidr`，还可以安装第四个程序，用来筛选本地文本里的 IPv4 和 IPv6 地址。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
+目前有五个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S ddate grepcidr hello urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，便可用 `pacman -S --noconfirm ddate grepcidr hello urlencode xdump` 一次按名称安装五个程序。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。`grepcidr` 可筛选本地文本里的 IPv4 和 IPv6 地址。运行 `linux /ram/bin/ddate 29 2 2024` 可以把公历闰日换算成 Discordian 历日期。板上缺少可用的实时时钟，日期需要手动指定。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
 
 在仓库根目录运行 `python -B scripts/makepkg_xos.py xostext` 可将 [cat 和 head](docs/pacman.md#build-cat-and-head) 打包。安装后，`linux /ram/bin/cat /ram/pm.conf` 会执行软件包里的程序。`linux /ram/bin/head -n 1 /ram/pm.conf` 只读取第一行。`cat` 这个 Shell 内置命令仍然保留。
 
@@ -129,7 +129,7 @@ pacman -R --noconfirm machine
 
 ![i386 桌面启动器中的最近使用列表](docs/display/launcher-recent.png)
 
-**Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。新版宽屏[启动确认框](docs/desktop.md#program-arguments)支持按 F11 或点击 Args 输入本次运行的参数，例如给 `urlencode` 填入 `-f /ram/pm.conf`。在宽屏 USB 镜像的确认框里按 Ctrl+V，可以把符合格式的剪贴板文本填入编辑窗口。确认参数后还要按 F10 或点击 Run 才会启动。最多 7 个单词、共 30 个 ASCII 字符。输入有误时运行按钮会锁定，改正或清空后才能继续。最近使用列表只记录程序名。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
+**Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。新版宽屏[启动确认框](docs/desktop.md#program-arguments)支持按 F11 或点击 Args 输入本次运行的参数，例如给 `urlencode` 填入 `-f /ram/pm.conf`。在宽屏 USB 镜像的确认框里按 Ctrl+V，可以把符合格式的剪贴板文本填入编辑窗口。按 Ctrl+↑ 可以调出当前镜像会话里同名程序最近一次确认的参数，最多记住 8 个程序。提交空白可忘记该程序的参数。确认后仍须按 F10 或点击 Run 才会启动。最多 7 个单词、共 30 个 ASCII 字符。输入有误时运行按钮会锁定，改正或清空后才能继续。最近使用列表只记录程序名。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 
@@ -360,9 +360,11 @@ linux /sd/ABI.ELF alpha "two words"
 
 [初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。从开发板的 shell 启动时，包含程序名在内最多 8 个参数。默认环境为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
 
-完整内核支持 [execve](docs/execve.md)。运行中的 Linux 程序可以用 RAMFS 里的另一个可执行文件替换自身，成功后直接进入新程序的入口。调用者最多可传入 16 个参数和 16 条环境字符串，连同路径、指针和 auxv 一起放入 4 KiB 初始栈页。PID、当前目录、umask 和共享文件偏移保持不变。系统仍为单任务，暂不支持 fork 和 wait。
+完整内核支持 [execve](docs/execve.md)。运行中的 Linux 程序可以用 RAMFS 里的另一个可执行文件替换自身，成功后直接进入新程序的入口。调用者最多可传入 16 个参数和 16 条环境字符串，连同路径、指针和 auxv 一起放入 4 KiB 初始栈页。PID、当前目录、umask 和共享文件偏移保持不变。
 
-程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接或进程隔离。默认紧凑核拒绝 PT_TLS。可选 `-GsTls` 配置为单任务提供一个 GS 基址，使用 `set_thread_area` 和 `get_thread_area` 管理。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+完整内核的 [fork 和 wait](docs/fork.md) 支持一次创建一个子进程。父进程暂停，子进程可以调用 `execve` 启动已安装的程序。子进程退出后，内核恢复父进程，父进程通过 `waitpid` 或 `wait4` 取得退出状态。[spawn 示例](apps/tools/spawn.c)展示了整个调用过程。父子进程不能并行，子进程如果依赖父进程继续运行，会一直阻塞。
+
+程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。父进程暂停期间，子进程装入的新映像不能越过 `0x400000`。当前没有地址重映射、动态链接或进程隔离。默认紧凑核拒绝 PT_TLS。可选 `-GsTls` 配置为单任务提供一个 GS 基址，使用 `set_thread_area` 和 `get_thread_area` 管理。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
 
 ### Linux i386 内存、向量 I/O 与进程信息
 
@@ -370,15 +372,17 @@ linux /sd/ABI.ELF alpha "two words"
 
 | i386 编号 | 调用 | XilianOS 行为 |
 |---|---|---|
+| 2 | fork | 暂停父进程，子进程先运行。需要空闲的 2 MiB 快照区 |
+| 7、114 | waitpid、wait4 | 回收正常退出的子进程。wait4 的 rusage 参数必须为空 |
 | 11 | execve | 完整内核可替换当前程序。C2 恢复版返回 -ENOSYS |
 | 192 | mmap2 | 仅支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
 | 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
 | 180、181 | pread64、pwrite64 | 按指定的 64 位字节偏移读写，不移动共享文件位置 |
 | 145, 146 | readv, writev | 最多 1024 组 i386 地址与长度。跳过空缓冲区，遇到短传输停止，后续出错时返回已传输的字节数 |
-| 20, 64, 224 | getpid, getppid, gettid | 单任务，PID 和 TID 为 1，父进程号为 0 |
-| 258 | set_tid_address | 返回单任务 TID，没有共享地址空间的其他任务及退出唤醒 |
+| 20, 64, 224 | getpid, getppid, gettid | 初始进程号为 1，父进程号为 0。子进程号从 2 开始。TID 与 PID 相同 |
+| 258 | set_tid_address | 返回当前 TID，没有共享地址空间的其他任务及退出唤醒 |
 | 243, 244 | set_thread_area, get_thread_area | PC 版有三个 i386 GDT 槽位，启用 GS 的紧凑核有一个槽位 |
-| 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0 或 1 |
+| 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0、1 和回收前的子进程号 |
 | 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid 及其 32 位版本 | 均返回 1000，与 auxv 和文件记录一致 |
 | 122 | uname | 返回 6 个各占 65 字节的字段，系统名为 XilianOS，机器类型为 i386 |
 | 76, 191, 340 | getrlimit, ugetrlimit, prlimit64 | 只读查询本任务的栈上限 448 KiB、描述符上限 32 和地址空间上限 0x6f0000 字节 |

@@ -62,6 +62,7 @@ and accepts the shell commands below.
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
 | F10 | `ui launch` | Run the reviewed program once and display its console output |
 | F11 in Apps | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
+| Ctrl+Up on an editable HD review | USB viewer only | Recall the last confirmed arguments for that program |
 | Ctrl+V on an editable HD review | USB viewer only | Prefill the argument editor from the host clipboard |
 | F11 on a program review | `ui args TEXT` / `ui args` | Edit or clear arguments for one launch |
 | F12 | `ui output` | Review the last program's output in this HD desktop session |
@@ -267,6 +268,15 @@ reads one line from the PC clipboard into the argument dialog. Nothing is
 sent until you approve the text. Cancel to keep the current arguments.
 A long or invalid line is rejected in full. You still need **F10** or
 **Run** to launch. Older cards without an Args field cannot paste.
+
+Use **Ctrl+Up** on the same card to reopen the editor with the most recent
+arguments confirmed by the board for this program. The viewer keeps up to
+eight case-sensitive program names in memory. Entries follow the name even
+if you replace the executable, so check its path before running. Canceling
+the editor keeps the old text. Submitting a blank and receiving confirmation
+forgets one entry. Confirming **Clear Recent** in the viewer or closing the
+viewer clears the argument history. No argument history is saved on disk.
+In Favorites, Ctrl+Up still moves a pinned entry.
 
 ![Argument review for the installed urlencode program](display/launcher-arguments.png)
 

@@ -9,6 +9,7 @@ import tarfile
 BUILD = Path(__file__).resolve().parents[1] / "build"
 # Independent expectations for makepkg ports and one locally packed size probe.
 RECIPES = {
+    "ddate": ("0.2.2-3", "PERPETUAL DATE CONVERTER FROM GREGORIAN TO POEE CALENDAR", ("ddate",)),
     "grepcidr": ("2.0-1", "Filter IPv4 and IPv6 addresses matching CIDR patterns", ("grepcidr",)),
     "urlencode": ("1.6.0-1", "base64-like encoder/decoder for URL percent-encoding", ("urlencode",)),
     "xdump": ("1.0.0-1", "Display file contents in hexadecimal and ASCII", ("xdump",)),
@@ -92,6 +93,11 @@ def run(kernel, name, carrier):
             (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
             (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
         ])
+    elif name == "ddate":
+        cases.extend([
+            (f"linux {base}/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\r\nExit 0"),
+            (f"linux {base}/bin/ddate 29 2 2023", "Invalid date -- out of range\r\nExit 255"),
+        ])
     elif name == "grepcidr":
         cases.extend([
             (f"write {base}/i 192.0.2.7", "OK"),
@@ -148,6 +154,8 @@ def run(kernel, name, carrier):
     ])
     if name == "vercmp":
         cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
+    elif name == "ddate":
+        cases.append(("linux /ram/bin/ddate 1 1 2026", "Sweetmorn, Chaos 1, 3192 YOLD\r\nExit 0"))
     elif name == "grepcidr":
         cases.extend([
             ("write /ram/example 2001:db8::12", "OK"),

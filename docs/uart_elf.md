@@ -152,10 +152,11 @@ python -B tests/compact_uart.py
 Use `--hardware PATH` or `--msys PATH` for a different checkout or toolchain.
 Add `--hello --urlencode --xdump --repo` after [building the AUR bundle](aur.md)
 to test the three programs plus repository creation and removal.
-Add `--grepcidr` for the fourth filter. Use `--execve` with the
+Add `--grepcidr --ddate` for the address filter and calendar converter. Use `--execve` with the
 [replacement probes](execve.md) on a full kernel. Run `--exec-packages`
 separately from `--repo` to test execve into pacman and its installed
-filter within the simulator's cycle budget.
+filter within the simulator's cycle budget. See the [fork replay](fork.md)
+for the standalone `--fork` and `--fork-packages` checks.
 Use `--relative` with `REL.ELF` to exercise the guest startup path twice.
 The [harness](../tests/compact_uart.cpp) runs the actual compact core, decoder,
 register file, ALU and iterative multiplier/divider. It starts with the kernel

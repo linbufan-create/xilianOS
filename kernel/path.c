@@ -101,9 +101,9 @@ static int is_cwd(const char *path, const char *cwd) {
   return !*cwd && (!*path || (*path == '/' && !path[1]));
 }
 
-// No detached directory handles in RAMFS. Keep both live paths usable.
+// No detached directory handles in RAMFS. Keep every live cwd usable.
 // Never turn a final dot component into a request to remove its parent.
-int path_rmdir(const char *cwd, const char *name, const char *path) {
+int path_rmdir(const char *cwd, const char *name, const char *path, const char *suspended) {
   unsigned end = path_size(name) - 1;
   while (end && name[end-1] == '/') --end;
   unsigned start = end;
@@ -112,6 +112,7 @@ int path_rmdir(const char *cwd, const char *name, const char *path) {
     if (end-start == 1) return -22;
     if (end-start == 2 && name[start+1] == '.') return -39;
   }
-  if (is_cwd(path, cwd) || is_cwd(path, shell_cwd)) return -16;
+  if (is_cwd(path, cwd) || is_cwd(path, shell_cwd) ||
+      (suspended && is_cwd(path, suspended))) return -16;
   return fs_remove(path, 1);
 }

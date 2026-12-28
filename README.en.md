@@ -2,7 +2,7 @@
 
 ## XilianOS 0.3-dev (English)
 
-A single-task, 32-bit operating environment with serial and optional screen output for Xilian-32 on the Tang Nano 20K.
+A 32-bit operating environment with serial and optional screen output for Xilian-32 on the Tang Nano 20K.
 Inspired by Cyrene.
 
 You can also [boot the i386 PC kernel from a GNU GRUB CD](docs/grub_pc.md)
@@ -11,7 +11,7 @@ the Tang Nano 20K boot path separate.
 
 The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kernel/fs.c)
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
-The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. There is no multitasking or memory isolation.
+The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. One task runs at a time. A parent can start a child and collect its exit status. Programs share physical memory without isolation.
 
 The [offline package manager](docs/packages.md) installs standalone i386
 programs into RAMFS. Try `xpm -Ss`, `xpm -S uname` and `uname -a`.
@@ -48,16 +48,15 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-The [AUR source adapter](docs/aur.md) cross-builds four reviewed programs.
-Run `python -B scripts/xaur.py -S hello urlencode xdump --repo` on the PC.
+The [AUR source adapter](docs/aur.md) cross-builds five reviewed programs.
+Run `python -B scripts/xaur.py -S ddate grepcidr hello urlencode xdump --repo` on the PC.
 It verifies the pinned recipes and sources, then uses local build scripts.
 [Transfer the bundle](docs/aur.md#install-by-name) to populate the offline
-repository in RAMFS. On the board, `pacman -S --noconfirm hello urlencode xdump`
-installs all three by name. Run `linux /ram/bin/urlencode -f /ram/pm.conf`
-to encode the configuration or `linux /ram/bin/xdump -w 4 /ram/pm.conf`
-to inspect its bytes. For the fourth program, prepend `grepcidr` to the
-package list in both commands. It counts matching IPv4 or IPv6 lines
-in local files. `-Si BASE` on the PC only reads metadata. There is
+repository in RAMFS. Use `pacman -S --noconfirm ddate grepcidr hello urlencode xdump`
+to install the five programs by name. Try `linux /ram/bin/ddate 29 2 2024`
+to convert a Gregorian leap day to the Discordian calendar. The other
+tools print a greeting, filter local files by IP address, encode or decode
+URL data and display file bytes. `-Si BASE` on the PC only reads metadata. There is
 no on-board AUR helper or general PKGBUILD runner.
 
 Build the [xostext package](docs/pacman.md#build-cat-and-head) with
@@ -256,7 +255,8 @@ dialog. A blank search clears the filter. Press Enter again to select
 `motd`, check its path, then press F10 to run it or Esc to cancel. On the
 [confirmation card](docs/desktop.md#program-arguments), press F11 to edit
 arguments for this launch. In the wide USB viewer, Ctrl+V opens the
-argument editor with a valid clipboard line. Review the text before
+argument editor with a valid clipboard line. Ctrl+Up recalls the last
+acknowledged arguments for this program in the current viewer. Review the text before
 confirming and press F10 to run. The HD desktop shows the output and exit
 status. Press Enter to return to your workspace or F12 to review the last
 output without starting the program again.
@@ -637,12 +637,20 @@ entropy source.
 [execve](docs/execve.md) replaces the active Linux program with a RAMFS
 executable. The caller supplies up to 16 arguments and 16 environment strings,
 all within one initial stack page. The PID, working directory, umask and
-shared file positions survive. There is no fork or wait.
+shared file positions survive.
+
+The full kernel supports [fork and wait](docs/fork.md) for one child at a
+time. The child runs first. On exit, the kernel restores the parent and
+returns the child PID from fork. The parent collects the status with waitpid
+or wait4. The [spawn example](apps/tools/spawn.c) combines these calls with
+execve to run a RAMFS program. A child waiting for its parent cannot make
+progress. There is no concurrent scheduler.
 
 Use a little-endian i386 static ET_EXEC or a supported static PIE.
 After applying any fixed load bias, PT_LOAD segments must fit
 `[0x100000, 0x780000)` and one must include the entire file-backed program
-header table. There is no address remapping, dynamic linker or process
+header table. While a parent is suspended, a replacement image must end
+at or below `0x400000`. There is no address remapping, dynamic linker or process
 isolation. The default compact build rejects PT_TLS. The GS-enabled build
 offers one thread pointer. Linux mode uses six INT 80h argument registers and
 raw negative errno returns, with raw brk semantics. Unsupported calls
@@ -659,15 +667,17 @@ file with that name is left untouched and the test stops. Expect
 
 | i386 number | Call | XilianOS behavior |
 |---|---|---|
+| 2 | fork | One suspended parent, one child. Requires a free 2 MiB snapshot window |
+| 7, 114 | waitpid, wait4 | Reap a normal exit. Use a null rusage pointer for wait4 |
 | 11 | execve | Replace the active image on full kernels. The C2 recovery shell returns -ENOSYS |
 | 192 | mmap2 | Private anonymous read/write memory only. Use prot 3, flags 0x22, fd -1 and page offset 0 |
 | 91 | munmap | Page-aligned start and a nonzero length rounded up to 4 KiB. A partial unmap preserves both neighbors |
 | 180, 181 | pread64, pwrite64 | Use an explicit 64-bit byte offset without moving the shared file position |
 | 145, 146 | readv, writev | Up to 1024 i386 pointer/length pairs. Skip empty buffers, stop on short transfers and return bytes already transferred on a later error |
-| 20, 64, 224 | getpid, getppid, gettid | One task with PID and TID 1, parent 0 |
-| 258 | set_tid_address | Single-task TID, no shared address space or exit wakeup |
+| 20, 64, 224 | getpid, getppid, gettid | The initial PID is 1 with parent 0. Child PIDs start at 2. Each TID matches its PID |
+| 258 | set_tid_address | Current TID, no shared address space or exit wakeup |
 | 243, 244 | set_thread_area, get_thread_area | Three i386 GDT slots on PC, one slot on GS-enabled compact hardware |
-| 65, 132, 147 | getpgrp, getpgid, getsid | Group and session 1. PID arguments accept 0 or 1 |
+| 65, 132, 147 | getpgrp, getpgid, getsid | Group and session 1. PID arguments accept 0, 1 or the current child PID until reaped |
 | 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid and 32-bit variants | All return 1000, matching auxv and file records |
 | 122 | uname | Six 65-byte fields identifying XilianOS and i386 |
 | 76, 191, 340 | getrlimit, ugetrlimit, prlimit64 | Read-only stack (448 KiB), descriptor (32) and address space (0x6f0000 bytes) limits for this task |

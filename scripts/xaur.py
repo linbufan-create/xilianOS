@@ -34,6 +34,16 @@ class Port:
 # Pin every input independently of each AUR recipe and its choice of digest.
 GNU = "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
 PORTS = {
+    "ddate": Port(xos.DDATE, "247e7574b2ecb651a06b0b9b137e57fc89bf8e54",
+                  "ddate-0.2.2.tar.gz::https://github.com/bo0ts/ddate/archive/v0.2.2.tar.gz",
+                  "https://codeload.github.com/bo0ts/ddate/tar.gz/v0.2.2",
+                  "i686", ("ddate.c", "README.org"), {
+        ".SRCINFO": "5c60b56fd13e9c255435ddbf6d4379a46b00cf7a50073740ae0dadc22d5caa77",
+        "PKGBUILD": "47a146479049bff8b17b9829b5d0024424530c9e4c6387cd8cf2a29eec6ddea8",
+        "v0.2.2.tar.gz": "d53c3f0af845045f39d6d633d295fd4efbe2a792fd0d04d25d44725d11c678ad",
+        "ddate.c": "62bbbc20376043f03b6ef67cc4d80f944c53ebd5e47bd9e929aea7fcbd7d23bd",
+        "README.org": "45889796e54978d985cf313725fde87ee46a0f7af719adf7e4fb5f37a3fb814b",
+    }),
     "grepcidr": Port(xos.GREPCIDR, "eebb307fb2c9c20125ff604780a8421b999046df",
                      "http://www.pc-tools.net/files/unix/grepcidr-2.0.tar.gz",
                      "https://www.pc-tools.net/files/unix/grepcidr-2.0.tar.gz",

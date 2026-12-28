@@ -13,6 +13,9 @@ enum {
 struct user_desc { uint32_t entry, base, limit, flags; };
 static uint32_t slot_base;
 static int present;
+static uint32_t parent_base;
+static int parent_present;
+static uint16_t parent_gs;
 
 int compact_tls_available(void) {
   return tn20_in(CAP) == 0x67;
@@ -25,8 +28,34 @@ static void clear_slot(void) {
   slot_base = 0;
 }
 
+static void set_slot(uint32_t base) {
+  tn20_out(BASE_LO, base);
+  tn20_out(BASE_MID, base >> 8);
+  tn20_out(BASE_HI, base >> 16);
+  tn20_out(COMMIT, 1);
+  slot_base = base;
+  present = 1;
+}
+
 void linux_tls_reset(void) {
   if (compact_tls_available()) clear_slot();
+}
+
+void linux_tls_fork(void) {
+  if (!compact_tls_available()) return;
+  parent_base = slot_base;
+  parent_present = present;
+  __asm__ volatile("movw %%gs,%0" : "=r"(parent_gs));
+}
+
+void linux_tls_resume(void) {
+  if (!compact_tls_available()) return;
+  // The parent may have installed a descriptor without loading GS.
+  if (!parent_present) clear_slot();
+  else {
+    set_slot(parent_base);
+    __asm__ volatile("movw %0,%%gs" :: "r"(parent_gs) : "memory");
+  }
 }
 
 int linux_set_thread_area(uint32_t heap, uint32_t addr) {
@@ -45,16 +74,8 @@ int linux_set_thread_area(uint32_t heap, uint32_t addr) {
     memcpy((void *)(uintptr_t)addr, &arg.entry, sizeof arg.entry);
   } else if (arg.entry != SLOT) return -22;
 
-  if (clear) {
-    clear_slot();
-  } else {
-    tn20_out(BASE_LO, arg.base);
-    tn20_out(BASE_MID, arg.base >> 8);
-    tn20_out(BASE_HI, arg.base >> 16);
-    tn20_out(COMMIT, 1);
-    slot_base = arg.base;
-    present = 1;
-  }
+  if (clear) clear_slot();
+  else set_slot(arg.base);
   return 0;
 }
 

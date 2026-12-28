@@ -14,8 +14,10 @@ foreach ($kind in 'Demo','SysTest','Int80','Idt','LinuxAbi','LinuxFiles','LinuxC
 }
 $elfLoader = if ($FitProm) { "$root/kernel/elf32_prom.c" } else { "$root/kernel/elf32.c" }
 $dispatcher = if ($FitProm) { "$root/kernel/syscall_prom.c" } else { "$root/kernel/syscall.c" }
-$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", $dispatcher, $elfLoader,
-             "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
+$app = if ($FitProm) { "$root/kernel/app_prom.c" } else { "$root/kernel/app.c" }
+$linuxFs = if ($FitProm) { "$root/kernel/linux_fs_prom.c" } else { "$root/kernel/linux_fs.c" }
+$sources = @("$root/kernel/main.c", $app, "$root/kernel/idt.c", $dispatcher, $elfLoader,
+             "$root/kernel/linux_stack.c", $linuxFs, "$root/kernel/linux_memory.c",
              "$root/kernel/compact_tls.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
              "$root/kernel/path.c", "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/kernel/fs.c",

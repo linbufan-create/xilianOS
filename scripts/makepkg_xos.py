@@ -41,6 +41,10 @@ TEXT = Recipe(
     "xostext", "1.0-1", "Read regular files with cat and head", ("cat", "head"),
     ("scripts/build_app.ps1", "apps/tools/tool.h", "apps/tools/cat.c", "apps/tools/head.c"))
 # xaur supplies the checked C file, never a remote shell recipe.
+DDATE = Recipe(
+    "ddate", "0.2.2-3", "PERPETUAL DATE CONVERTER FROM GREGORIAN TO POEE CALENDAR", ("ddate",),
+    ("scripts/build_ddate.ps1", "ports/aur/ddate", "ports/pacman/entry.s",
+     "ports/pacman/include/time.h", "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
 GREPCIDR = Recipe(
     "grepcidr", "2.0-1", "Filter IPv4 and IPv6 addresses matching CIDR patterns", ("grepcidr",),
     ("scripts/build_grepcidr.ps1", "ports/aur/grepcidr", "ports/pacman/entry.s",

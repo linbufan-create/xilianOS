@@ -137,6 +137,7 @@ class WideView(NamedTuple):
     arguments: str = ""
     editable: bool = False
     invalid: bool = False
+    program: str = ""
 
     @classmethod
     def parse(cls, status, ram=None):
@@ -171,13 +172,13 @@ class WideView(NamedTuple):
         if status == "UI GUI Clear Recent [HD]":
             return cls("Forget", "", 0, 0, 0, True, compact=compact)
         confirm = re.fullmatch(
-            r"UI GUI Confirm [A-Za-z0-9._+-]{1,22}(?: (Invalid|Args)(?: (.{1,30}))?)? \[HD\]", status)
+            r"UI GUI Confirm ([A-Za-z0-9._+-]{1,22})(?: (Invalid|Args)(?: (.{1,30}))?)? \[HD\]", status)
         if confirm:
-            args = confirm[2] or ""
-            if args and (confirm[1] != "Args" or not APP_ARGS.fullmatch(args)):
+            name, mode, args = confirm.groups("")
+            if args and (mode != "Args" or not APP_ARGS.fullmatch(args)):
                 return None
             return cls("Confirm", "", 0, 0, 0, True, compact=compact, arguments=args,
-                       editable=bool(confirm[1]), invalid=confirm[1] == "Invalid")
+                       editable=bool(mode), invalid=mode == "Invalid", program=name)
         overlay = re.fullmatch(r"UI GUI (Desktop|Switcher) (Files|Notes|System) \[HD\]", status)
         if overlay:
             return cls(overlay[1], overlay[2], 0, 0, 0, True, compact=compact)
@@ -520,6 +521,8 @@ class Viewer:
         self.launcher_keys = False
         self.opening_search = False  # Alt+F2 is waiting for the first Apps frame.
         self.filter_text = None  # An empty draft is a request to clear the filter.
+        self.argument_history = {}  # Exact basenames, confined to this viewer.
+        self.pending_arguments = None
         self.window_menu = None
         self.stale_menu = None
         self.drag = None
@@ -587,6 +590,8 @@ class Viewer:
 
     def close(self):
         self.closing = True
+        self.argument_history.clear()
+        self.pending_arguments = None
         self.cancel_filter()
         self.dismiss_window_menu()
         self.panel.delete("dock-tasks")
@@ -750,6 +755,7 @@ class Viewer:
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
         paste = state & 4 and symbol in ("v", "V")
+        recall = state & 4 and symbol == "Up" and self.view and self.view.editable
         recent = ctrl and symbol in ("r", "R")
         desktop = ctrl and symbol in ("d", "D")
         side = state & ALT and symbol in ("Left", "Right")
@@ -782,14 +788,15 @@ class Viewer:
         # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
             return True
-        if paste:
-            # Only a fresh, focused Ctrl+V on the argument card may read
-            # the host clipboard. The dialog still needs explicit approval.
+        if paste or recall:
+            # Opening a prefilled dialog requires a fresh, focused chord.
+            # Ctrl+Up remains a reorder command in the Favorites list.
             if (self.view and self.view.editable and not state & (ALT | 1)
                     and code not in self.held_navigation and not self.closing
+                    and symbol not in self.arrows and symbol not in self.blurred_arrows
                     and not (stamp and self.navigation_release == (code, stamp))
                     and self.inbox.empty() and self.root.focus_displayof() is not None):
-                self.send("F11", paste=True)
+                self.send("F11", args_source="paste" if paste else "recall")
             return True
         if review:
             if not ctrl and not state & (ALT | 1) and not self.closing and self.inbox.empty():
@@ -1299,7 +1306,7 @@ class Viewer:
             return
         self.send("UpArrow" if delta > 0 else "DownArrow")
 
-    def send(self, key, *, paste=False):
+    def send(self, key, *, args_source=None):
         if self.window_menu:
             # A toolbar click dismisses the popup without activating the button.
             self.dismiss_window_menu()
@@ -1326,7 +1333,13 @@ class Viewer:
         if key == "F11" and self.view.editable:
             review = self.view
             initial = review.arguments
-            if paste:
+            if args_source == "recall":
+                initial = self.argument_history.get(review.program)
+                if initial is None:
+                    self.busy = False
+                    self.status.config(text="No saved arguments for this program. Use F11 to edit.")
+                    return
+            elif args_source == "paste":
                 try:
                     initial = self.root.clipboard_get()
                 except (tk.TclError, UnicodeError):
@@ -1351,6 +1364,8 @@ class Viewer:
             # discard old arguments and disable Run until repaired or cleared.
             if value and (len(value) > 30 or not APP_ARGS.fullmatch(value)):
                 value = "?"
+            else:
+                self.pending_arguments = (review.program, value)
             key = "ARGS " + value if value else "ARGS"
         elif key == "F11":
             value = simpledialog.askstring("Applications", "Filter by name (blank clears)",
@@ -1368,7 +1383,24 @@ class Viewer:
                 self.status.config(text="Note unchanged   /   " + self.last)
                 return
             key = "NOTE " + value
+        elif key == "APP FORGET ALL" and self.view and self.view.page == "Forget":
+            self.argument_history.clear()
         self.dispatch(key)
+
+    def accept_arguments(self):
+        # Only the very next frame can acknowledge an edit. Never learn
+        # arguments merely by seeing a card when attaching to a board.
+        pending, self.pending_arguments = self.pending_arguments, None
+        if (not pending or not self.view or not self.view.editable or self.view.invalid
+                or self.closing or not self.inbox.empty()
+                or pending != (self.view.program, self.view.arguments)):
+            return
+        name, text = pending
+        self.argument_history.pop(name, None)
+        if text:
+            self.argument_history[name] = text
+            if len(self.argument_history) > 8:
+                del self.argument_history[next(iter(self.argument_history))]
 
     def dispatch(self, key):
         self.busy = True
@@ -1406,9 +1438,13 @@ class Viewer:
         if (local_tasks and self.view and self.view.can_cycle and
                 self.view.page not in ("Desktop", "Switcher")):
             self.view = self.view._replace(dock=True)
+        self.accept_arguments()
         hint = "Arrows / WASD"
         if self.view and self.view.editable:
-            hint = "F11 Args  Ctrl+V Paste  " + ("Esc Cancel" if self.view.invalid else "F10 Run")
+            hint = "F11 Args  Ctrl+V Paste  "
+            if self.view.program in self.argument_history:
+                hint += "Ctrl+Up Recall  "
+            hint += "Esc Cancel" if self.view.invalid else "F10 Run"
         elif self.view and self.view.page == "Forget":
             hint = "Y Clear all recent apps  /  Esc Cancel"
         elif self.view and self.view.can_place:

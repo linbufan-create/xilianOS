@@ -33,7 +33,7 @@ class AurCli(unittest.TestCase):
             xaur.main()
 
     def test_multi_package(self):
-        names = ["xdump", "hello", "urlencode", "grepcidr"]
+        names = ["xdump", "hello", "urlencode", "grepcidr", "ddate"]
         ports = [xaur.PORTS[name] for name in names]
         sources = [Path(name + ".c") for name in names]
         self.steps.prepare.side_effect = sources
@@ -41,7 +41,7 @@ class AurCli(unittest.TestCase):
         expected = [call.prepare(p, ROOT / "build/aur" / p.revision, True) for p in ports]
         expected += [call.build(p.recipe, Path("custom"), src) for p, src in zip(ports, sources)]
         expected.append(call.bundle([xaur.xos.XDUMP, xaur.xos.HELLO, xaur.xos.URLENCODE,
-                                     xaur.xos.GREPCIDR]))
+                                     xaur.xos.GREPCIDR, xaur.xos.DDATE]))
         self.assertEqual(self.steps.mock_calls, expected)
 
     def test_batch_failure_stops_before_build(self):

@@ -1,11 +1,12 @@
 # Build an AUR source port for XilianOS
 
 The host can inspect [AUR](https://wiki.archlinux.org/title/Arch_User_Repository)
-package bases. It cross-builds four reviewed upstream source releases for
+package bases. It cross-builds five reviewed upstream source releases for
 the XilianOS i386 ABI. The on-board pacman performs local transactions.
 
 | AUR base | Source release | Guest program |
 | --- | --- | --- |
+| [ddate](https://aur.archlinux.org/packages/ddate) | [ddate](https://github.com/bo0ts/ddate/tree/v0.2.2) 0.2.2-3 | Convert Gregorian dates to the Discordian calendar |
 | [grepcidr](https://aur.archlinux.org/packages/grepcidr) | [grepcidr](https://www.pc-tools.net/unix/grepcidr/) 2.0-1 | Filter IPv4 and IPv6 text in local files |
 | [hello](https://aur.archlinux.org/packages/hello) | [GNU Hello](https://www.gnu.org/software/hello/) 2.12.3-1 | Print a greeting |
 | [urlencode](https://aur.archlinux.org/packages/urlencode) | [urlencode](https://github.com/AquilaIrreale/urlencode/tree/v1.6.0) 1.6.0-1 | Encode and decode URL data |
@@ -19,6 +20,8 @@ in a clean checkout with Python 3.10 or newer. Run from the repository root.
 ```powershell
 python -B scripts/xaur.py -Si hello
 python -B scripts/xaur.py -Si yay
+python -B scripts/xaur.py -S ddate
+python -B tests/makepkg_i386.py --package ddate --check-only
 python -B scripts/xaur.py -S grepcidr
 python -B tests/makepkg_i386.py --package grepcidr --check-only
 python -B scripts/xaur.py -S hello urlencode xdump --repo
@@ -77,13 +80,30 @@ sorts patterns and supplies the subset of libc used by this program.
 It needs no network access. Upstream grepcidr.c is GPL-2.0-or-later.
 The combined executable is GPL-3.0-only.
 
-For all four ports the local PKGBUILD and makepkg configuration must match
+`-S ddate` checks AUR revision `247e7574b2ecb651a06b0b9b137e57fc89bf8e54`.
+The [local recipe](../ports/makepkg/ddate/PKGBUILD) uses the v0.2.2 release
+through GitHub codeload with the independent SHA-256 pin
+`d53c3f0af845045f39d6d633d295fd4efbe2a792fd0d04d25d44725d11c678ad`.
+The AUR metadata says GPL. The upstream C file explicitly places its code
+in the public domain. The combined XilianOS port is GPL-3.0-only.
+
+The [builder](../scripts/build_ddate.ps1) retains the upstream calendar data,
+`makeday` and `format` in a private source copy, bounds field formatting,
+fixes implicit leap-day sections and avoids compiler-generated REP MOVS.
+The [front end](../ports/aur/ddate/main.c) accepts `ddate [+format] DAY MONTH YEAR`
+with years 1 through 9999. Use up to 48 format characters. There is no
+automatic current date or random output on this target. The shell's own
+input length limit still applies.
+
+For all five ports the local PKGBUILD and makepkg configuration must match
 the selected XilianOS commit. The builds never source the downloaded
 PKGBUILD. Use `--fetch-only` to populate the revision-specific cache under `build/aur`.
 If upstream changes, review the new version before changing the pins.
 A previously populated cache can be checked and reused without network access.
 
 ```powershell
+python -B scripts/xaur.py -S ddate --offline
+wsl -d Ubuntu --exec python3 -B tests/ddate_wsl.py build/makepkg_ddate.elf -v
 python -B scripts/xaur.py -S grepcidr --offline
 wsl -d Ubuntu --exec python3 -B tests/grepcidr_wsl.py build/makepkg_grepcidr.elf -v
 python -B scripts/xaur.py -S hello urlencode xdump --offline --repo
@@ -96,7 +116,7 @@ wsl -d Ubuntu --exec python3 -B tests/xdump_wsl.py build/makepkg_xdump.elf -v
 The WSL tests run the same i386 ELFs under Linux. They check option
 handling, failed writes and all 256 byte values for xdump and urlencode.
 For an instruction-level check use the [compact RTL replay](uart_elf.md#compact-rtl-replay)
-with `--hello --urlencode --xdump --grepcidr --repo`.
+with `--hello --urlencode --xdump --grepcidr --ddate --repo`.
 
 The [local recipe](../ports/makepkg/hello/PKGBUILD) uses the original C file,
 the project's int 0x80 runtime and a [small compatibility layer](../ports/aur/hello/compat.c)
@@ -111,19 +131,19 @@ redistributing. Do not publish the raw host archive with its build metadata.
 `--repo` creates `build/pm_aur.elf` with the normalized archives from the
 selected builds. The host verifies every source before starting makepkg.
 The bundle accepts one to eight distinct single-program ports and at most
-256 KiB of archives. Only the four names above have reviewed recipes.
+256 KiB of archives. Only the five names above have reviewed recipes.
 The host never runs the external AUR shell scripts.
 
-For the four-program bundle, use the following commands instead of the
+For the five-program bundle, use the following commands instead of the
 three-program example. Each `--repo` build replaces the host carrier.
 The second line only verifies its contents. The third runs a disposable
-Unicorn guest with the full kernel and pacman bootstrap, installs all four
-in one transaction, runs grepcidr from the desktop and removes the packages.
+Unicorn guest with the full kernel and pacman bootstrap, installs all five
+in one transaction, runs ddate and grepcidr from the desktop and removes the packages.
 
 ```powershell
-python -B scripts/xaur.py -S grepcidr hello urlencode xdump --repo
-python -B tests/aur_repo.py --check-only --ports grepcidr hello urlencode xdump
-python -B tests/aur_repo.py --desktop --ports grepcidr hello urlencode xdump
+python -B scripts/xaur.py -S ddate grepcidr hello urlencode xdump --repo
+python -B tests/aur_repo.py --check-only --ports ddate grepcidr hello urlencode xdump
+python -B tests/aur_repo.py --desktop --ports ddate grepcidr hello urlencode xdump
 ```
 
 On a full kernel with [pacman staged](pacman.md), use an idle shell and
@@ -150,8 +170,19 @@ linux /ram/bin/urlencode -f /ram/pm.conf
 linux /ram/bin/xdump -w 4 /ram/pm.conf
 ```
 
-For the four-program bundle add `grepcidr` before `hello` in the install,
-check and removal commands. To try it, create a new text file in an empty
+For the five-program bundle, run these commands after syncing it into a
+fresh test session. The first calendar example prints `St. Tib's Day, 3190 YOLD`
+and returns 0. The second rejects a nonexistent date and returns 255.
+
+```text
+pacman -S --noconfirm ddate grepcidr hello urlencode xdump
+pacman -Qkk ddate grepcidr hello urlencode xdump
+linux /ram/bin/ddate 29 2 2024
+linux /ram/bin/ddate 29 2 2023
+```
+
+You can also omit ddate from each list to exercise a four-program bundle.
+To try grepcidr, create a new text file in an empty
 test session with `write /ram/ip 192.0.2.7`. Run
 `linux /ram/bin/grepcidr -c 192.0.2.7 /ram/ip` and expect `1` and exit
 status 0. Changing the filter to `192.0.2.8` gives `0` and status 1.
@@ -162,7 +193,8 @@ For a configuration containing `[options]` and LF, urlencode prints
 `%5boptions%5d%0a`. In the [HD launcher](desktop.md#program-arguments)
 select urlencode, enter `-f /ram/pm.conf` with F11 and confirm with F10.
 `pacman -R --noconfirm hello urlencode xdump` removes those installations
-and leaves the repository available for later use.
+and leaves the repository available for later use. For all five, use
+`pacman -R --noconfirm ddate grepcidr hello urlencode xdump`.
 
 ## Try it on a running board
 
@@ -172,7 +204,7 @@ root in RAMFS, checks the installed bytes and runs the programs. It
 removes the test packages and directory and restores the original view.
 Use `-Package aur` with exactly `hello urlencode xdump` in that order.
 The shorter list fits the private test root and UART line limit together.
-Rebuild that carrier if you selected the four-program bundle above.
+Rebuild that carrier if you selected a larger bundle above.
 This checks listing, installation by name, integrity, exact ELF bytes,
 program output and removal in one private repository. The single-package
 tests use the separate inbox workflow.
@@ -184,6 +216,7 @@ pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package urlencode
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package hello
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package xdump
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package grepcidr
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package ddate
 ```
 
 To keep the program in RAMFS for the current session, use the transfer
