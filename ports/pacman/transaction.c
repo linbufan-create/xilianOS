@@ -9,6 +9,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "transaction.h"
+#include "local_query.h"
+#include "deps.h"
 #include "archive_port.h"
 #include "dbops.h"
 #include "package.h"
@@ -388,6 +390,15 @@ static int prepare_removals(alpm_list_t *list) {
 int pm_prepare_local(pmtrans_t *trans) {
   alpm_list_t *list = trans->add ? trans->add : trans->remove;
   if (!list || (trans->remove && trans->add)) return fail(PM_ERR_TRANS_TYPE);
+  if (trans->remove && (trans->flags & PM_TRANS_FLAG_RECURSE)) {
+    // Validate all reasons before the first decision. Selected dependencies
+    // then pass through the same snapshot and rollback path as named targets.
+    pmdb_t *db = alpm_option_get_localdb();
+    pm_errno = 0;
+    if (pm_query_prepare(list, 0, 0, 1)) return fail(PM_ERR_DB_OPEN);
+    _alpm_recursedeps(db, list, 0);
+    if (pm_errno) return -1;
+  }
   if (trans->remove && list->next) {
     if (prepare_removals(list)) return -1;
     // Publish commit order through alpm_trans_get_remove() only after

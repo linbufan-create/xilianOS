@@ -55,6 +55,8 @@ pacman -R --noconfirm machine
 
 [一起卸载](docs/pacman.md#removing-several-packages)时可以用 `pacman -R --noconfirm motd-data motd`。客户端会先核对两个包的文件和安装记录，再先卸载程序，后卸载数据。如果还有其他程序需要这份数据，两个包都会保留。
 
+想[顺带清理不再需要的依赖](docs/pacman.md#removing-unneeded-dependencies)，用 `pacman -Rsp motd` 预览，确认名单后执行 `pacman -Rs --noconfirm motd`。如果 `motd-data` 是自动安装的依赖，且没有其他程序需要它，就会随 `motd` 一起卸载。显式安装的软件包、其他程序需要的依赖和无关的孤立包不会自动加入。
+
 [离线软件仓库](docs/pacman.md#offline-repository)使用 `/ram/repo` 下的受信任归档。`pacman -Sl` 列出仓库内的包和已安装状态。用 `pacman -Ss message` 搜索包名和描述，安装前可用 `pacman -Si motd` 查看依赖和解包后的文件总大小。首次安装时，只需执行 `pacman -S --noconfirm motd`，板上的 i386 客户端就会在同一事务中先安装缺少的 `motd-data`，再安装程序。后续安装失败时会尝试逆序回滚。仓库最多容纳 8 个归档，同名包只保留一个版本。
 
 用 `pacman -Sp motd machine` [预览安装计划](docs/pacman.md#previewing-an-installation)。板上的客户端会按安装顺序列出本地归档，包括缺少的依赖。也可以执行 `pacman -Sp --print-format=%n-%v motd machine` 查看包名和版本。预览不获取数据库锁，也不安装文件。
@@ -94,6 +96,10 @@ pacman -R --noconfirm machine
 在宽屏应用列表按 **Tab** 或在 USB 镜像中点击金色 **Pinned** 计数，只查看收藏。再按一次 **Tab** 或点 **Tab All** 回到全部应用。切换时保留搜索条件，取消最后一个可见收藏后，返回全部应用仍可定位到刚取消的项目。
 
 ![i386 桌面仅显示收藏的 Notes 和 uname](docs/display/launcher-pinned.png)
+
+在应用列表按 **Ctrl+R** 或点宽屏镜像工具栏的 **Ctrl+R Recent**，查看[最近使用的应用](docs/desktop.md#recent-applications)。启动器按打开时间保留最近 8 项。只预览、取消确认或加载失败不会记入。再次按 **Ctrl+R** 返回全部应用。记录在重启后清空。
+
+![i386 桌面启动器中的最近使用列表](docs/display/launcher-recent.png)
 
 **Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
 
@@ -356,6 +362,9 @@ linux /sd/ABI.ELF alpha "two words"
 | 3、4、5、6 | read、write、open、close | 每次启动恢复标准输入输出，打开文件时优先使用最低空闲编号 |
 | 19、140 | lseek、_llseek | 常规文件支持 SET、CUR、END，_llseek 写回 8 字节结果。位置仍限 0 至 INT32_MAX |
 | 38 | rename | 在 /ram 内移动或原子替换普通文件，保留源文件的 inode，暂不支持移动目录 |
+| 295、296 | openat、mkdirat | 相对目录描述符打开文件或创建目录。RAMFS 新目录固定使用 0755 |
+| 300 | fstatat64 | 96 字节状态记录，支持 AT_SYMLINK_NOFOLLOW 和显式空字符串的 AT_EMPTY_PATH |
+| 301、302 | unlinkat、renameat | 用 AT_REMOVEDIR 删除目录。改名时可在 /ram 内分别指定源目录与目标目录 |
 | 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
 | 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
 | 12、183 | chdir、getcwd | Linux 程序可切换工作目录，返回长度包含末尾的 NUL |
@@ -367,6 +376,19 @@ linux /sd/ABI.ELF alpha "two words"
 每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。CLOEXEC 按描述符保存，目前没有 execve。RAMFS 文件被 unlink 或被改名操作替换后，仍可通过已有描述符读写原文件，最后一个打开实例关闭时回收数据。跨挂载点改名返回 `-EXDEV`。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
 
 目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
+
+[目录相对路径调用](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_32.tbl#L309-L316)使用绝对路径时忽略目录描述符。相对路径可使用 [AT_FDCWD](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fcntl.h#L84-L135) 指定程序当前目录，也可使用打开的目录及其描述符副本。[独立测试程序](tests/linux_at.c)检查跨目录替换、无效描述符和已移除文件的状态。下面的[模拟回放](tests/linux_at.py)连续执行两次同一份 ELF，并核对 shell 的工作目录和无关文件。
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_at.c -Output build/DIRFD.ELF
+python -B tests/linux_at.py build/XilianOS.bin build/DIRFD.ELF
+```
+
+实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。同一份新编译的 ELF 会在 WSL Ubuntu 和板上新建的 RAMFS 目录内执行。只有验证旧内核时才加 `-LegacyDirFd`，这会要求五个调用都返回 `ENOSYS`，只能证明旧内核拒绝这些调用。
+
+```powershell
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd
+```
 
 [改名测试](tests/linux_rename.c)直接调用 i386 系统调用，检查 inode、无效指针，以及目标文件被替换后旧描述符副本的读操作。构建当前内核后，用 Python Unicorn 运行[串口回放](tests/linux_rename.py)，同一个 ELF 会在模拟器内执行两次。在支持 i386 的 Linux 上，可以把新建的可写空目录作为唯一参数传给同一份 `RENAME.ELF`，对照运行结果。
 

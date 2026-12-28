@@ -204,7 +204,7 @@ static int named(const char *a, const char *b) {
   return *a == *b;
 }
 
-void run_app(char *args, int linux_abi, const char *executable) {
+int run_app(char *args, int linux_abi, const char *executable) {
   // Native arguments live in the app stack. Keep Linux inputs off the page
   // that linux_stack clears before writing strings and pointer vectors.
   const char *words[9];
@@ -213,31 +213,31 @@ void run_app(char *args, int linux_abi, const char *executable) {
   char *copy = linux_abi ? text : (char *)0x7eff40;
   unsigned i = 0;
   do {
-    if (i == 64) return;
+    if (i == 64) return 0;
     copy[i] = args[i];
   } while (args[i++]);
   int argc = split(copy, argv);
   if (argc <= 0 || !*argv[0]) {
     con_puts(linux_abi ? "Usage: linux PATH [ARG ...] (max 8 words)\r\n" :
               "Usage: run PATH [ARG ...] (max 8 words)\r\n");
-    return;
+    return 0;
   }
   if ((uintptr_t)__bss_end > FILE_BASE) {
     con_puts("Kernel too large for ELF staging\r\n");
-    return;
+    return 0;
   }
   int probe = !linux_abi && named(argv[0], ":idt");
   const uint8_t *image = demo;
   uint32_t size = sizeof demo;
   if (linux_abi && tn20_in(0x99) != 0x80) {
     con_puts("INT 80h unavailable on this bitstream\r\n");
-    return;
+    return 0;
   }
   if (named(argv[0], ":fb")) {
     image = linux_abi ? fb_probe : fb_demo;
     size = linux_abi ? sizeof fb_probe : sizeof fb_demo;
   } else if (linux_abi && named(argv[0], ":uart")) {
-    if (!receive_elf(&image, &size)) return;
+    if (!receive_elf(&image, &size)) return 0;
   } else if (linux_abi && named(argv[0], ":memory")) {
     image = memory_demo;
     size = sizeof memory_demo;
@@ -253,14 +253,14 @@ void run_app(char *args, int linux_abi, const char *executable) {
   } else if (probe) {
     if (!idt_available()) {
       con_puts("Programmable IDT unavailable on this bitstream\r\n");
-      return;
+      return 0;
     }
     image = idtcheck;
     size = sizeof idtcheck;
   } else if (!linux_abi && named(argv[0], ":int80")) {
     if (tn20_in(0x99) != 0x80) {
       con_puts("INT 80h unavailable on this bitstream\r\n");
-      return;
+      return 0;
     }
     image = intcheck;
     size = sizeof intcheck;
@@ -272,21 +272,21 @@ void run_app(char *args, int linux_abi, const char *executable) {
     size = sizeof syscheck;
   } else if (linux_abi || !named(argv[0], ":demo")) {
     // Installed commands keep their short argv[0] but load from a fixed RAM path.
-    if (!fs_read_image(executable ? executable : argv[0], &image, &size)) return;
+    if (!fs_read_image(executable ? executable : argv[0], &image, &size)) return 0;
   }
   struct elf32_info info;
   const char *error = elf32_prepare(image, size, (uint8_t *)APP_BASE, &info, linux_abi);
   if (error) {
     con_puts(error);
     con_puts("\r\n");
-    return;
+    return 0;
   }
   uint32_t sp = 0;
   if (linux_abi) {
     sp = linux_stack((uint32_t *)LINUX_STACK_PAGE, &info, argc, argv, executable);
     if (!sp) {
       con_puts("Invalid Linux initial stack\r\n");
-      return;
+      return 0;
     }
   }
   at_line_start = 1;
@@ -298,4 +298,5 @@ void run_app(char *args, int linux_abi, const char *executable) {
   fs_cleanup();
   console_resume();
   show_status(status);
+  return 1;
 }

@@ -271,8 +271,9 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "return(sync_trans(targets));", 993)
     select("pacman", (1, 31), (34, 35), (49, 62), '#include "archive_port.h"',
            '#include "transaction.h"',
-           # Disambiguate -Qp --file and -Sp --print even in mixed argv.
-           "enum { XOS_OPT_FILE = OP_PRINTFORMAT + 1, XOS_OPT_PRINT };",
+           # Never interpret --search as a destructive --recursive, or
+           # --file as --print. The short options remain operation-specific.
+           "enum { XOS_OPT_FILE = OP_PRINTFORMAT + 1, XOS_OPT_PRINT, XOS_OPT_RECURSIVE, XOS_OPT_SEARCH };",
            # Restrict help to options actually compiled into this binary.
            r'''static void usage(int op, const char * const myname)
 {
@@ -298,6 +299,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Up [--print-format FORMAT] ARCHIVE [...]  --upgrade --print\n", myname);
     printf("       %s -U --noconfirm FILE.pkg.tar [...]  (fresh group or single upgrade)\n"
            "       %s -R --noconfirm PACKAGE [...]\n", myname, myname);
+    printf("  -Rs, --remove --recursive    remove unneeded dependencies too (-Rsp to preview)\n");
     printf("  --asdeps or --asexplicit    set the install reason for all -S or -U additions\n");
     printf("  -Q --query    local database or archive    -T --deptest\n"
            "  -q --quiet    -l --list    -k --check    -b --dbpath PATH\n"
@@ -328,18 +330,22 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
            (543, 545), "case XOS_OPT_FILE:", (546, 547), (549, 554),
-           # Share print options across -R/-U/-S. Keep --needed and -s sync-only.
+           # Share print options across -R/-U/-S. Keep --needed sync-only.
            (556, 559), "case XOS_OPT_PRINT:", (570, 572),
            "if(config->print_format || !pm_valid_print_format(optarg)) return(1);",
            573, "if(!config->print_format) return(1);", (574, 578),
-           (580, 584), (595, 605), (607, 608), (615, 625),
+           # Do not enable RECURSEALL. A second -s would also remove explicit packages.
+           (580, 584), "case XOS_OPT_RECURSIVE:", (587, 588), "return(1);",
+           (590, 593), (595, 605), (607, 608), (615, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
-           (629, 631), (639, 642),
+           (629, 630), "case XOS_OPT_SEARCH:", 631, (639, 642),
            (644, 653), 'const char *optstring = "DQRSTUVb:dehiklmopqr:stu";',
            (655, 664), (669, 670), (673, 674), (676, 678), 680,
            '{"file", no_argument, 0, XOS_OPT_FILE},',
            '{"print", no_argument, 0, XOS_OPT_PRINT},',
-           (683, 684), (686, 688), (694, 695), 702, (705, 706),
+           (683, 684), '{"recursive", no_argument, 0, XOS_OPT_RECURSIVE},',
+           '{"search", no_argument, 0, XOS_OPT_SEARCH},',
+           (687, 688), (694, 695), 702, (705, 706),
            (708, 781),
            # Never mix an unsupported operation/option pair into stdout.
            r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),

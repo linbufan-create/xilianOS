@@ -128,6 +128,7 @@ class WideView(NamedTuple):
     output_pages: int = 0
     dock: bool = False
     favorites_button: bool = False
+    recent: bool = False
 
     @classmethod
     def parse(cls, status, ram=None):
@@ -137,7 +138,7 @@ class WideView(NamedTuple):
             if i > count:
                 return None
             return cls("Output", "", 0, 0, 0, True, output_page=i, output_pages=count)
-        apps = re.fullmatch(r"UI GUI Apps ([0-9]{1,2})/([0-9]{1,2})( Pinned)? \[HD\]", status)
+        apps = re.fullmatch(r"UI GUI Apps ([0-9]{1,2})/([0-9]{1,2})( Pinned| Recent)? \[HD\]", status)
         if apps:
             i, count = int(apps[1]), int(apps[2])
             if i > count or count > (8 if apps[3] else 67) or (count and not i):
@@ -148,7 +149,8 @@ class WideView(NamedTuple):
             start = 26*160+72
             label = (ram is not None and ram[start:start+3] == b"\x1a\xaa\xa1"
                      and ram[start+160:start+163] == b"\x1a\x11\x1a")
-            return cls("Apps", "", 0, 0, rows, True, favorites_button=bool(apps[3] or label))
+            return cls("Apps", "", 0, 0, rows, True, favorites_button=apps[3] == " Pinned" or label,
+                       recent=apps[3] == " Recent")
         if re.fullmatch(r"UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]", status):
             return cls("Confirm", "", 0, 0, 0, True)
         overlay = re.fullmatch(r"UI GUI (Desktop|Switcher) (Files|Notes|System) \[HD\]", status)
@@ -287,8 +289,11 @@ class WideView(NamedTuple):
                 return None
             if 230 <= x < 289 and 21 <= y < 38:
                 return "Escape"
-            if self.favorites_button and 141 <= x < 209 and 22 <= y < 37:
-                return "APP FAVORITES"
+            if 141 <= x < 209 and 22 <= y < 37:
+                if self.recent:
+                    return "APP RECENT"
+                if self.favorites_button:
+                    return "APP FAVORITES"
             if 40 <= y < 56:
                 if 31 <= x < 195:
                     return "F11"
@@ -502,6 +507,11 @@ class Viewer:
                       bg="#292846", fg="#ffd3fb", activebackground="#ffd3fb",
                       activeforeground=bg, relief="flat", font=("Consolas", 10),
                       padx=8).pack(side="left", padx=3)
+        self.recent_button = tk.Button(bar, text="Ctrl+R Recent", bg="#292846", fg="#9be9d8",
+                                       font=("Consolas", 10), cursor="hand2", padx=8, relief="flat",
+                                       takefocus=0, command=self.open_recent)
+        self.recent_button.bind("<Button-1>", self.open_recent)
+        self.recent_button.bind("<Double-Button-1>", lambda event: "break")
         self.hint = tk.Label(bar, bg=bg, fg="#b9ccef", font=("Consolas", 10))
         self.hint.pack(side="right")
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -658,6 +668,15 @@ class Viewer:
                 self.advance_cycle()
                 return "break"
 
+    def open_recent(self, event=None):
+        # This toolbar target is local to the viewer. Never apply a click
+        # queued before a frame change or while editing the search text.
+        if (self.launcher_keys and self.view.page == "Apps" and not self.view.recent
+                and not self.closing and not self.controls and not getattr(event, "state", 0) & (ALT | CTRL_SHIFT)
+                and self.filter_text is None and self.inbox.empty() and self.root.focus_displayof()):
+            self.send("APP RECENT")
+        return "break"
+
     def panel_chord(self, event, state):
         # Track physical keys even when Shift or Num Lock changes the keysym.
         # X11 may synthesize a same-time release/press pair on auto-repeat.
@@ -668,6 +687,7 @@ class Viewer:
         ctrl = state & 4 or self.controls
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
+        recent = ctrl and symbol in ("r", "R")
         # Reserve editing and activation keys through release, including
         # presses rejected during a slow FIND. Leave list arrows repeatable.
         apps = (self.launcher_keys and self.view.page == "Apps"
@@ -676,7 +696,7 @@ class Viewer:
                     and self.view.page in ("Apps", "Confirm", "Output"))
         menu_chord = symbol == "F3" and state & ALT
         if (not repeat and not apps and not list_key and not self.window_menu and not menu_chord
-                and digit not in TASK_DIGITS and not (ctrl and launcher)):
+                and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent):
             return False
         self.shortcut_release = None
         self.held_shortcuts.add(code)
@@ -696,11 +716,15 @@ class Viewer:
             if not ctrl and not state & (ALT | CTRL_SHIFT):
                 self.window_menu_key(symbol)
             return True
-        if list_key and not apps:
+        if (list_key or recent) and not apps:
             return True  # W0, program review or output. Consume Home too.
         if apps:
             if (self.busy or self.closing or self.drag or self.cycle or not self.inbox.empty()
                     or self.root.focus_displayof() is None or state & ALT):
+                return True
+            if recent:
+                if not state & 1 and self.filter_text is None:
+                    self.send("APP RECENT")
                 return True
             if list_key:
                 if (not ctrl and not state & 1 and self.filter_text is None
@@ -1047,7 +1071,7 @@ class Viewer:
             self.hover(event)
             return
         key = self.view.key(x, y)
-        if key == "APP FAVORITES":
+        if key in ("APP FAVORITES", "APP RECENT"):
             # A double-click may straddle the reply and undo the switch.
             self.cancel_click = True
             if (not self.launcher_keys or self.controls or getattr(event, "state", 0) & CTRL_SHIFT
@@ -1180,8 +1204,8 @@ class Viewer:
         self.panel.configure(width=self.picture.width(), height=self.picture.height(), cursor="")
         self.panel.itemconfigure(self.image, image=self.picture)
         self.view = WideView.parse(status, ram) if tag == "W" else None
-        if local_tasks and self.view and self.view.favorites_button:
-            self.view = self.view._replace(favorites_button=False)
+        if local_tasks and self.view and self.view.page == "Apps":
+            self.view = self.view._replace(favorites_button=False, recent=False)
         self.toggle_slot = self.view.toggle_slot(ram) if self.view and not local_tasks else None
         self.launcher_keys = bool(self.view and self.view.panel and not local_tasks
                                   and not self.view.dock
@@ -1196,9 +1220,12 @@ class Viewer:
             hint += "  Ctrl+Tab Tasks"
             if self.view.page != "Switcher":
                 hint += "  Ctrl+1/2/3"
+        self.recent_button.pack_forget()
         if self.launcher_keys:
             if self.view.page == "Apps":
                 hint = "Type to filter  Ctrl+F  Ctrl+Space Close"
+                if not self.view.recent:
+                    self.recent_button.pack(side="left", padx=3)
             else:
                 hint += "  Ctrl+Space Apps"
         self.hint.config(text=hint)

@@ -79,11 +79,15 @@ int path_cd(char *cwd, const char *name) {
   return rc;
 }
 
-int path_rename(const char *cwd, const char *from, const char *to) {
+int path_renameat(const char *src_base, const char *from, const char *dst_base, const char *to) {
   char src[XOS_PATH_MAX], dst[XOS_PATH_MAX];
-  int rc = path_resolve(cwd, from, src);
-  if (!rc) rc = path_resolve(cwd, to, dst);
+  int rc = path_resolve(src_base, from, src);
+  if (!rc) rc = path_resolve(dst_base, to, dst);
   return rc ? rc : fs_rename(src, dst);
+}
+
+int path_rename(const char *cwd, const char *from, const char *to) {
+  return path_renameat(cwd, from, cwd, to);
 }
 
 static int is_cwd(const char *path, const char *cwd) {

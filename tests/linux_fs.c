@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Exercise the kernel Linux file adapter against RAMFS without a board.
 #include "../kernel/linux_fs.h"
+#include "../kernel/path.h"
 #include "../kernel/vfs.h"
 #include <assert.h>
 #include <stdio.h>
@@ -49,6 +50,49 @@ static void rename_open_files(void) {
   assert(word(p+48) == fresh && !strcmp((char *)p+67, "desc"));
   assert(!linux_close(dir) && !ram_unlink("/pkg/desc") && !ram_used_kib());
   assert(!fs_remove("/ram/pkg", 1));
+}
+
+static void directory_bases(void) {
+  const char *base;
+  const char *cwd = "/ram/right";
+  assert(!linux_path_base(LINUX_AT_FDCWD, "child", cwd, &base) && !strcmp(base, cwd));
+  assert(!linux_path_base(99, "/ram", cwd, &base));
+  assert(linux_path_base(99, "child", cwd, &base) == -9);
+  for (unsigned i = 0; i < 3; ++i)
+    assert(linux_path_base(i, "child", cwd, &base) == -20);
+  assert(!fs_mkdir("/ram/left") && !fs_mkdir(cwd));
+  char path[] = "/ram/left/";
+  int left = linux_open(path, XOS_O_DIRECTORY | 0x80000, 0);
+  int right = linux_open(cwd, 0, 0); // Read-only directory without O_DIRECTORY.
+  assert(left == 3 && right == 4);
+  memset(path, 0, sizeof path); // The caller can reuse its path buffer.
+  int alias = linux_dup(left, 13, 0, 63);
+  unsigned char p[24];
+  assert(alias == 13 && linux_dents(left, p, sizeof p, 1) == 24);
+  assert(!linux_close(left));
+  assert(linux_path_base(left, "child", cwd, &base) == -9);
+  assert(!linux_path_base(alias, "../right", cwd, &base) && !strcmp(base, "/ram/left"));
+  assert(linux_seek(alias, 0, 1) == 1 && fs_remove("/ram/left", 1) == -16);
+  int file = linux_open("/ram/file", XOS_O_CREAT | XOS_O_RDWR, 0600);
+  assert(file == left && linux_path_base(file, "child", cwd, &base) == -20);
+  assert(fs_remove("/ram/file", 1) == -20 && fs_remove("/ram/file", 0) == -16);
+  assert(!linux_path_base(file, "/ram/left", cwd, &base));
+  assert(!linux_path_base(alias, "child", cwd, &base) && !strcmp(base, "/ram/left"));
+  assert(!linux_close(file) && !ram_unlink("/file"));
+  // Rebind the alias to another open description and reuse the freed slot.
+  assert(linux_dup(right, alias, 0, 63) == alias && !linux_close(right));
+  assert(!fs_remove("/ram/left", 1));
+  int root = linux_open("/ram/", 0, 0);
+  assert(root == 3 && !linux_path_base(root, "child", cwd, &base) && !strcmp(base, "/ram"));
+  assert(!linux_path_base(alias, "child", "/sd", &base) && !strcmp(base, cwd));
+  assert(!linux_close(root) && !linux_close(alias) && !fs_remove(cwd, 1));
+
+  // Bypass path_resolve to exercise the descriptor's own copy bound.
+  char long_path[XOS_PATH_MAX + 1];
+  memcpy(long_path, "/ram", 4);
+  memset(long_path + 4, '/', sizeof long_path - 5);
+  long_path[XOS_PATH_MAX] = 0;
+  assert(linux_open(long_path, XOS_O_DIRECTORY, 0) == -36 && !fs_active(3));
 }
 
 int main(void) {
@@ -116,5 +160,6 @@ int main(void) {
   assert(linux_resolve(0) == 0 && linux_resolve(6) == -9);
   assert(!fs_remove("/ram/a", 0) && !fs_remove("/ram/b", 0) && !fs_remove("/ram/c", 0));
   rename_open_files();
+  directory_bases();
   puts("XILIANOS LINUX FD AND DIRECTORY HOST PASS");
 }

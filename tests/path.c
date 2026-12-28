@@ -84,6 +84,15 @@ int main(void) {
   assert(!path_rename(guest, name, "../.desc.tmp"));
   assert(fs_stat("/ram/test/guest/source", &st) == -2);
   assert(!fs_stat("/ram/test/.desc.tmp", &st) && st.size == 4);
+  // Different directory descriptors provide independent renameat bases.
+  assert(!path_renameat(shell_cwd, ".desc.tmp", guest, "./desc"));
+  assert(path_renameat(guest, "desc", shell_cwd, "missing/../new") == -2);
+  assert(path_renameat(guest, "desc", "/sd", "file") == -18);
+  assert(!fs_stat("/ram/test/guest/desc", &st) && st.size == 4);
+  assert(!path_renameat("/sd", "/ram/test/guest/desc", "/dev", "/ram/test/.desc.tmp"));
+  assert(fs_stat("/ram/test/guest/desc", &st) == -2);
+  assert(!fs_stat("/ram/test/.desc.tmp", &st) && st.size == 4);
+  assert(!strcmp(guest, "/ram/test/guest") && !strcmp(shell_cwd, "/ram/test"));
   assert(!fs_remove("/ram/test/.desc.tmp", 0));
   assert(path_rmdir(guest, "guest", guest) == -16);
   assert(!path_cd(guest, "/dev"));

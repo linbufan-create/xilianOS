@@ -65,6 +65,7 @@ and accepts the shell commands below.
 | Home (outside the HD Apps list) | `ui home` | Open the launcher and leave any saved file view |
 | Insert (HD Apps list) | `ui pin` | Pin or unpin the selected favorite |
 | Tab (HD Apps list) | `ui favorites` | Switch between all applications and favorites only |
+| Ctrl+R (HD Apps list) | `ui recent` | Switch between all applications and recently launched apps |
 | Home / End (HD Apps list) | `ui first` / `ui last` | Select the first or last match |
 | Page Up / Page Down (HD Apps list) | `ui pageup` / `ui pagedown` | Move four places toward the start or end |
 | R | `ui refresh` | Re-read the current directory |
@@ -249,6 +250,26 @@ and files that are no longer executable. The launcher distinguishes
 built-ins from RAMFS files and preserves case in filenames. A favorite
 records a name, so check the path and trust its current contents before
 pressing **F10** to run an external program.
+
+### Recent applications
+
+Press **F9** to open the launcher, then **Ctrl+R** to see up to eight
+recent applications. In the wide USB mirror, click **Ctrl+R Recent** on
+the toolbar. Press **Ctrl+R** again or click **Ctrl+R All** in the header
+to return to all applications. **Tab** still opens Favorites. With Apps
+open, `ui recent` provides the same toggle from the serial shell.
+
+![Recently launched wc, id, Notes and Files in the i386 guest](display/launcher-recent.png)
+
+The list records launches from Apps during this session. Opening a
+built-in view or running an ELF moves its entry to the top. A program
+that returns a nonzero exit code still ran. Browsing results, canceling
+a launch or failing to load the ELF adds nothing. Search narrows the
+list in time order. Pinning a favorite does not move it in Recent.
+
+Reopening or refreshing the list drops removed or non-executable files.
+The launcher remembers exact filenames, so check the path before
+confirming a launch if you replaced a file. Restarting clears the list.
 
 ### Reviewing program output
 
@@ -590,7 +611,7 @@ python -B tests/desktop_i386.py build/XilianOS.bin
 To export the desktop previews at USB viewer size, supply the path of the
 hardware checkout. This optional step uses Python with Tk and saves
 `task-switcher.png`, `maximized-files.png`, `snapped-windows.png`,
-`applications.png`, `launcher-ranking.png`, `launcher-favorites.png`, `launcher-pinned.png`, `confirm-launch.png` and
+`applications.png`, `launcher-ranking.png`, `launcher-favorites.png`, `launcher-pinned.png`, `launcher-recent.png`, `confirm-launch.png` and
 `program-output.png` in a new directory under `build/`. The test also
 feeds eight captured placement
 transitions through the USB viewer with synthetic key events. Each
@@ -611,6 +632,9 @@ restored list to its original frame. Native checks also exercise name
 collisions, stale entries and a full list of favorites. The filtered
 view replay checks list switching, a search with no pinned matches and
 the return to All after removing the last visible favorite.
+The Recent replay runs `wc` with a nonzero exit, launches `id` twice,
+attempts to load an invalid ELF and checks the list after uninstalling
+`id`. The mirror test exercises the toolbar action and header hit area.
 The desktop regression uses `id` for its application list and confirmation.
 The [package walkthrough](pacman.md#offline-repository) uses `motd`.
 The `motd` command below produces the Applications image above. These

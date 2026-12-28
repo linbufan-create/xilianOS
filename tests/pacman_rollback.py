@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Exercise transaction allocation and late single and grouped -R failures."""
+"""Exercise transaction allocation and late -R and -Rs failures."""
 from contextlib import ExitStack
 from functools import partial
 from hashlib import sha256
@@ -71,6 +71,35 @@ void *__wrap_calloc(size_t count, size_t size) {
 }
 """
 
+# Fail the second append within upstream _alpm_recursedeps, after one
+# dependency has already been selected. Match alpm_list_add's non-NULL
+# failure convention exactly. Neither a preview nor commit may use the prefix.
+APPEND_FAULT = r"""
+#include <errno.h>
+#include <unistd.h>
+#include "deps.h"
+
+static int remaining;
+__typeof__(_alpm_recursedeps) __real__alpm_recursedeps;
+__typeof__(alpm_list_add) __real_alpm_list_add;
+
+void __wrap__alpm_recursedeps(pmdb_t *db, alpm_list_t *targets, int include_explicit) {
+  remaining = 2;
+  __real__alpm_recursedeps(db, targets, include_explicit);
+  remaining = 0;
+}
+
+alpm_list_t *__wrap_alpm_list_add(alpm_list_t *list, void *data) {
+  if (remaining && !--remaining) {
+    const char marker[] = "injected ENOMEM recursive append\n";
+    write(2, marker, sizeof marker - 1);
+    errno = ENOMEM;
+    return list;
+  }
+  return __real_alpm_list_add(list, data);
+}
+"""
+
 FILES = [("bin/rb1", bytes(range(256)) * 17, 0o755), ("bin/rb2", b"two\0\n", 0o644),
          ("bin/rb3", b"three", 0o755), ("bin/rb4", b"four", 0o644)]
 CONSUMERS = [("reader", "star-tool>=1.2-3", 0o755), ("panel", "reader=1-1", 0o644)]
@@ -98,6 +127,7 @@ def build(out):
     objects, = out.glob("obj_pacman_*")
     units = sorted(objects.glob("*.o"), key=lambda p: int(p.name.split("_")[0]))
     for name, source, wraps in (("fault", WRAPPER, ["unlink"]),
+                                ("append", APPEND_FAULT, ["_alpm_recursedeps", "alpm_list_add"]),
                                 ("alloc", ALLOC_FAULT, ["alpm_trans_init", "calloc"])):
         wrapper = out / (name + ".o")
         subprocess.run(["clang", "--target=i386-linux-gnu", "-march=i386", "-Oz",
@@ -136,7 +166,7 @@ def check_allocation(out):
         binary.chmod(0o700)
         lock = root / "db/db.lck"
         for flags in (["-Sp"], ["-S", "--noconfirm"], ["-Rp"], ["-R", "--noconfirm"],
-                      ["-Up"], ["-U", "--noconfirm"]):
+                      ["-Rsp"], ["-Rs", "--noconfirm"], ["-Up"], ["-U", "--noconfirm"]):
             preview = "--noconfirm" not in flags
             if preview:
                 lock.write_bytes(b"other writer")
@@ -162,12 +192,14 @@ def exercise(out):
     print("XILIANOS PACMAN LATE UNLINK ROLLBACK I386 PASS")
     check_removal(out, CONSUMERS)
     print("XILIANOS PACMAN MULTI-REMOVE ROLLBACK I386 PASS")
+    check_removal(out, CONSUMERS, recursive=True)
+    print("XILIANOS PACMAN RECURSIVE APPEND AND UNLINK ROLLBACK I386 PASS")
 
 
-def check_removal(out, consumers):
+def check_removal(out, consumers, recursive=False):
     with TemporaryDirectory(dir="/tmp") as temp:
         root = Path(temp)
-        for image in ("pacman.elf", "fault.elf"):
+        for image in ("pacman.elf", "fault.elf", "append.elf"):
             (root / image).write_bytes((out / image).read_bytes())
             (root / image).chmod(0o700)
         (root / "bin").mkdir()
@@ -207,7 +239,22 @@ def check_removal(out, consumers):
             earlier.extend([directory / "desc", directory / "files", payload])
             remove.append(name)
             success = f"removed {name} 1-1\n" + success
+        if recursive:
+            for name in ("star-tool", "reader"):
+                run("pacman.elf", ["-D", "--noconfirm", "--asdeps", *paths, name], 0,
+                    f"{name}: install reason has been set to 'installed as dependency'\n")
+            remove = ["-Rs", "--noconfirm", *paths, "panel"]
         installed = snapshot(root)
+        if recursive:
+            preview = ["-Rsp", *paths, "panel"]
+            run("pacman.elf", preview, 0, "panel-1-1\nreader-1-1\nstar-tool-1.2-3\n")
+            for operation in (preview, remove):
+                err = run("append.elf", operation, 1, "")
+                if (err.count("injected ENOMEM recursive append\n") != 1 or
+                        "failed to prepare transaction (out of memory!)" not in err):
+                    raise AssertionError(err)
+                if snapshot(root) != installed:
+                    raise AssertionError("recursive append failure changed package tree")
         records = [root / "db/local/star-tool-1.2-3" / key for key in ("desc", "files")]
         payloads = [root / name for name, _, _ in FILES]
         with ExitStack() as stack:

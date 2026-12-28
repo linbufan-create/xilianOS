@@ -3,6 +3,7 @@
 // VFS slots separate from per-process descriptor numbers and descriptor flags.
 #include "linux_fs.h"
 #include "linux_abi.h"
+#include "path.h"
 #include "vfs.h"
 #include <string.h>
 
@@ -16,6 +17,10 @@ struct description {
 };
 static struct descriptor fds[FD_COUNT];
 static struct description open_files[7];
+// One canonical directory path per VFS slot, shared by all dup aliases.
+// RAMFS cannot move directories or unlink an open directory. The other
+// mounts are read-only, so the path remains valid until the last close.
+static char directory_paths[4][XOS_PATH_MAX];
 
 void linux_fd_begin(void) {
   memset(open_files, 0, sizeof open_files);
@@ -26,6 +31,19 @@ void linux_fd_begin(void) {
 
 int linux_resolve(unsigned fd) {
   return fd < FD_COUNT && fds[fd].raw >= 0 ? fds[fd].raw : -9;
+}
+
+int linux_path_base(unsigned dirfd, const char *name, const char *cwd, const char **base) {
+  if (*name == '/' || dirfd == LINUX_AT_FDCWD) {
+    *base = cwd; // path_resolve starts absolute paths at the root.
+    return 0;
+  }
+  int raw = linux_resolve(dirfd);
+  if (raw < 0) return raw;
+  struct file *f = fs_file(raw);
+  if (!f || f->flags != XOS_O_DIRECTORY) return -20;
+  *base = directory_paths[f->slot];
+  return 0;
 }
 
 static int free_fd(unsigned first) {
@@ -136,6 +154,19 @@ int linux_open(const char *path, unsigned flags, unsigned mode) {
   if (raw == -21 && !access) raw = fs_open(path, XOS_O_DIRECTORY);
   if (raw < 0) return raw;
   struct file *f = fs_file(raw);
+  if (f->flags == XOS_O_DIRECTORY) {
+    // The syscall layer resolved this path, including the final slash
+    // required for the initial type check. Bases have no trailing slash.
+    unsigned n = 0;
+    while (n < XOS_PATH_MAX && path[n]) ++n;
+    if (n == XOS_PATH_MAX) {
+      fs_close(raw);
+      return -36;
+    }
+    while (n > 1 && path[n-1] == '/') --n;
+    memcpy(directory_paths[f->slot], path, n);
+    directory_paths[f->slot][n] = 0;
+  }
   struct description *o = open_files + raw;
   memset(o, 0, sizeof *o);
   o->flags = flags & (3u | XOS_O_APPEND | XOS_O_DIRECTORY | O_LARGEFILE);

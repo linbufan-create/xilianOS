@@ -146,7 +146,8 @@ static int user_path(uint32_t addr) {
   return -36;
 }
 
-static int file_call(unsigned nr, uint32_t addr, unsigned b, unsigned c, unsigned stat_bytes) {
+static int file_call(unsigned nr, unsigned dirfd, uint32_t addr,
+                     unsigned b, unsigned c, unsigned stat_bytes) {
   if (nr == XOS_STAT && !valid(b, stat_bytes)) return -14;
   int rc = user_path(addr);
   if (rc) return rc;
@@ -156,7 +157,9 @@ static int file_call(unsigned nr, uint32_t addr, unsigned b, unsigned c, unsigne
   const char *path = name;
   char resolved[XOS_PATH_MAX];
   if (linux_mode) {
-    rc = path_resolve(guest_cwd, name, resolved);
+    const char *base;
+    rc = linux_path_base(dirfd, name, guest_cwd, &base);
+    if (!rc) rc = path_resolve(base, name, resolved);
     if (rc) return rc;
     path = resolved;
     if (nr == XOS_STAT) return linux_stat(path, 0, (void *)b, stat_bytes == 96);
@@ -169,6 +172,32 @@ static int file_call(unsigned nr, uint32_t addr, unsigned b, unsigned c, unsigne
   if (nr == XOS_RMDIR) return path_rmdir(guest_cwd, name, path);
   if (nr == XOS_UNLINK) return fs_remove(path, 0);
   return fs_open(path, b);
+}
+
+enum { AT_SYMLINK_NOFOLLOW = 0x100, AT_REMOVEDIR = 0x200, AT_EMPTY_PATH = 0x1000 };
+
+static int stat_at(unsigned dirfd, uint32_t addr, uint32_t buf, unsigned flags) {
+  // No symlinks in this VFS. With an empty string use the open object
+  // directly, even if it is a regular file that has since been unlinked.
+  if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) return -22;
+  if (flags & AT_EMPTY_PATH) {
+    if (!valid(addr, 1)) return -14;
+    if (!*(const char *)addr) {
+      if (!valid(buf, 96)) return -14;
+      return linux_stat(dirfd == LINUX_AT_FDCWD ? guest_cwd : NULL, dirfd, (void *)buf, 1);
+    }
+  }
+  return file_call(XOS_STAT, dirfd, addr, buf, 0, 96);
+}
+
+static int rename_at(unsigned oldfd, uint32_t a, unsigned newfd, uint32_t b) {
+  const char *from = (const char *)a, *to = (const char *)b;
+  const char *src, *dst;
+  int rc = user_path(a);
+  if (!rc) rc = user_path(b);
+  if (!rc) rc = linux_path_base(oldfd, from, guest_cwd, &src);
+  if (!rc) rc = linux_path_base(newfd, to, guest_cwd, &dst);
+  return rc ? rc : path_renameat(src, from, dst, to);
 }
 
 // exit is handled directly in the gate to abandon the entire application stack.
@@ -195,6 +224,13 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         if (!rc) rc = user_path(b);
         return rc ? rc : path_rename(guest_cwd, (const char *)a, (const char *)b);
       }
+      case 295: return file_call(XOS_OPEN, a, b, c, d, 0); // openat
+      case 296: return file_call(XOS_MKDIR, a, b, c, 0, 0); // mkdirat, same modes as mkdir
+      case 300: return stat_at(a, b, c, d); // fstatat64
+      case 301: // unlinkat
+        if (c & ~AT_REMOVEDIR) return -22;
+        return file_call(c ? XOS_RMDIR : XOS_UNLINK, a, b, 0, 0, 0);
+      case 302: return rename_at(a, b, c, d);
       case 183: { // getcwd returns the number of bytes including the terminating NUL.
         unsigned n = path_size(guest_cwd);
         if (n > b) return -34;
@@ -278,7 +314,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     case XOS_RMDIR:
     case XOS_STAT:
     case XOS_OPEN:
-      return file_call(nr, a, b, c, stat_bytes);
+      return file_call(nr, LINUX_AT_FDCWD, a, b, c, stat_bytes);
     case XOS_CLOSE:
       if (a >= 3) return fs_close(a);
       if (closed[a]) return -9;

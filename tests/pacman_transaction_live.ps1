@@ -5,7 +5,8 @@
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
       [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
       [switch]$ByName, [switch]$Multi, [switch]$GroupRemove, [switch]$AsDeps,
-      [switch]$Database, [switch]$LegacyRename)
+      [switch]$Database, [switch]$LegacyRename, [switch]$Recursive)
+if ($Recursive -and !$GroupRemove) { throw 'Use -Recursive with -Sync -Multi -GroupRemove.' }
 if ($LegacyRename -and !$Database) { throw 'Use -LegacyRename with -Database.' }
 if ($Database -and ($Tools -or $Dependencies -or $Upgrade -or $Sync -or $SelfCheck)) {
   throw 'Use -Database only with the machine fixture.'
@@ -294,7 +295,7 @@ function Test-XosMultiSync {
   $names = @('data.pkg.tar', 'app.pkg.tar.gz', 'arch.pkg.tar.gz')
   $repo = "$base/repo"
   $ready = $copied = 0
-  $installed = $folder = $false
+  $installed = $pairInstalled = $folder = $false
   $add = "-S --noconfirm -r $base motd"
   $remove = "-R --noconfirm -r $base"
   try {
@@ -357,6 +358,9 @@ function Test-XosMultiSync {
       try {
         Test-XosGuest $pm "-Qeq -r $base" "motd`r`nmotd-data`r`nExit 0"
         Test-XosGuest $pm "-Qd -r $base" 'Exit 1'
+        if ($Recursive) {
+          Test-XosGuest $pm "-Rsp -r $base motd" "motd-1.0-1`r`nExit 0"
+        }
       } finally {
         Test-XosGuest $pm "$remove motd-data motd" (
             "removed motd 1.0-1`r`nremoved motd-data 1.10-1`r`nExit 0")
@@ -368,7 +372,7 @@ function Test-XosMultiSync {
     }
     Test-XosGuest $pm "$add machine" ("installed motd-data 1.10-1`r`n" +
         "installed motd 1.0-1`r`ninstalled machine 1.0-1`r`nExit 0")
-    $installed = $true
+    $installed = $pairInstalled = $true
     Test-XosGuest $pm "--query --explicit -r $base" "machine 1.0-1`r`nmotd 1.0-1`r`nExit 0"
     Test-XosGuest $pm "-Qdt -r $base" 'Exit 1'
     Test-XosGuest $pm "-Sp --needed -r $base motd machine" 'Exit 0'
@@ -402,9 +406,27 @@ function Test-XosMultiSync {
         Test-XosGuest $pm "--remove --print -r $base motd-data motd" (
             "motd-1.0-1`r`nmotd-data-1.10-1`r`nExit 0")
         Test-XosGuest $pm "-Rpr$base --print-format=%r:%n:%s motd" "local:motd:$appSize`r`nExit 0"
+        if ($Recursive) {
+          Test-XosGuest $pm "-Rsp -r $base motd" "motd-1.0-1`r`nmotd-data-1.10-1`r`nExit 0"
+        }
       } finally {
         Test-XosShell "cat $base/db/db.lck" @('held')
         Test-XosShell "rm $base/db/db.lck" @('OK')
+      }
+      if ($Recursive) {
+        Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
+        Test-XosGuest $pm "-Rs --noconfirm -r $base motd" (
+            "removed motd 1.0-1`r`nremoved motd-data 1.10-1`r`nExit 0")
+        $pairInstalled = $false
+        Test-XosGuest $pm "-Q -r $base" "machine 1.0-1`r`nExit 0"
+        Test-XosShell "ls $base/bin/motd" @('Not found')
+        Test-XosShell "ls $base/bin/motd.txt" @('Not found')
+        Test-XosShell "ls $base/db/db.lck" @('Not found')
+        Test-XosShell "linux $base/bin/machine -m" @('i386', 'Exit 0')
+        Test-XosGuest $pm $add "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0"
+        $pairInstalled = $true
+        Test-XosGuest $pm "-Qdq -r $base" "motd-data`r`nExit 0"
+        Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
       }
       Write-Output 'XILIANOS LIVE PACMAN INSTALL REASONS AND ORPHANS PASS'
       Test-XosGuest $pm "-R -r $base motd-data motd" (
@@ -417,15 +439,17 @@ function Test-XosMultiSync {
     }
   } finally {
     if ($installed) {
-      foreach ($verifierFile in $verifier, $checkApp, $provider) {
-        Test-XosGuest $verifierFile "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $verifier "check $token" "Payload verified`r`nExit 0"
+      if ($pairInstalled) {
+        Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
+        Test-XosGuest $provider "check $token" "Payload verified`r`nExit 0"
       }
       Test-XosGuest $pm "$remove machine" "removed machine 1.0-1`r`nExit 0"
-      if ($GroupRemove) {
+      if ($pairInstalled -and $GroupRemove) {
         Test-XosGuest $pm "$remove motd-data motd" ("removed motd 1.0-1`r`n" +
             "removed motd-data 1.10-1`r`nExit 0")
         Test-XosShell "ls $base/db/db.lck" @('Not found')
-      } else {
+      } elseif ($pairInstalled) {
         Test-XosGuest $pm "$remove motd" "removed motd 1.0-1`r`nExit 0"
         Test-XosGuest $pm "$remove motd-data" "removed motd-data 1.10-1`r`nExit 0"
       }
@@ -674,6 +698,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
   elseif ($ByName) { Write-Output 'XILIANOS LIVE PACMAN NAMED UPGRADE PASS' }
   elseif ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }
   else { Write-Output 'XILIANOS LIVE PACMAN DEPENDENCIES PASS' }
+  if ($Recursive) { Write-Output 'XILIANOS LIVE PACMAN RECURSIVE REMOVE PASS' }
   return
 }
 $created = $false

@@ -79,7 +79,7 @@ def save_frames(items, hardware):
     return directory
 
 
-def save_previews(switcher, files, split, apps, review, output, ranked, favorites, pinned, hardware):
+def save_previews(switcher, files, split, apps, review, output, ranked, favorites, pinned, recent, hardware):
     return save_frames([("Task switcher", "task-switcher.png", switcher),
                         ("Maximized Files", "maximized-files.png", files),
                         ("Snapped windows", "snapped-windows.png", split),
@@ -88,7 +88,8 @@ def save_previews(switcher, files, split, apps, review, output, ranked, favorite
                         ("Program output", "program-output.png", output),
                         ("Launcher ranking", "launcher-ranking.png", ranked),
                         ("Launcher favorites", "launcher-favorites.png", favorites),
-                        ("Favorites view", "launcher-pinned.png", pinned)], hardware)
+                        ("Favorites view", "launcher-pinned.png", pinned),
+                        ("Recent apps", "launcher-recent.png", recent)], hardware)
 
 
 def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus):
@@ -193,27 +194,29 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
         # Match each scoped viewer token to a real guest navigation command.
         # Hold over readback to ensure a pin isn't undone or a page skipped.
         list_keys = {"ui first": "Home", "ui last": "End", "ui pageup": "Prior",
-                     "ui pagedown": "Next", "ui pin": "Insert", "ui favorites": "Tab"}
+                     "ui pagedown": "Next", "ui pin": "Insert", "ui favorites": "Tab", "ui recent": "r"}
         replayed = set()
         views = set()
+        recent_clicks = [0, 0]
         for index, (line, status) in enumerate(cases):
             if line not in list_keys or not status.startswith("UI GUI Apps "):
                 continue
             draw(index)
-            event = SimpleNamespace(keysym=list_keys[line], state=0)
+            event = SimpleNamespace(keysym=list_keys[line], state=4 if line == "ui recent" else 0)
             output = StringIO()
             empty = cases[index-1][1].startswith("UI GUI Apps 0/0 ")
             expected = "APP " + line[3:].upper() + "\n"
-            if empty and line != "ui favorites":
+            if empty and line not in ("ui favorites", "ui recent"):
                 expected = ""
             with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
                 viewer.key(event)
                 if viewer.busy != bool(expected):
                     raise AssertionError((index, line, viewer.busy))
                 draw(index + 1)
+                event.state = 0  # The modifier can be released before the key.
                 viewer.key(event)
                 viewer.key_release(event)
-            if output.getvalue() != expected or viewer.busy:
+            if output.getvalue() != expected or viewer.busy or viewer.filter_text is not None:
                 raise AssertionError((index, line, output.getvalue()))
             if expected:
                 replayed.add(line)
@@ -235,10 +238,35 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
                 if output.getvalue() != expected or viewer.busy:
                     raise AssertionError((index, line, output.getvalue()))
                 views.add(" Pinned " in status)
+            if line == "ui recent":
+                draw(index)
+                back = " Recent " in cases[index-1][1]
+                if bool(viewer.recent_button.winfo_manager()) == back:
+                    raise AssertionError(f"Unexpected Recent toolbar state at {index}")
+                unit = viewer.picture.width() // 320
+                point = SimpleNamespace(x=170*unit, y=29*unit)
+                output = StringIO()
+                with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
+                    if back:
+                        viewer.click(point)
+                    else:
+                        viewer.recent_button.invoke()
+                    if not viewer.busy:
+                        raise AssertionError(f"No Recent toggle at prompt {index}")
+                    draw(index+1)
+                    if back:
+                        viewer.double_click(point)
+                    else:
+                        viewer.recent_button.invoke()  # A stale toolbar click cannot toggle back.
+                if output.getvalue() != expected or viewer.busy:
+                    raise AssertionError((index, line, output.getvalue()))
+                recent_clicks[back] += 1
         if replayed != set(list_keys):
             raise AssertionError(f"Missing launcher shortcut replay: {set(list_keys) - replayed}")
         if views != {False, True}:
             raise AssertionError("Missing All/Favorites click direction")
+        if not all(recent_clicks):
+            raise AssertionError("Missing Recent toolbar or return button")
 
         # Press over the window body, then release Alt before the button.
         # A delayed second press must neither select a row nor undo the drop.
@@ -361,6 +389,8 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
     print("XILIANOS I386 LAUNCHER NAVIGATION REPLAY PASS")
     print("XILIANOS I386 LAUNCHER FAVORITES REPLAY PASS")
     print("XILIANOS I386 FAVORITES VIEW REPLAY PASS")
+    print(f"XILIANOS I386 RECENT APPS REPLAY PASS ({sum(recent_clicks)} chords, "
+          f"{recent_clicks[0]} toolbar clicks, {recent_clicks[1]} returns)")
     print(f"XILIANOS I386 LAUNCHER SHORTCUT REPLAY PASS ({launcher_actions} transitions)")
     print(f"XILIANOS I386 WINDOW MENU REPLAY PASS ({len(menus)} transitions)")
     print(f"XILIANOS I386 ALT DRAG REPLAY PASS ({len(drags)} transitions)")
@@ -514,6 +544,8 @@ def test(kernel, hardware=None):
     gui("ui next", "Switcher Files")
     cycle_files = gui("ui files", "Folder 3/9 @left+Notes")
     unfiltered = gui("ui apps", "Apps 1/3")
+    gui("ui recent", "Apps 0/0 Recent")
+    no_recent = gui("ui recent", "Apps 1/3")
     gui("ui find fil", "Apps 1/1")
     toggle_closed = gui("ui apps", "Folder 3/9 @left+Notes")
     unfiltered_again = gui("ui apps", "Apps 1/3")
@@ -579,7 +611,7 @@ def test(kernel, hardware=None):
     pinned_view = gui("ui favorites", "Apps 2/2 Pinned")
     stationary += [gui("ui launch", "Apps 2/2 Pinned")]
     gui("ui open", "Confirm uname")
-    stationary += [gui("ui favorites", "Confirm uname")]
+    stationary += [gui("ui favorites", "Confirm uname"), gui("ui recent", "Confirm uname")]
     pinned_back = gui("ui back", "Apps 2/2 Pinned")
     pinned_refresh = gui("ui refresh", "Apps 2/2 Pinned")
     no_match = gui("ui find id", "Apps 0/0 Pinned")
@@ -648,7 +680,7 @@ def test(kernel, hardware=None):
     stale_output = [gui(cmd, "Output id 1/1") for cmd in
                     ("ui launch", "ui apps", "ui output", "ui pick 4", "ui prev", "ui next",
                      "ui switch", "ui desktop", "ui note Overwritten", "ui find uname",
-                     "ui pin", "ui favorites", *jumps)]
+                     "ui pin", "ui favorites", "ui recent", *jumps)]
     after_output = gui("ui open", "Home Files")
     reopen = gui("ui output", "Output id 1/1")
     gui("ui back", "Home Files")
@@ -671,6 +703,42 @@ def test(kernel, hardware=None):
     last_error = gui("ui output", "Output wc 1/1")
     again = gui("ui open", "Volumes /ram @left+Notes")
     gui("ui snap left", "Volumes /ram @85,27")
+    step("ui exit", "UI Shell")
+    # The executable bit survives truncation. A real loader rejection must
+    # not become a recent launch. wc ran and returned 2, so it does count.
+    step("write /ram/bin/echo bad", "OK")
+    gui("gui", "Home Files")
+    gui("ui apps", "Apps 1/7")
+    gui("ui find echo", "Apps 1/1")
+    gui("ui open", "Confirm echo")
+    launch("echo", "Invalid ELF size")
+    gui("ui back", "Home Files")
+    gui("ui apps", "Apps 1/7")
+    gui("ui recent", "Apps 4/4 Recent")
+    recent = gui("ui first", "Apps 1/4 Recent")
+    gui("ui open", "Confirm wc")
+    after_review = gui("ui back", "Apps 1/4 Recent")
+    gui("ui next", "Apps 2/4 Recent")
+    gui("ui favorites", "Apps 0/0 Pinned")
+    gui("ui recent", "Apps 2/4 Recent")
+    gui("ui recent", "Apps 5/7")
+    gui("ui recent", "Apps 2/4 Recent")
+    gui("ui find id", "Apps 1/1 Recent")
+    gui("ui open", "Confirm id")
+    launch("id", "uid=1000 gid=1000\r\nExit 0")
+    gui("ui back", "Home Files")
+    gui("ui apps", "Apps 1/7")
+    gui("ui recent", "Apps 4/4 Recent")
+    repeated = gui("ui first", "Apps 1/4 Recent")
+    gui("ui open", "Confirm id")
+    step("ui exit", "UI Shell")
+    step("xpm -R id", "Removed")
+    gui("gui", "Home Files")
+    gui("ui apps", "Apps 1/6")
+    gui("ui recent", "Apps 3/3 Recent")
+    gui("ui find id", "Apps 0/0 Recent")
+    stationary += [gui("ui open", "Apps 0/0 Recent")]
+    gui("ui recent", "Apps 0/0")
     step("ui exit", "UI Shell")
     boot(kernel, tuple(cases), video=video)
 
@@ -748,6 +816,19 @@ def test(kernel, hardware=None):
     if frames[empty_favorites][0] == frames[no_match][0]:
         raise AssertionError("Missing empty favorites state")
     print("XILIANOS I386 FAVORITES VIEW PASS")
+    if frames[no_recent][0] != frames[unfiltered][0] or frames[recent][0] != frames[after_review][0]:
+        raise AssertionError("Recent apps changed on a view toggle or canceled review")
+    def row_label(index, row):
+        start = 61+row*18
+        return b"".join(frames[index][0][y*160+28:y*160+94] for y in range(start+5,start+12))
+
+    if (row_label(recent, 0) == row_label(repeated, 0)
+            or row_label(recent, 1) == row_label(repeated, 1)
+            or row_label(recent, 2) != row_label(apps, 1)
+            or row_label(recent, 3) != row_label(apps, 0)
+            or row_label(repeated, 0) != row_label(apps, 3)):
+        raise AssertionError("Wrong MRU order after duplicate launch or rejected ELF")
+    print("XILIANOS I386 RECENT APPS PASS")
 
     def half(i, x):
         return b"".join(frames[i][0][y*160+x:y*160+x+80] for y in range(30, 130))
@@ -796,6 +877,7 @@ def test(kernel, hardware=None):
     print("Launcher ranking SHA256", sha256(frames[ranked][0]).hexdigest())
     print("Launcher favorites SHA256", sha256(pinned).hexdigest())
     print("Favorites view SHA256", sha256(only).hexdigest())
+    print("Recent apps SHA256", sha256(frames[recent][0]).hexdigest())
     print("Confirm launch SHA256", sha256(frames[review][0]).hexdigest())
     print("Program output SHA256", sha256(frames[output][0]).hexdigest())
     if hardware is not None:
@@ -822,7 +904,7 @@ def test(kernel, hardware=None):
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], frames[ranked][0],
-                      pinned, only, hardware)
+                      pinned, only, frames[recent][0], hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 

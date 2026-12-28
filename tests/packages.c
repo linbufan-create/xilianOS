@@ -28,9 +28,10 @@ void con_puts(const char *s) {
   strcat(reply, s);
 }
 
-void run_app(char *args, int linux_abi, const char *executable) {
+int run_app(char *args, int linux_abi, const char *executable) {
   assert(linux_abi && !strcmp(args, "echo check") && !strcmp(executable, "/ram/bin/echo"));
   ++launched;
+  return 1;
 }
 
 static void command(char *line, const char *expected) {

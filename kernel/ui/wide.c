@@ -321,14 +321,23 @@ static void applications(const struct ui_launcher *p) {
   panel(21,20,278,118,PANEL);
   butterfly(40,24,PINK,CORAL);
   char count[] = {'0'+p->pin_count,'/','0'+UI_PIN_LIMIT,0};
-  text(57,26,SNOW,p->favorites ? "Favorites" : "Applications",12);
-  if (p->favorites) {
+  if (p->catalog == APPS_RECENT) {
+    char recent[] = {'0'+p->recent_count,'/','0'+UI_RECENT_LIMIT,0};
+    text(57,26,SNOW,"Recent",6);
+    text(101,26,JADE,recent,3);
+    panel(141,22,68,15,HILL);
+    text(145,26,JADE,"Ctrl+R All",10);
+  } else if (p->catalog == APPS_PINNED) {
+    text(57,26,SNOW,"Favorites",9);
     text(117,26,SUN,count,3);
     panel(141,22,68,15,HILL);
     text(154,26,JADE,"Tab All",7);
-  } else if (p->pin_count) {
-    text(145,26,SUN,"Pinned",6);
-    text(187,26,SUN,count,3);
+  } else {
+    text(57,26,SNOW,"Applications",12);
+    if (p->pin_count) {
+      text(145,26,SUN,"Pinned",6);
+      text(187,26,SUN,count,3);
+    }
   }
   text(233,26,PINK,"Esc Close",9);
   panel(31,40,164,16,RIM);
@@ -337,7 +346,10 @@ static void applications(const struct ui_launcher *p) {
   panel(202,40,86,16,RIM);
   text(230,44,ICE,"Clear",5);
   if (!p->count) {
-    if (p->favorites) {
+    if (p->catalog == APPS_RECENT) {
+      text(48,82,PEACH,p->recent_count ? "No recent matches" : "No recent apps",17);
+      text(48,98,ICE,p->recent_count ? "Clear or Ctrl+R All" : "Open an app from All",20);
+    } else if (p->catalog == APPS_PINNED) {
       text(48,82,PEACH,p->pin_count ? "No matching favorites" : "No favorites yet",21);
       text(48,98,ICE,p->pin_count ? "Clear or Tab All" : "Tab All, then Insert",20);
     } else {

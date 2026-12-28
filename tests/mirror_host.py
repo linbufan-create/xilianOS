@@ -1665,6 +1665,53 @@ def check_app_list_keys(viewer, legacy):
         assert viewer.filter_text == "x" and viewer.panel.find_withtag("filter-caret")
         tap("Escape")
         expect()
+        recent = panel("Apps 2/4 Recent", 0)
+        for frame in (legacy, panel("Apps 1/2", 0, tag="W0"), panel("Apps 1/1 Recent", 0, tag="W0"),
+                      panel("Confirm id", 0), panel("Output wc 1/1", 0), panel("Switcher Notes", 0)):
+            viewer.draw(frame)
+            assert not viewer.recent_button.winfo_manager()
+            viewer.open_recent(SimpleNamespace(state=0))
+            press("r", 4)
+            viewer.draw(apps)
+            tap("r")  # A held and rejected Ctrl+R cannot start a draft.
+            assert viewer.filter_text is None
+            expect()
+        for frame in (apps, panel("Apps 0/0 Pinned", 0), panel("Apps 0/0 Recent", 0), recent):
+            viewer.draw(frame)
+            assert bool(viewer.recent_button.winfo_manager()) == (not viewer.view.recent)
+            for state in (5, 12, 0x20004):
+                tap("r", state)
+            tap("x")
+            tap("r", 4)
+            viewer.open_recent(SimpleNamespace(state=0))
+            assert viewer.filter_text == "x"
+            tap("Escape")
+            viewer.inbox.put(frame)
+            tap("r", 4)
+            viewer.open_recent(SimpleNamespace(state=0))
+            viewer.draw(viewer.inbox.get_nowait())
+            expect()
+            press("r", 4)
+            expect("APP RECENT\n")
+            press("Return")
+            viewer.draw(recent)
+            tap("Return")
+            tap("r")
+            assert viewer.filter_text is None
+            expect()
+        viewer.draw(apps)
+        for state in (1, 4, 8, 0x20000):
+            viewer.open_recent(SimpleNamespace(state=state))
+        focus.return_value = None
+        tap("R", 4)
+        viewer.open_recent(SimpleNamespace(state=0))
+        focus.return_value = viewer.root
+        expect()
+        viewer.recent_button.invoke()
+        expect("APP RECENT\n")
+        viewer.draw(recent)
+        viewer.open_recent(SimpleNamespace(state=0))  # The toolbar button has disappeared.
+        expect()
         for frame in (panel("Apps 1/3", 0, tag="W0"), panel("Apps 1/2 Pinned", 0, tag="W0"),
                       panel("Confirm id", 0), panel("Output id 1/2", 0),
                       panel("Apps 0/0", 0), panel("Apps 0/0 Pinned", 0)):
@@ -1738,11 +1785,15 @@ def check_apps(viewer, desktop):
     assert wide_key(pinned, 141, 22) == wide_key(pinned, 208, 36) == "APP FAVORITES"
     assert wide_key(pinned, 141, 21) is None and wide_key(pinned, 209, 36) is None
     assert wide_key(pinned, 31, 79) == "PICK 2" and wide_key(pinned, 31, 97) is None
+    recent = "UI GUI Apps 0/0 Recent [HD]"
+    assert wide_key(recent, 141, 22) == wide_key(recent, 208, 36) == "APP RECENT"
+    assert wide_key(recent, 31, 61) is None
     assert wide_key(confirm, 201, 99) == wide_key(confirm, 271, 116) == "F10"
     for x, y in ((200, 99), (272, 99), (201, 98), (201, 117), (310, 165), (65, 65)):
         assert wide_key(confirm, x, y) is None
     for page in ("Apps 0/1", "Apps 5/4", "Apps 4/68", "Apps 1/9 Pinned",
-                 "Apps 0/1 Pinned", "Apps 1/1 pinned", "Confirm ../id", "Confirm id -u"):
+                 "Apps 0/1 Pinned", "Apps 1/1 pinned", "Apps 1/9 Recent", "Apps 0/1 Recent",
+                 "Apps 1/2 Pinned Recent", "Confirm ../id", "Confirm id -u"):
         assert wide_key(f"UI GUI {page} [HD]", 220, 7) is None
     original = simpledialog.askstring
     try:

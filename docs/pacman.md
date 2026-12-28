@@ -705,6 +705,37 @@ Actual removal repeats validation under its own lock and can still fail.
 The port rejects `--noconfirm` with a preview and
 rejects `--print-format` without a preview.
 
+### Removing unneeded dependencies
+
+Suppose `pacman -S --noconfirm motd` installed `motd-data` automatically.
+To see which packages would go away with the program, run
+
+```text
+pacman -Rsp motd
+```
+
+With no other consumers, the plan lists `motd-1.0-1` then
+`motd-data-1.10-1`. If you installed the data explicitly or another program
+still needs it, the plan lists only `motd`. After reviewing it, run
+
+```text
+pacman -Rs --noconfirm motd
+```
+
+`--remove --recursive` is the long form. The transaction follows the
+selected programs' dependency chains. It adds a provider only when its
+reason is dependency and every installed consumer of that version is
+already selected. Naming two programs can therefore release a shared
+dependency. Unrelated orphans stay installed. Naming an explicit package
+directly still requests its removal. A consumer outside the transaction
+that needs a named package blocks the operation.
+
+Both preview and commit check the entire expanded group, with the same
+eight-package limit including dependencies. An over-limit request fails
+before removing anything. A preview needs no lock. A real transaction
+takes one lock and recomputes the plan. Review it again if the installed
+set changed. `-Rss`, `-R --search` and `-S --recursive` are rejected.
+
 ### Removing several packages
 
 With `motd` and `motd-data` installed, you can remove the program and
@@ -1049,6 +1080,14 @@ and rollback. The [transaction port](../ports/pacman/trans_port.py)
 selects the reason override from upstream `add.c`. It runs just before
 writing each incoming package, after dependency selection and any reason
 inherited from an older version. Rollback retains the original snapshot.
+For `-Rs` the [libalpm adapter](../ports/pacman/alpm_port.py) compiles
+`can_remove_package` and `_alpm_recursedeps` from 3.5.4 `deps.c`.
+The [local queries](../ports/pacman/local_query.c) supply the same
+version-checked dependency edges and installation reasons used by `-Qi`.
+The expanded list borrows local package pointers and checks every append.
+The [frontend](../ports/pacman/frontend_port.py) separates the long names
+`--recursive` and `--search` even though both use the short option `-s`.
+
 For grouped removal, the upstream `remove.c` target loop
 populates the transaction. The adapter uses `alpm_find_satisfier` against
 the installed cache to order removals and detect external consumers.
@@ -1087,6 +1126,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sync_w
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_sync_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_upgrade_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_remove_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_recurse_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_archive_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_print_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_reason_wsl.py -v
@@ -1108,6 +1148,7 @@ python -B tests/pacman_upgrade.py --named
 python -B tests/pacman_upgrade.py --named --asdeps
 python -B tests/pacman_sync.py
 python -B tests/pacman_multi_sync.py
+python -B tests/pacman_recurse.py build/XilianOS.bin
 python -B tests/pacman_database.py build/XilianOS.bin
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
@@ -1121,6 +1162,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByN
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi -GroupRemove
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi -GroupRemove -Recursive
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Database
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -SelfCheck
 ```
@@ -1295,6 +1337,18 @@ record. Both the database and payload directories must be empty before
 retrying. The same run checks a mixed transaction with one fresh target
 and one skipped dependency. Build the `machine` and `--motd` fixtures
 before running it.
+
+The [recursive removal tests](../tests/pacman_recurse_wsl.py) cover
+shared and explicit providers, transitive dependencies, unrelated
+orphans, malformed records, the expanded target limit and locking.
+The [fault tests](../tests/pacman_rollback.py) make the second libalpm
+list append fail and separately deny a late unlink after both consumers
+are gone. They compare the entire restored tree, including reasons.
+The [i386 replay](../tests/pacman_recurse.py) checks an occupied metadata
+directory and a changed payload. Build the machine and `--motd` fixtures
+first. The live `-Recursive` option compares both plans, removes `motd`
+with its automatic dependency, runs the remaining `machine` executable,
+then reinstalls the pair for the original group tests.
 
 The [group removal tests](../tests/pacman_multi_remove_wsl.py) watch
 Linux filesystem events to verify the single lock, reads before deletion

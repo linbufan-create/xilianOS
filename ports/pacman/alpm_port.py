@@ -35,7 +35,7 @@ SELECTION = {
     "pkghash": [(1, 330)],
     # 3.5.4 literal satisfiers, operator parsing and version comparison.
     # We reject provides and repository metadata in the archive reader.
-    "deps": [(1, 33), (35, 44), (231, 256), (349, 371), (373, 386), (409, 455)],
+    "deps": [(1, 33), (35, 44), (231, 256), (349, 371), (373, 386), (409, 455), (470, 543)],
     "version": [(1, 272)],
     # Only alpm_sync_newversion, operating on the offline package cache.
     "sync": [(1, 28), (36, 41), (46, 48), (54, 83)],
@@ -137,6 +137,23 @@ db_error:
 
 def adapt(name, text):
     if name == "deps":
+        # Upstream can_remove_package and _alpm_recursedeps operate on
+        # the same validated edges as -Qi. Like alpm_remove_pkg, borrow
+        # installed packages from the local cache until alpm_release.
+        text = replace_once(text, "static int can_remove_package",
+                            '#include "local_query.h"\n#include "transaction.h"\n'
+                            '#define _alpm_dep_edge pm_dep_edge\nstatic int can_remove_package')
+        text = replace_once(text, "targs = alpm_list_add(targs, _alpm_pkg_dup(deppkg));",
+                            """if(alpm_list_count(targs) >= PM_REPO_LIMIT) {
+                    fprintf(stderr, "error: at most %u removal targets\\n", (unsigned)PM_REPO_LIMIT);
+                    pm_errno = PM_ERR_TRANS_TYPE;
+                    return;
+                }
+                targs = alpm_list_add(targs, deppkg);
+                if(!targs || alpm_list_last(targs)->data != deppkg) {
+                    pm_errno = PM_ERR_MEMORY;
+                    return;
+                }""")
         text = replace_once(text, "pmpkg_t *pkg = find_dep_satisfier(pkgs, dep);",
                             "if(!dep) return(NULL);\n\tpmpkg_t *pkg = find_dep_satisfier(pkgs, dep);")
         # No operator means ptr is NULL, not a pointer into the string.

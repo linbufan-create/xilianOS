@@ -3,8 +3,11 @@
 #define XOS_LINUX_FS_H
 #include <stdint.h>
 
+#define LINUX_AT_FDCWD ((unsigned)-100)
+
 void linux_fd_begin(void);
 int linux_resolve(unsigned fd);
+int linux_path_base(unsigned dirfd, const char *name, const char *cwd, const char **base);
 int linux_open(const char *path, unsigned flags, unsigned mode);
 int linux_close(unsigned fd);
 int linux_dup(unsigned oldfd, unsigned newfd, unsigned flags, unsigned nr);

@@ -166,7 +166,7 @@ static struct record *load_graph(void) {
 }
 
 int pm_query_info(pmpkg_t *pkg, const struct pm_deps **deps, alpm_list_t **required) {
-  // Each invocation handles one read-only command and exits. Never return
+  // Each invocation handles one command and exits. Never return
   // a partial graph after an unreadable record or allocation failure.
   static struct record *records;
   static int attempted;
@@ -181,6 +181,18 @@ int pm_query_info(pmpkg_t *pkg, const struct pm_deps **deps, alpm_list_t **requi
   *deps = &record->deps;
   *required = record->required;
   return 0;
+}
+
+// -Rs traverses the pre-commit snapshot. Match only version-compatible
+// edges and keep the upstream distinction between a target and its users.
+int pm_dep_edge(pmpkg_t *consumer, pmpkg_t *provider) {
+  const struct pm_deps *deps;
+  alpm_list_t *required;
+  if (pm_query_info(provider, &deps, &required)) {
+    pm_errno = PM_ERR_DB_OPEN;
+    return 0;
+  }
+  return alpm_list_find_str(required, alpm_pkg_get_name(consumer)) != NULL;
 }
 
 // The offline directory contains at most one candidate per package name.

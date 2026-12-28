@@ -18,11 +18,17 @@ static char note[UI_NOTE];
 static unsigned sd_opens;
 static unsigned launches;
 static unsigned resize_to;
+static const char *recent_program;
 
 // Only the dispatch boundary is mocked here. The i386 desktop regression
 // runs an actual Linux ELF from the guest's volatile executable directory.
-void run_app(char *args, int linux_abi, const char *executable) {
+int run_app(char *args, int linux_abi, const char *executable) {
   assert(!ui_active() && linux_abi == 1 && !executable);
+  if (recent_program) {
+    assert(!strcmp(args,recent_program));
+    recent_program = NULL;
+    return 1;
+  }
   assert(!strcmp(args,"/ram/bin/test-app"));
   ++launches;
   if (resize_to) {
@@ -45,6 +51,7 @@ void run_app(char *args, int linux_abi, const char *executable) {
       con_puts(line);
     }
   }
+  return launches != 1;
 }
 
 static int no_card(struct file *f, const char *path) {
@@ -135,6 +142,7 @@ static void graphics(void) {
   ignored("ui apps");
   ignored("ui pin");
   ignored("ui favorites");
+  ignored("ui recent");
   ignore_app_jumps();
   ignored("ui move 0 14");
   ignored("ui row 3");
@@ -840,6 +848,76 @@ static void launch_test_app(void) {
   assert(ui_active() && video_wide_showing());
 }
 
+static void recent_apps(void) {
+  // Fill both pages, evict the least recently used entry, then move a
+  // previous launch to the head. Cancellation never changes this order.
+  const char *names[] = {"drop","id","id-mid","z-Id","Five","Six","Seven","Eight","Nine"};
+  char paths[9][32];
+  for (unsigned i = 0; i < 9; ++i) {
+    char query[32];
+    snprintf(paths[i],sizeof paths[i],"/ram/bin/%s",names[i]);
+    snprintf(query,sizeof query,"ui find %s",names[i]);
+    program(paths[i]);
+    key("ui apps");
+    key(query);
+    key("ui open");
+    recent_program = paths[i];
+    key("ui launch");
+    assert(!recent_program);
+    key("ui back");
+  }
+  key("ui apps");
+  key("ui recent");
+  wide_text(57,26,6,15,1,"Recent");
+  wide_text(101,26,3,11,1,"8/8");
+  wide_text(145,26,10,11,3,"Ctrl+R All");
+  wide_text(57,66,UI_APP_NAME,15,3,"Nine");
+  key("ui last");
+  wide_text(57,120,UI_APP_NAME,15,3,"id");
+  key("ui find drop");
+  wide_text(48,82,17,9,1,"No recent matches");
+  ignored("ui open");
+  key("ui find iD");  // Filter the timeline without promoting exact hits.
+  wide_text(57,66,UI_APP_NAME,15,3,"z-Id");
+  wide_text(57,84,UI_APP_NAME,14,1,"id-mid");
+  wide_text(57,102,UI_APP_NAME,14,1,"id");
+  assert(color_at(wide_frame,69,74) == 11);
+  key("ui last");
+  key("ui pin");
+  wide_text(57,102,UI_APP_NAME,15,3,"id");
+  assert(color_at(wide_frame,191,105) == 10);
+  key("ui open");
+  ignored("ui recent");
+  key("ui back");
+  key("ui refresh");
+  wide_text(57,102,UI_APP_NAME,15,3,"id");
+  key("ui open");
+  recent_program = paths[1];
+  key("ui launch");
+  assert(!recent_program);
+  key("ui back");
+  key("ui apps");
+  key("ui recent");
+  wide_text(57,66,UI_APP_NAME,15,3,"id");
+  key("ui pin");
+  assert(!fs_remove(paths[4],0));
+  int fd = fs_open(paths[5],XOS_O_RDWR);
+  assert(fd >= 3);
+  ram_set_mode(fs_file(fd),0644);
+  assert(!fs_close(fd));
+  key("ui refresh");
+  wide_text(101,26,3,11,1,"6/8");
+  wide_text(57,66,UI_APP_NAME,15,3,"id");
+  wide_text(57,84,UI_APP_NAME,14,1,"Nine");
+  wide_text(57,102,UI_APP_NAME,14,1,"Eight");
+  wide_text(57,120,UI_APP_NAME,14,1,"Seven");
+  for (unsigned i = 0; i < 9; ++i) if (i != 4) assert(!fs_remove(paths[i],0));
+  key("ui refresh");
+  wide_text(48,82,14,9,1,"No recent apps");
+  key("ui back");
+  puts("XILIANOS UI RECENT APPS PASS");
+}
+
 static void applications(void) {
   static uint8_t previous[sizeof wide_frame], review[sizeof wide_frame];
   assert(!fs_mkdir("/ram/bin"));
@@ -855,6 +933,7 @@ static void applications(void) {
   key("ui snap left");
   memcpy(previous,wide_frame,sizeof previous);
   ignored("ui pin");
+  ignored("ui recent");
   ignore_app_jumps();
   key("ui apps");
   key("ui prev");
@@ -868,6 +947,13 @@ static void applications(void) {
   assert(!memcmp(review,wide_frame,sizeof review) && !launches);
   key("ui back");
   ignored("ui launch");
+  ignored("ui  recent");
+  ignored("ui recent now");
+  key("ui recent");
+  wide_text(48,82,14,9,1,"No recent apps");
+  ignored("ui pick 1");
+  ignored("ui pin");
+  key("ui recent");
   key("ui back");
   assert(!memcmp(previous,wide_frame,sizeof previous));
   key("ui apps");
@@ -894,6 +980,7 @@ static void applications(void) {
   key("ui launch");
   assert(launches == 1 && ui_active());
   output_row(0,"Loader rejected image");
+  ignored("ui recent");
   ignored("ui pin");
   ignored("ui favorites");
   ignore_app_jumps();
@@ -906,6 +993,11 @@ static void applications(void) {
   output_row(0,"Loader rejected image");
   key("ui back");
   assert(launches == 1);
+  key("ui apps");
+  key("ui recent");
+  wide_text(101,26,3,11,1,"1/8");  // Only Files. The executable was rejected.
+  wide_text(57,66,UI_APP_NAME,15,3,"Files");
+  key("ui back");
   launch_test_app();
   ignored("ui prev");
   ignored("ui next");
@@ -940,6 +1032,13 @@ static void applications(void) {
   key("gui");
   ignored("ui output");
   assert(launches == 4);
+  key("ui apps");
+  key("ui recent");
+  wide_text(101,26,3,11,1,"2/8");
+  wide_text(57,66,UI_APP_NAME,14,1,"test-app");
+  wide_text(57,84,UI_APP_NAME,15,3,"Files");
+  key("ui back");
+  recent_apps();
 }
 
 static void resized_preview(void) {

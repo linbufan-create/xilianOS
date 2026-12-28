@@ -117,9 +117,9 @@ static int ram_remove(const char *path, int directory) {
   int i = lookup(path, 0, 0);
   if (i < 0) return i;
   struct node *p = nodes + i;
+  if (directory && p->type != XOS_DT_DIR) return -20;
   if (!i || p->refs) return -16;
   if (directory) {
-    if (p->type != XOS_DT_DIR) return -20;
     for (unsigned j = 1; j < NODES; ++j)
       if (nodes[j].type && nodes[j].parent == (unsigned)i) return -39;
   } else if (p->type == XOS_DT_DIR) return -21;

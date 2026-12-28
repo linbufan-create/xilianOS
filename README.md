@@ -70,6 +70,12 @@ run `pacman -R --noconfirm motd-data motd`. Pacman checks both packages,
 then removes the program before its data. If another installed program
 still needs the data, the entire request fails before either is removed.
 
+For [automatic dependency cleanup](docs/pacman.md#removing-unneeded-dependencies),
+preview `pacman -Rsp motd` and review the package names. Run
+`pacman -Rs --noconfirm motd` to remove the program and dependencies
+it alone needs. Shared dependencies, explicit installs and unrelated
+orphans stay in place unless you name them explicitly.
+
 For a fresh installation by name, place trusted packages in the
 [offline repository](docs/pacman.md#offline-repository) at `/ram/repo`.
 `pacman -Sl` lists its contents. Try `pacman -Ss message` to search names
@@ -178,6 +184,9 @@ selection. Up to eight favorites appear first when the search box is empty.
 Press **Tab** in the HD app list to show only favorites. Press it again
 to return to all apps with the same search. The USB viewer also accepts
 a click on the gold **Pinned** counter.
+Press **Ctrl+R** in the list to see the [last eight apps opened from
+the launcher](docs/desktop.md#recent-applications). Use the same shortcut
+to go back. The history is local to the running session.
 In the wide USB viewer,
 **Ctrl+Space** opens or closes the launcher. Type `motd` directly
 in the list and press Enter to apply the filter. **Ctrl+F** opens the search
@@ -603,6 +612,9 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | 3, 4, 5, 6 | read, write, open, close | Restore standard streams on launch and allocate the lowest free descriptor |
 | 19, 140 | lseek, _llseek | SET, CUR and END for regular files. _llseek writes an eight-byte result. Positions remain limited to 0 through INT32_MAX |
 | 38 | rename | Move or atomically replace regular files within /ram. The source keeps its inode. Directory moves are unsupported |
+| 295, 296 | openat, mkdirat | Open or create relative to a directory descriptor. New RAMFS directories use mode 0755 |
+| 300 | fstatat64 | 96-byte status records, AT_SYMLINK_NOFOLLOW and AT_EMPTY_PATH with an empty string |
+| 301, 302 | unlinkat, renameat | Use AT_REMOVEDIR for directory removal. Rename resolves source and destination independently within /ram |
 | 106, 107, 108 | stat, lstat, fstat | 64-byte i386 records. With no symbolic links, lstat matches stat |
 | 195, 196, 197 | stat64, lstat64, fstat64 | 96-byte i386 records with wide size and inode fields |
 | 12, 183 | chdir, getcwd | Private directory per Linux launch. The returned byte count includes the final NUL |
@@ -623,6 +635,30 @@ Cookies may change when the directory changes. Device and user IDs are
 synthetic, timestamps are zero and FAT inode numbers are path hashes.
 Aliases may differ and collisions are possible. Modes are descriptive,
 without multi-user permission enforcement.
+
+The [directory-relative calls](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_32.tbl#L309-L316)
+accept absolute paths regardless of the directory descriptor. For a
+relative path, use [AT_FDCWD](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fcntl.h#L84-L135)
+for the guest working directory or an open directory, including a duplicate
+handle. The [dirfd probe](tests/linux_at.c) tests replacement across two
+directories, invalid descriptors and unlinked files. The [emulated
+UART test](tests/linux_at.py) runs the same ELF twice and checks that
+the shell directory and an unrelated file survive.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_at.c -Output build/DIRFD.ELF
+python -B tests/linux_at.py build/XilianOS.bin build/DIRFD.ELF
+```
+
+For a live comparison on an idle board with the corresponding kernel
+and `ABI.ELF`, run the following from the repository root. It checks the
+same freshly built dirfd ELF on WSL Ubuntu and in a new RAMFS directory.
+Only on a known pre-dirfd kernel, append `-LegacyDirFd` to require
+`ENOSYS` on all five calls. This checks an older kernel's refusal.
+
+```powershell
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd
+```
 
 The [rename probe](tests/linux_rename.c) uses raw i386 system calls to
 check inode identity, bad pointers and reads through a duplicate handle

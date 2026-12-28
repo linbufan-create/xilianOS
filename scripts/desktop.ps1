@@ -31,12 +31,12 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
   }
   $appKeys = @{
     Home='APP FIRST'; End='APP LAST'; PageUp='APP PAGEUP'; PageDown='APP PAGEDOWN'; Insert='APP PIN'
-    Tab='APP FAVORITES'
+    Tab='APP FAVORITES'; 'Ctrl+R'='APP RECENT'
   }
   $localTasks = $false
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Tab switches All/Favorites, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
+  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Tab switches All/Favorites, Ctrl+R switches All/Recent, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
   Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. HD: F4 Show Desktop, F5 Switch task, F6 Maximize/Restore, F7/F8 Snap left/right. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
@@ -49,10 +49,14 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     } elseif (!$Viewer) {
       $pressed = [Console]::ReadKey($true)
       $key = $pressed.Key.ToString()
+      if ($key -ceq 'R' -and $pressed.Modifiers) {
+        if ($pressed.Modifiers -ne [ConsoleModifiers]::Control) { continue }
+        $key = 'Ctrl+R'
+      }
       if ($pressed.Modifiers -and ($key -ceq 'Insert' -or
           ($key -ceq 'Tab' -and $response.StartsWith('UI GUI Apps ')))) { continue }
     }
-    $apps = $response -cmatch '^UI GUI Apps ([0-9]{1,2})/([0-9]{1,2})( Pinned)? \[HD\]\z'
+    $apps = $response -cmatch '^UI GUI Apps ([0-9]{1,2})/([0-9]{1,2})( Pinned| Recent)? \[HD\]\z'
     if ($apps) {
       $index, $count = [int]$Matches[1], [int]$Matches[2]
       $apps = ($index -le $count -and ($index -or !$count) -and $count -le 67 -and
@@ -92,9 +96,9 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
         Write-Output $response.Substring(0,$end)
         $response = $status
       }
-    } elseif ($key -cmatch '^APP (FIRST|LAST|PAGEUP|PAGEDOWN|PIN|FAVORITES)\z') {
+    } elseif ($key -cmatch '^APP (FIRST|LAST|PAGEUP|PAGEDOWN|PIN|FAVORITES|RECENT)\z') {
       # A list shortcut must never fall through to Home or open a result.
-      if ($apps -and !$localTasks -and ($count -or $key -ceq 'APP FAVORITES')) {
+      if ($apps -and !$localTasks -and ($count -or $key -cin 'APP FAVORITES','APP RECENT')) {
         $response = Invoke-XosCommand ("ui " + $Matches[1].ToLowerInvariant())
         if ($response.StartsWith('Use ui menu|') -or $response -ceq 'Unknown command') {
           $response = Invoke-XosCommand 'ui status'

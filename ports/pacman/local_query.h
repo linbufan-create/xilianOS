@@ -8,4 +8,5 @@ int pm_query_prepare(alpm_list_t *installed, int upgrades, int foreign, int need
 pmpkg_t *pm_query_update(pmpkg_t *installed);
 int pm_query_check(pmpkg_t *pkg, int quiet);
 int pm_query_owner(const char *target, pmpkg_t **owner);
+int pm_dep_edge(pmpkg_t *consumer, pmpkg_t *provider);
 int pm_query_info(pmpkg_t *pkg, const struct pm_deps **deps, alpm_list_t **required);
