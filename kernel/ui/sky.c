@@ -3,8 +3,10 @@
 #include "pixels.h"
 #include <string.h>
 
+#ifndef XOS_FIXTURE_UNCACHED_SKY
 static uint8_t sky[FB_SIZE];
 static int ready;
+#endif
 
 static void star(int x, int y, unsigned c) {
   px_box(x-1,y,3,1,c);
@@ -121,9 +123,13 @@ static void background(void) {
 }
 
 void px_sky(void) {
+#ifdef XOS_FIXTURE_UNCACHED_SKY
+  background();
+#else
   if (!ready) {
     background();
     memcpy(sky,canvas,sizeof sky);
     ready = 1;
   } else memcpy(canvas,sky,sizeof sky);
+#endif
 }

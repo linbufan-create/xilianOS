@@ -2,7 +2,7 @@
 param([string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-& "$PSScriptRoot/build.ps1" -Hardware $Hardware -Pack -ShellOnly
+& "$PSScriptRoot/build.ps1" -Hardware $Hardware -Pack -ShellOnly -FitProm
 Push-Location $root
 try {
   & wsl -d Ubuntu --exec python3 scripts/flash_pack.py

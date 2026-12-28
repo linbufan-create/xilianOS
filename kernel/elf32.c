@@ -31,7 +31,6 @@ static int file_mapping(const struct proghdr *ph, unsigned n, const struct progh
   return 0;
 }
 
-#ifdef XOS_PC
 // A static libc finds the template via AT_PHDR and creates its own TLS block.
 // Only initialized bytes need a mapping. LLD may put pure .tbss in a gap.
 static int static_tls(const struct proghdr *ph, unsigned n, const struct proghdr *t,
@@ -46,7 +45,6 @@ static int static_tls(const struct proghdr *ph, unsigned n, const struct proghdr
     if (ph[i].type == PT_PHDR && ph[i].vaddr != phdr) return 0;
   return !t->filesz || file_mapping(ph, n, t);
 }
-#endif
 
 // LLD emits PT_DYNAMIC even for -pie --no-dynamic-linker with no relocations.
 // Accept only inert metadata. Never follow a guest pointer or invoke a linker.
@@ -79,7 +77,11 @@ static int static_pie(const uint8_t *image, const struct proghdr *ph, unsigned n
 }
 
 const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
-                          struct elf32_info *info, int require_phdr) {
+                          struct elf32_info *info, int mode) {
+  int require_phdr = mode != ELF32_NATIVE;
+#ifdef XOS_PC
+  if (mode == ELF32_LINUX) mode = ELF32_LINUX_TLS;
+#endif
   struct elfhdr h;
   struct proghdr ph[MAX_PHDRS];
   uint32_t phdr = 0;
@@ -111,9 +113,7 @@ const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
   uint32_t next = APP_BASE - bias;
   ceiling -= bias;
   const struct proghdr *dynamic = NULL;
-#ifdef XOS_PC
   const struct proghdr *tls = NULL;
-#endif
   int executable_entry = 0;
   for (unsigned i = 0; i < h.phnum; ++i) {
     const struct proghdr *p = &ph[i];
@@ -121,12 +121,10 @@ const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
       dynamic = p;
       continue;
     }
-#ifdef XOS_PC
-    if (require_phdr && h.type == ET_EXEC && p->type == PT_TLS && !tls) {
+    if (mode == ELF32_LINUX_TLS && h.type == ET_EXEC && p->type == PT_TLS && !tls) {
       tls = p;
       continue;
     }
-#endif
     if (p->type == PT_DYNAMIC || p->type == PT_INTERP || p->type == PT_TLS)
       return "Dynamic linking and TLS are unsupported";
     if (p->type != ELF_PROG_LOAD) continue;
@@ -150,10 +148,8 @@ const char *elf32_prepare(const uint8_t *image, uint32_t size, uint8_t *arena,
   if (require_phdr && !phdr) return "Linux requires mapped ELF program headers";
   if (dynamic && !static_pie(image, ph, h.phnum, dynamic))
     return "Invalid or unsupported PIE dynamic table";
-#ifdef XOS_PC
   if (tls && !static_tls(ph, h.phnum, tls, size, ceiling, phdr))
     return "Invalid static TLS template";
-#endif
 
   for (unsigned i = 0; i < h.phnum; ++i) {
     const struct proghdr *p = &ph[i];

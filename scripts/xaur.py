@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Inspect AUR metadata or cross-build a reviewed i386 port on the host."""
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -13,21 +14,47 @@ from urllib.request import urlopen
 
 import makepkg_xos as xos
 
-REVISION = "5ebfec0b8e0923aa40f058d64bb7d2c49f428221"
-SOURCE = "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
-ARCHIVE = "hello-2.12.3.tar.gz"
-# Review all inputs independently. The original AUR recipe offers only MD5.
-DIGESTS = {
-    ".SRCINFO": "ab9b7eb8d483828fcdd91be6613c1f3db19a707bc27abe93d11a23046678f48c",
-    "PKGBUILD": "819348ce23d7b75aefa80ada610a29abdc9ba07e4ff0288ea74f0e0281f8ac0c",
-    ARCHIVE: "0d5f60154382fee10b114a1c34e785d8b1f492073ae2d3a6f7b147687b366aa0",
-    "hello.c": "c1cc8989d3fc7b3cc97fca71278b1097b035b755607ea7629753d7a57f107252",
-    "COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+@dataclass(frozen=True)
+class Port:
+    recipe: xos.Recipe
+    revision: str
+    source: str
+    download: str
+    arch: str
+    members: tuple[str, str]
+    digests: dict[str, str]
+
+    @property
+    def archive(self):
+        return self.source.rsplit("/", 1)[-1]
+
+
+# The AUR entries use MD5 and SHA1 respectively. Pin each input separately.
+GNU = "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
+PORTS = {
+    "hello": Port(xos.HELLO, "5ebfec0b8e0923aa40f058d64bb7d2c49f428221",
+                  GNU, GNU, "i686", ("src/hello.c", "COPYING"), {
+        ".SRCINFO": "ab9b7eb8d483828fcdd91be6613c1f3db19a707bc27abe93d11a23046678f48c",
+        "PKGBUILD": "819348ce23d7b75aefa80ada610a29abdc9ba07e4ff0288ea74f0e0281f8ac0c",
+        "hello-2.12.3.tar.gz": "0d5f60154382fee10b114a1c34e785d8b1f492073ae2d3a6f7b147687b366aa0",
+        "hello.c": "c1cc8989d3fc7b3cc97fca71278b1097b035b755607ea7629753d7a57f107252",
+        "COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    }),
+    "xdump": Port(xos.XDUMP, "728bf2d56679d862e8b227433e201f04e53c9c60",
+                  "https://github.com/xfgusta/xdump/archive/v1.0.0/xdump-1.0.0.tar.gz",
+                  "https://codeload.github.com/xfgusta/xdump/tar.gz/refs/tags/v1.0.0",
+                  "x86_64", ("xdump.c", "LICENSE"), {
+        ".SRCINFO": "fbaae74e0e35cc6e6b31bf3b56e4256c9264c5607d8fc591d9edea607aa036fa",
+        "PKGBUILD": "68cdb29f068838c45fa39135c66ecc3c8c144f2c3e40bb485f7e7162d0885666",
+        "xdump-1.0.0.tar.gz": "241a4b40a0d94d29f5c68258d16ee0ec2003cb0abb1a0f733bb7060c91e0b7bc",
+        "xdump.c": "93106c3b4b7bb4f0608bd3308621eca30d8ab7c4c7883b23f54d3c7fe0309253",
+        "LICENSE": "a26531ee3ee8f9e12415618e04293813c4f248e4f8bc759c6ae0fb89ec3560a8",
+    }),
 }
 
 
-def verify(name, data):
-    if sha256(data).hexdigest() != DIGESTS[name]:
+def verify(port, name, data):
+    if sha256(data).hexdigest() != port.digests[name]:
         raise ValueError(f"Unexpected {name} SHA256; review the upstream change before building")
     return data
 
@@ -75,38 +102,56 @@ def report(name, rev, files):
     result = {key: fields[key] for key in ("pkgbase", "pkgname", "pkgver", "pkgrel", "pkgdesc",
                                          "arch", "license", "depends", "makedepends") if key in fields}
     result["commit"] = rev
-    result["reviewed_port"] = (name == "hello" and rev == REVISION and all(
-        sha256(files[k]).hexdigest() == DIGESTS[k] for k in (".SRCINFO", "PKGBUILD")))
+    port = PORTS.get(name)
+    result["reviewed_port"] = (port is not None and rev == port.revision and all(
+        sha256(files[k]).hexdigest() == port.digests[k] for k in (".SRCINFO", "PKGBUILD")))
     print(json.dumps(result, ensure_ascii=True, indent=2), flush=True)
     return result["reviewed_port"]
 
 
-def prepare(cache, offline):
+MAX_ARCHIVE = 2 * 1024 * 1024
+
+
+def cached(path, limit):
+    if path.resolve() != path or not path.is_file() or path.stat().st_size > limit:
+        raise ValueError(f"Expected a bounded regular cache file: {path}")
+    with path.open("rb") as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"Oversized cache file: {path}")
+    return data
+
+
+def prepare(port, cache, offline):
+    name = port.recipe.name
+    archive = port.archive
+    version, release = port.recipe.version.rsplit("-", 1)
     if offline:
-        files = {k: (cache / k).read_bytes() for k in (".SRCINFO", "PKGBUILD", ARCHIVE)}
-        rev = (cache / "commit").read_text(encoding="ascii").strip()
+        files = {k: cached(cache / k, 262144) for k in (".SRCINFO", "PKGBUILD")}
+        files[archive] = cached(cache / archive, MAX_ARCHIVE)
+        rev = cached(cache / "commit", 64).decode("ascii").strip()
     else:
         with tempfile.TemporaryDirectory(dir=xos.BUILD, prefix="obj_aur_") as directory:
-            rev, files = inspect("hello", Path(directory))
-    if not report("hello", rev, files):
-        raise ValueError("Unreviewed AUR hello revision or recipe")
-    fields = metadata("hello", files[".SRCINFO"])
-    if (fields["source"] != [SOURCE] or fields["pkgname"] != ["hello"] or
-            fields["pkgver"] != ["2.12.3"] or fields["pkgrel"] != ["1"] or
-            fields["pkgdesc"] != [xos.HELLO.description] or "i686" not in fields["arch"]):
+            rev, files = inspect(name, Path(directory))
+    if not report(name, rev, files):
+        raise ValueError(f"Unreviewed AUR {name} revision or recipe")
+    fields = metadata(name, files[".SRCINFO"])
+    if (fields["source"] != [port.source] or fields["pkgname"] != [name] or
+            fields["pkgver"] != [version] or fields["pkgrel"] != [release] or
+            fields["pkgdesc"] != [port.recipe.description] or port.arch not in fields["arch"]):
         raise ValueError("AUR metadata and local recipe disagree")
     if not offline:
-        with urlopen(SOURCE, timeout=60) as download:
+        with urlopen(port.download, timeout=60) as download:
             if not download.geturl().startswith("https://"):
                 raise ValueError("Expected an HTTPS download")
-            files[ARCHIVE] = download.read(2 * 1024 * 1024)
-    with tarfile.open(fileobj=BytesIO(verify(ARCHIVE, files[ARCHIVE])), mode="r:gz") as tar:
-        for filename in ("src/hello.c", "COPYING"):
-            item = tar.getmember("hello-2.12.3/" + filename)
+            files[archive] = download.read(MAX_ARCHIVE + 1)
+    with tarfile.open(fileobj=BytesIO(verify(port, archive, files[archive])), mode="r:gz") as tar:
+        for filename in port.members:
+            item = tar.getmember(f"{name}-{version}/{filename}")
             if not item.isreg():
-                raise ValueError("Expected regular GNU source files")
+                raise ValueError("Expected regular upstream source files")
             key = Path(filename).name
-            files[key] = verify(key, tar.extractfile(item).read())
+            files[key] = verify(port, key, tar.extractfile(item).read())
     cache.mkdir(parents=True, exist_ok=True)
     files["commit"] = (rev + "\n").encode("ascii")
     for key, data in files.items():
@@ -114,26 +159,25 @@ def prepare(cache, offline):
         if target.resolve() != target:
             raise ValueError("Redirected AUR cache entry")
         if target.exists():
-            if target.read_bytes() != data:
+            if cached(target, len(data)) != data:
                 raise ValueError(f"Cache conflict in {target}")
         else:
             with target.open("xb") as handle:
                 handle.write(data)
-    print("Verified GNU Hello", DIGESTS[ARCHIVE], flush=True)
-    return cache / "hello.c"
+    print("Verified", name, port.digests[archive], flush=True)
+    return cache / (name + ".c")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     op = parser.add_mutually_exclusive_group(required=True)
     op.add_argument("-Si", dest="info", metavar="BASE", help="show AUR metadata, never build")
-    op.add_argument("-S", dest="build", choices=["hello"], help="build locally without installing")
+    op.add_argument("-S", dest="build", choices=PORTS, help="build locally without installing")
     parser.add_argument("--offline", action="store_true", help="reuse pinned metadata and source")
     parser.add_argument("--fetch-only", action="store_true", help="verify and cache without compiling")
     parser.add_argument("--msys", type=Path, default=Path("C:/msys64"))
     args = parser.parse_args()
-    cache = xos.BUILD / "aur" / REVISION
-    if cache.resolve() != cache:
+    if xos.BUILD.resolve() != xos.BUILD:
         parser.error("build directory must not be redirected")
     xos.BUILD.mkdir(exist_ok=True)
     if args.info is not None:
@@ -142,9 +186,13 @@ def main():
         with tempfile.TemporaryDirectory(dir=xos.BUILD, prefix="obj_aur_") as directory:
             report(args.info, *inspect(args.info, Path(directory)))
         return
-    source = prepare(cache, args.offline)
+    port = PORTS[args.build]
+    cache = xos.BUILD / "aur" / port.revision
+    if cache.resolve() != cache:
+        parser.error("cache directory must not be redirected")
+    source = prepare(port, cache, args.offline)
     if not args.fetch_only:
-        xos.build(xos.HELLO, args.msys, source)
+        xos.build(port.recipe, args.msys, source)
 
 
 if __name__ == "__main__":

@@ -7,9 +7,7 @@
 #include "syscall.h"
 #include "elf32.h"
 #include "linux_stack.h"
-#ifdef XOS_PC
 #include "linux_tls.h"
-#endif
 #include "fs.h"
 #include "../apps/xos.h"
 
@@ -288,7 +286,11 @@ int run_app(char *args, int linux_abi, const char *executable) {
     if (!fs_read_image(executable ? executable : argv[0], &image, &size)) return 0;
   }
   struct elf32_info info;
-  const char *error = elf32_prepare(image, size, (uint8_t *)APP_BASE, &info, linux_abi);
+  int mode = linux_abi ? ELF32_LINUX : ELF32_NATIVE;
+#ifndef XOS_PC
+  if (linux_abi && compact_tls_available()) mode = ELF32_LINUX_TLS;
+#endif
+  const char *error = elf32_prepare(image, size, (uint8_t *)APP_BASE, &info, mode);
   if (error) {
     con_puts(error);
     con_puts("\r\n");
@@ -307,9 +309,7 @@ int run_app(char *args, int linux_abi, const char *executable) {
   syscall_begin(info.end, linux_abi);
   idt_begin(int80_entry, probe);
   int status = app_enter(info.entry, argc, argv, &api, sp);
-#ifdef XOS_PC
   linux_tls_reset();
-#endif
   idt_end();
   fs_cleanup();
   console_resume();

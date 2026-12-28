@@ -86,7 +86,7 @@ port, pauses between packets, stages pacman, installs both programs,
 checks their records, runs them from RAMFS and removes the package.
 There is no `-kernel` shortcut or connection to a physical serial port.
 
-Add `--aur` to include the [GNU Hello port](aur.md) after building it
+Add `--aur` to include [GNU Hello and xdump](aur.md) after building both
 on the host. This option includes the package tests. The default PC test
 also exercises the [static PIE](uart_elf.md#static-pie) probe and runs
 the [device probe](../tests/linux_devices.c). It runs
@@ -119,8 +119,10 @@ its alignment is a power of two up to 4096, and its initialized bytes
 must match a file-backed PT_LOAD. Musl finds the template via AT_PHDR
 and sets up its own thread pointer. This does not provide pthreads,
 process isolation, shared libraries or a dynamic interpreter.
-The compact FPGA CPU lacks these segment descriptors. Do not send the
-PC TLS or musl probes to the board.
+The optional [compact GS profile](uart_elf.md#compact-static-tls) implements
+one slot and a smaller instruction set. Keep the PC-specific probes on PC.
+Use `--gs-tls` with the QEMU test to run the separate `GS.ELF` and
+`MUSLMIN.ELF` twice each after following the compact build instructions.
 
 ## Memory and entry point
 

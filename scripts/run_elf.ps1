@@ -7,7 +7,8 @@ param(
   [Parameter(Mandatory)][string]$Port,
   [Parameter(Mandatory)][string]$File,
   [string]$Arguments = '',
-  [ValidateRange(1,3600)][int]$TimeoutSeconds = 120
+  [ValidateRange(1,3600)][int]$TimeoutSeconds = 120,
+  [switch]$GsTls
 )
 $ErrorActionPreference = 'Stop'
 
@@ -86,13 +87,13 @@ $executable = $false
 for ($i = 0; $i -lt $phnum; ++$i) {
   $ph = $phoff + 32 * $i
   $type = [BitConverter]::ToUInt32($elf,$ph)
-  if ($type -in @(3,7) -or ($type -eq 2 -and $kind -eq 2)) {
+  if ($type -eq 3 -or ($type -eq 7 -and !$GsTls) -or ($type -eq 2 -and $kind -eq 2)) {
     throw 'Dynamic linking and TLS are unsupported.'
   }
   if ($type -eq 1 -and ($elf[$ph + 24] -band 1)) { $executable = $true }
 }
 if (!$executable) { throw 'ELF has no executable PT_LOAD segment.' }
-if ($kind -eq 3) {
+if ($kind -eq 3 -or $GsTls) {
   # Check the exact bytes being transmitted. The shared loader validates
   # the load bias, staging overlap and allowed PT_DYNAMIC tags before UART.
   $dir = Join-Path $PSScriptRoot ('../build/obj_pie_' + [guid]::NewGuid().ToString('N'))
@@ -100,8 +101,10 @@ if ($kind -eq 3) {
   $copy = Join-Path $dir 'guest.elf'
   try {
     [IO.File]::WriteAllBytes($copy, $elf)
-    $report = & python -B "$PSScriptRoot/check_elf.py" $copy
-    if ($LASTEXITCODE) { throw "Unsupported static PIE: $report" }
+    $profile = @()
+    if ($GsTls) { $profile += '--gs-tls' }
+    $report = & python -B "$PSScriptRoot/check_elf.py" @profile $copy
+    if ($LASTEXITCODE) { throw "Unsupported ELF layout: $report" }
   } finally {
     if (Test-Path -LiteralPath $copy) { Remove-Item -LiteralPath $copy }
     Remove-Item -LiteralPath $dir

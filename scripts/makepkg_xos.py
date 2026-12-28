@@ -46,6 +46,11 @@ HELLO = Recipe(
     ("scripts/build_hello.ps1", "ports/aur/hello", "ports/pacman/entry.s",
      "ports/pacman/getopt.c", "ports/pacman/include/getopt.h", "libc",
      "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
+XDUMP = Recipe(
+    "xdump", "1.0.0-1", "Display file contents in hexadecimal and ASCII", ("xdump",),
+    ("scripts/build_xdump.ps1", "ports/aur/xdump", "ports/pacman/entry.s",
+     "ports/pacman/getopt.c", "ports/pacman/posix.c", "ports/pacman/strings.c",
+     "ports/pacman/include", "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
 PACKAGES = {r.name: r for r in (VERCMP, TEXT)}
 
 
@@ -73,9 +78,14 @@ def makepkg(work, msys, recipe, archive):
     print("XilianOS Git", commit, "port SHA256", digest, flush=True)
     # All jobs share the invocation-local MSYS2 configuration.
     for path in (RECIPES / recipe.name / "PKGBUILD", RECIPES / "vercmp/makepkg.conf"):
-        (work / path.name).write_text(path.read_text(encoding="ascii"), encoding="ascii", newline="\n")
+        rel = path.relative_to(ROOT).as_posix()
+        pinned = subprocess.check_output([*git, "cat-file", "blob", f"{commit}:{rel}"])
+        pinned = pinned.replace(b"\r\n", b"\n")
+        if path.resolve() != path or path.read_bytes().replace(b"\r\n", b"\n") != pinned:
+            raise ValueError(f"Uncommitted makepkg input in {rel}")
+        (work / path.name).write_bytes(pinned)
     if archive is not None:
-        shutil.copyfile(archive, work / ("hello.c" if recipe == HELLO else prepare_pacman.ARCHIVE))
+        shutil.copyfile(archive, work / (prepare_pacman.ARCHIVE if recipe == VERCMP else recipe.name + ".c"))
     epoch = subprocess.check_output([*git, "show", "-s", "--format=%ct", commit], text=True).strip()
     env = dict(os.environ, XOS_PORT_SHA256=digest, SOURCE_DATE_EPOCH=epoch,
                MSYSTEM="MSYS", LC_ALL="C")

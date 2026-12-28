@@ -204,7 +204,14 @@ static void test_tls_template(void) {
   assert(elf32_load(image, sizeof image, arena, &entry, &end));
   assert(!entry && arena[0] == 0xa5 && arena[4096] == 0xa5);
 #ifdef XOS_PC
-  assert(!elf32_prepare(image, sizeof image, arena, &info, 1));
+  const int mode = ELF32_LINUX;
+#else
+  assert(elf32_prepare(image, sizeof image, arena, &info, ELF32_LINUX));
+  assert(!info.entry && arena[0] == 0xa5 && arena[4096] == 0xa5);
+  puts("XILIANOS ELF32 TN20 TLS REFUSAL PASS");
+  const int mode = ELF32_LINUX_TLS;
+#endif
+  assert(!elf32_prepare(image, sizeof image, arena, &info, mode));
   assert(info.phdr == APP_BASE + 52 && info.phnum == 4 && info.end == APP_BASE + 4104);
   assert(!memcmp(arena + 4096, original + 4096, 4) && arena[4104] == 0xa5);
   const uint32_t errors[][2] = {
@@ -217,27 +224,26 @@ static void test_tls_template(void) {
     uint32_t off = errors[i][0], saved;
     memcpy(&saved, image + off, sizeof saved);
     word(off, errors[i][1]);
-    assert(elf32_prepare(image, sizeof image, arena, &info, 1));
+    assert(elf32_prepare(image, sizeof image, arena, &info, mode));
     assert(!info.entry && arena[0] == 0xa5 && arena[4096] == 0xa5);
     word(off, saved);
   }
   // No .tdata: the runtime allocates and clears .tbss in its own block.
   word(132, 0);
   word(124, APP_BASE - 4);
-  assert(elf32_prepare(image, sizeof image, arena, &info, 1));
+  assert(elf32_prepare(image, sizeof image, arena, &info, mode));
   word(124, APP_LIMIT - 8);
-  assert(elf32_prepare(image, sizeof image, arena, &info, 1));
+  assert(elf32_prepare(image, sizeof image, arena, &info, mode));
   word(124, APP_BASE + 2048);
   word(120, sizeof image + 4);
-  assert(elf32_prepare(image, sizeof image, arena, &info, 1));
+  assert(elf32_prepare(image, sizeof image, arena, &info, mode));
   word(120, 4096);
-  assert(!elf32_prepare(image, sizeof image, arena, &info, 1));
+  assert(!elf32_prepare(image, sizeof image, arena, &info, mode));
   assert(info.entry == APP_BASE + 192 && arena[2048] == 0xa5);
+#ifdef XOS_PC
   puts("XILIANOS ELF32 PC STATIC TLS HOST PASS");
 #else
-  assert(elf32_prepare(image, sizeof image, arena, &info, 1));
-  assert(!info.entry && arena[0] == 0xa5 && arena[4096] == 0xa5);
-  puts("XILIANOS ELF32 TN20 TLS REFUSAL PASS");
+  puts("XILIANOS ELF32 COMPACT STATIC TLS HOST PASS");
 #endif
 }
 

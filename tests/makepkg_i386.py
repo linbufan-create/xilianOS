@@ -9,11 +9,16 @@ import tarfile
 BUILD = Path(__file__).resolve().parents[1] / "build"
 # Independent expectations for makepkg ports and one locally packed size probe.
 RECIPES = {
+    "xdump": ("1.0.0-1", "Display file contents in hexadecimal and ASCII", ("xdump",)),
     "hello": ("2.12.3-1", "Prints Hello World and more", ("hello",)),
     "pmclient": ("3.5.4-1", "Secondary pacman for payload tests", ("pmclient",)),
     "vercmp": ("3.5.4-1", "Compare two package versions with libalpm", ("vercmp",)),
     "xostext": ("1.0-1", "Read regular files with cat and head", ("cat", "head")),
 }
+
+
+DUMP = ("00000000  5b 6f  70 74  |[opt|\r\n00000004  69 6f  6e 73  |ions|\r\n"
+        "00000008  5d 0a         |].|\r\n0000000a\r\nExit 0")
 
 
 def artifact(name):
@@ -27,7 +32,7 @@ def filename(program):
 
 
 def check_package(name):
-    version, _, programs = RECIPES[name]
+    version, description, programs = RECIPES[name]
     package = artifact(f"{name}-{version}-i386.pkg.tar")
     carrier = artifact(f"pm_{name}.elf")
     if carrier.count(package) != 1:
@@ -35,6 +40,12 @@ def check_package(name):
     with tarfile.open(fileobj=BytesIO(package), mode="r:") as tar:
         if tar.getnames() != [".PKGINFO", *("bin/" + p for p in programs)]:
             raise AssertionError("Unexpected board package contents")
+        meta = tar.getmember(".PKGINFO")
+        size = sum(tar.getmember("bin/" + p).size for p in programs)
+        expected = (f"pkgname = {name}\npkgver = {version}\narch = i386\nsize = {size}\n"
+                    f"pkgdesc = {description}\nlicense = GPL3\n").encode("ascii")
+        if not meta.isfile() or meta.size != len(expected) or tar.extractfile(meta).read() != expected:
+            raise AssertionError("Unexpected board package metadata")
         for program in programs:
             payload = artifact(filename(program))
             if program == "pmclient" and not 65536 < len(payload) <= 98304:
@@ -79,6 +90,8 @@ def run(kernel, name, carrier):
             (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
             (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
         ])
+    elif name == "xdump":
+        cases.append((f"linux {base}/bin/xdump -w 4 /ram/pm.conf", DUMP))
     elif name == "hello":
         tool = base + "/bin/hello"
         cases.extend([
@@ -122,6 +135,8 @@ def run(kernel, name, carrier):
     ])
     if name == "vercmp":
         cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
+    elif name == "xdump":
+        cases.append(("linux /ram/bin/xdump -w 4 /ram/pm.conf", DUMP))
     elif name == "hello":
         cases.append(("linux /ram/bin/hello -g XilianOS", "XilianOS\r\nExit 0"))
     elif name == "pmclient":

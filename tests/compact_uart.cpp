@@ -79,6 +79,7 @@ int main(int argc, char **argv) {
             if (sent == rx.size()) return fail("UART underflow");
             cpu.io_data_i = rx[sent++];
             break;
+          case 0xb0: cpu.io_data_i = 0xff; break;  // Legacy profile only.
           case 0x99: cpu.io_data_i = 0x80; break;
           case 0x9a: cpu.io_data_i = 1; break;
           case 0x90: case 0x3d0: cpu.io_data_i = 0xff; break;

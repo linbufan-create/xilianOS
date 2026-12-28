@@ -2,6 +2,7 @@
 // Check a regular file on stdin. No guest code is entered.
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -16,7 +17,10 @@ static int reject(const char *reason) {
   return 1;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  int profile = ELF32_LINUX;
+  if (argc == 2 && !strcmp(argv[1], "--gs-tls")) profile = ELF32_LINUX_TLS;
+  else if (argc != 1) return reject("Unknown ELF profile");
 #ifdef _WIN32
   if (_setmode(_fileno(stdin), _O_BINARY) == -1) return reject("Cannot set binary mode");
 #endif
@@ -38,7 +42,7 @@ int main(void) {
   // The UART sender also restricts EI_OSABI to System V or Linux.
   if (image[7] != 0 && image[7] != 3) return reject("Unsupported ELF OSABI (expected 0 or 3)");
   struct elf32_info info;
-  const char *error = elf32_prepare(image, size, arena, &info, 1);
+  const char *error = elf32_prepare(image, size, arena, &info, profile);
   if (error) return reject(error);
   const char *args[] = {":uart"};
   uint32_t esp = linux_stack(page, &info, 1, args, NULL);

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Attach to an idle, already staged session. Use only this run's private root.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
-      [ValidateSet('vercmp','xostext','hello','pmclient')][string]$Package = 'vercmp')
+      [ValidateSet('vercmp','xostext','hello','xdump','pmclient')][string]$Package = 'vercmp')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pm = "$root/build/pacman.elf"
@@ -15,8 +15,12 @@ if ($Package -ceq 'vercmp') {
   $label = 'vercmp 3.5.4-1'
   $listing = "vercmp $base/bin/vercmp"
   $integrity = 'vercmp: 1 total file, 0 altered files'
-} elseif ($Package -cin @('pmclient','hello')) {
-  $label = if ($Package -ceq 'hello') { 'hello 2.12.3-1' } else { 'pmclient 3.5.4-1' }
+} elseif ($Package -cin @('pmclient','hello','xdump')) {
+  $label = switch ($Package) {
+    'hello' { 'hello 2.12.3-1' }
+    'xdump' { 'xdump 1.0.0-1' }
+    'pmclient' { 'pmclient 3.5.4-1' }
+  }
   $listing = "$Package $base/bin/$Package"
   $integrity = "${Package}: 1 total file, 0 altered files"
 } else {
@@ -79,6 +83,10 @@ try {
     Test-XosShell "linux $base/bin/vercmp 1:1.0-1 9.9-9" "1`nExit 0"
   } elseif ($Package -ceq 'pmclient') {
     Test-XosShell "linux $base/bin/pmclient -Q pacman" "pacman 3.5.4-1`nExit 0"
+  } elseif ($Package -ceq 'xdump') {
+    $dump = "00000000  5b 6f  70 74  |[opt|`n00000004  69 6f  6e 73  |ions|`n" +
+            "00000008  5d 0a         |].|`n0000000a`nExit 0"
+    Test-XosShell "linux $base/bin/xdump -w 4 /ram/pm.conf" $dump
   } elseif ($Package -ceq 'hello') {
     Test-XosShell "linux $base/bin/hello" "Hello, world!`nExit 0"
     Test-XosShell "linux $base/bin/hello -t" "hello, world`nExit 0"

@@ -52,11 +52,13 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-For a [reviewed AUR source port](docs/aur.md), run
-`python -B scripts/xaur.py -S hello`. The host checks the AUR revision,
-builds the original GNU Hello source with an i386 runtime and produces
-an archive for the guest pacman. `-Si BASE` reads metadata for other
-package bases. There is no on-board AUR helper or general PKGBUILD runner.
+The [AUR source adapter](docs/aur.md) builds GNU Hello and xdump.
+Use `python -B scripts/xaur.py -S xdump` or `-S hello` on the host.
+It checks the AUR revision and upstream release, then builds a static
+i386 package with a local recipe. After installing xdump with pacman,
+`linux /ram/bin/xdump -w 4 /ram/pm.conf` displays hex and ASCII.
+`-Si BASE` reads other package metadata. There is no on-board AUR helper
+or general PKGBUILD runner.
 
 Build the [xostext package](docs/pacman.md#build-cat-and-head) with
 `python -B scripts/makepkg_xos.py xostext`. The same adapter checks both
@@ -532,7 +534,8 @@ readelf -h -l build/MYAPP.ELF
   and a file-backed executable entry before copying any segment. It clears BSS
   on each launch. The Linux entry also accepts [relocation-free static
   PIE](docs/uart_elf.md#static-pie). [Static TLS](docs/grub_pc.md#static-musl)
-  is limited to PC ET_EXEC. Neither target loads an interpreter.
+  works with Linux ET_EXEC on PC and on the [optional compact GS
+  profile](docs/uart_elf.md#compact-static-tls). Neither target loads an interpreter.
 - The kernel ends before 0x40000. Files up to 128 KiB stage at 0x40000..0x5ffff.
   Larger files temporarily occupy the high end of the application region.
   All loaded segments and BSS must fit below the staged file. The application
@@ -631,7 +634,8 @@ Use a little-endian i386 static ET_EXEC or a supported static PIE.
 After applying any fixed load bias, PT_LOAD segments must fit
 `[0x100000, 0x780000)` and one must include the entire file-backed program
 header table. There is no address remapping, dynamic linker or process
-isolation. The compact core has no TLS segments. Linux mode uses six INT 80h argument registers and
+isolation. The default compact build rejects PT_TLS. The GS-enabled build
+offers one thread pointer. Linux mode uses six INT 80h argument registers and
 raw negative errno returns, with raw brk semantics. Unsupported calls
 return -ENOSYS. Native file records and
 signed exit values remain available through `run`.
@@ -980,8 +984,9 @@ Press 1 for TUI, 2 for GUI or 3 for the shell. Replace COM4 with your port.
 
 ## Embedded Flash boot
 
-This build uses `-ShellOnly` to fit the compressed kernel in the FPGA
-configuration. The C2 console and framebuffer work without an SD boot file.
+This build uses `-ShellOnly -FitProm` to fit the compressed kernel in the FPGA
+configuration. It removes unreferenced kernel sections and omits symbols
+from embedded applications except the byte-matched ABI probe. The C2 console and framebuffer work without an SD boot file.
 Use the separate SPI or UART build for the desktop. The build
 commands only produce files. Programming external Flash replaces the startup
 configuration. Test the same bitstream in SRAM first and retain a verified
@@ -993,8 +998,10 @@ pwsh -NoProfile -File tests/embedded.ps1
 pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -Video -SdWrite -BootImage ./build/embedded.bin
 ```
 
-Use the [video-console hardware branch](https://github.com/linbufan-create/xilian32/tree/feat/video-console)
-with its wider pROM counter. The [build script](scripts/build_flash.ps1)
+Use the [matching hardware SDK](https://github.com/linbufan-create/xilian32/tree/feat/hd-scanout)
+with `-SplitSections` and the wider pROM counter. After building,
+`python -B tests/compact_uart.py --embedded` checks decompression, CRC,
+handoff and Linux ABI probes on the compact RTL without touching Flash. The [build script](scripts/build_flash.ps1)
 uses Python 3 and liblz4 in WSL Ubuntu to compress XOS1 into a single
 [LZ4 block](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md).
 The ROM verifies the XL33 payload, then the [bootstrap](boot/embedded.c)

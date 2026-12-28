@@ -194,8 +194,8 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None):
             return value
         if video is not None and 0x3d0 <= port <= 0x3df and size == 1:
             return video.read(port)
-        # COM1, INT 80h and LIDT present. No SD or default video device.
-        return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0x3d0: 255, 0x90: 255}[port]
+        # COM1, INT 80h and LIDT present. No GS extension, SD or default video.
+        return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0xb0: 255, 0x3d0: 255, 0x90: 255}[port]
 
     def write_port(cpu, port, size, value, _):
         if video is not None and 0x3d0 <= port <= 0x3df and size == 1:

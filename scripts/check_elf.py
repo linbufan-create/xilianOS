@@ -24,7 +24,7 @@ def build_checker(directory):
     return helper
 
 
-def check_file(helper, name):
+def check_file(helper, name, gs_tls=False):
     path = Path(name)
     # Refuse Windows device names before even attempting to stat a COM port.
     if os.name == "nt":
@@ -36,7 +36,7 @@ def check_file(helper, name):
     with path.open("rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             return False, "Expected a regular file"
-        result = subprocess.run([helper], cwd=helper.parent, stdin=source,
+        result = subprocess.run([helper] + (["--gs-tls"] if gs_tls else []), cwd=helper.parent, stdin=source,
                                 stdout=subprocess.PIPE, text=True, timeout=10)
     if result.returncode not in (0, 1) or not result.stdout.strip():
         return False, f"Checker failed with status {result.returncode}"
@@ -46,6 +46,7 @@ def check_file(helper, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", metavar="FILE", nargs="+")
+    parser.add_argument("--gs-tls", action="store_true", help="allow validated static TLS on GS_TLS hardware")
     args = parser.parse_args()
     print("Layout only. No guest execution or serial I/O. No instruction or syscall compatibility guarantee.")
     rejected = False
@@ -55,7 +56,7 @@ def main():
             helper = build_checker(Path(directory))
             for name in args.files:
                 try:
-                    ok, detail = check_file(helper, name)
+                    ok, detail = check_file(helper, name, args.gs_tls)
                 except (OSError, subprocess.SubprocessError) as exc:
                     ok, detail = False, str(exc)
                 print("OK" if ok else "REJECT", ascii(name), detail)

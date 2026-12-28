@@ -1,6 +1,6 @@
 # Build a statically linked XilianOS ELF32 app. No conversion to a flat binary.
 param([switch]$LinuxAbi, [switch]$Libc, [switch]$Int80, [string]$Source = "$PSScriptRoot/../apps/hello.c",
-      [string]$Output = "$PSScriptRoot/../build/HELLO.ELF", [switch]$Pie)
+      [string]$Output = "$PSScriptRoot/../build/HELLO.ELF", [switch]$Pie, [switch]$Strip)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if ($Pie) {
@@ -58,6 +58,7 @@ $layout = if ($Pie) {
 } else {
   @('-T',"$root/apps/app.ld")
 }
+if ($Strip) { $argsLd += '--strip-all' }
 & $linker @argsLd -m elf_i386 -static --gc-sections @layout -o "$dir/app.elf" "$dir/app.o" @extra
 if ($LASTEXITCODE) { throw 'Application link failed' }
 if ((Get-Item "$dir/app.elf").Length -gt 3145728) { throw 'ELF exceeds 3 MiB' }

@@ -86,8 +86,10 @@ introduce a relocation even with `-fPIE`. Use relative offsets instead.
 The same [loader](../kernel/elf32.c) validates filesystem and UART images.
 Use little-endian ELF32 ET_EXEC or the static PIE subset above, at most
 16 program headers, the complete program table in a PT_LOAD, and an entry backed by executable file bytes.
-Use the compact instruction subset. On the board, dynamic linking, TLS, high
-Linux link addresses and memory isolation are unavailable.
+Use the compact instruction subset. Dynamic linking, high Linux link
+addresses and memory isolation are unavailable. The default FPGA build
+rejects PT_TLS. See [compact static TLS](#compact-static-tls) for the
+optional Linux ET_EXEC profile.
 
 - Up to 128 KiB uses the original low staging area at 0x40000. RAMFS still
   starts at 0x60000 and ends at 0x100000.
@@ -119,7 +121,7 @@ python -B tests/compact_uart.py
 ```
 
 Use `--hardware PATH` or `--msys PATH` for a different checkout or toolchain.
-Add `--hello` after [building GNU Hello](aur.md) to execute that binary too.
+Add `--hello --xdump` after [building the AUR ports](aur.md) to exercise both.
 The [harness](../tests/compact_uart.cpp) runs the actual compact core, decoder,
 register file, ALU and iterative multiplier/divider. It starts with the kernel
 at 0x2000 and a reset line that sets ESP and performs the XL33 far jump.
@@ -130,6 +132,66 @@ including IDT delivery, program results, exit status and return to ROM.
 The harness substitutes RAM, UART registers and a minimal reset stub.
 It does not simulate the SDRAM controller, UART pins, complete boot ROM,
 video or SD card. It opens no physical serial port.
+
+## Embedded shell replay
+
+Build with `scripts/build_flash.ps1` and the matching Xilian-32 SDK.
+The C2 image uses a 50 KiB pROM budget including the decompressor.
+Only this profile opts into section garbage collection and strips
+embedded program symbols, keeping the ABI reference ELF intact. Run
+`pwsh -NoProfile -File tests/embedded.ps1` to check the block format,
+then `python -B tests/compact_uart.py --embedded`. This starts the
+actual `embedded.bin` at 0x2000, checks both boot messages and runs
+the IDT, ABI, file and memory probes after the kernel handoff.
+The shell-only profile has no UART ELF upload command.
+
+## Compact static TLS
+
+The matching Xilian-32 loader must be built with `-GsTls`. The kernel
+reads byte port 0xB0 and requires 0x67 before accepting one static PT_TLS
+in Linux ET_EXEC. The legacy profile returns -ENOSYS for syscall 243
+and 244. Native `run` and PIE never opt in. Use only reviewed guests.
+The layout checker cannot prove that a program uses supported instructions.
+
+The [compact implementation](../kernel/compact_tls.c) supports one
+`set_thread_area` / `get_thread_area` slot (entry 6, selector 0x33).
+It accepts a flat writable descriptor with flags 0x51, limit 0xfffff
+and a base below 8 MiB. The kernel clears the slot on guest exit.
+Guest code and kernel still share privileges and memory. There is no
+thread scheduler, dynamic linker or general GDT.
+
+Build the full kernel, PIE and device probes as above. The second
+program uses Zig's stock i386 musl startup, initialized and zero-filled
+thread-local variables, `write` and `_Exit`.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_gs.c -Output build/GS.ELF
+pwsh -NoProfile -File scripts/build_musl_min.ps1
+python -B scripts/check_elf.py --gs-tls build/MUSLMIN.ELF
+wsl -d Ubuntu --exec ./build/GS.ELF
+wsl -d Ubuntu --exec ./build/MUSLMIN.ELF
+python -B tests/compact_uart.py --legacy-tls
+python -B tests/compact_uart.py --gs-tls
+```
+
+The first RTL replay checks that the legacy CPU rejects the same static
+TLS executable. The second runs both programs twice. Expect `i386 GS OK`
+and `i386 musl TLS OK`, each followed by `Exit 0`. These runs use Verilator.
+To compare with a real GRUB boot under QEMU, see the [PC guide](grub_pc.md#static-musl).
+Only on matching hardware and kernel does `scripts/run_elf.ps1 -GsTls`
+make sense. It opts into the host layout check without changing the FPGA.
+The larger PC musl example uses additional instructions.
+
+During guest execution `readv` and `writev` reuse 8 KiB of idle low ELF
+staging for the iovec snapshot. The single guest cannot pass that range
+as a system call buffer. The snapshot prevents an earlier read from
+changing a later vector. Build and run the 1024-entry limit and alias tests
+with the full kernel and Unicorn.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_iov.c -Output build/IOV.ELF
+python -B tests/linux_iov.py
+```
 
 ## Reproduction
 

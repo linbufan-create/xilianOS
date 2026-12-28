@@ -8,9 +8,7 @@
 #include "path.h"
 #include "linux_fs.h"
 #include "linux_memory.h"
-#ifdef XOS_PC
 #include "linux_tls.h"
-#endif
 #include "tn20.h"
 #include "../apps/syscall.h"
 #include <string.h>
@@ -90,7 +88,13 @@ static int transfer(unsigned nr, unsigned fd, uint32_t buf, unsigned len) {
 struct iovec32 { uint32_t base, len; };
 static int vector_io(int write, unsigned fd, uint32_t addr, unsigned count) {
   // A read may overwrite later iovecs. Snapshot the table before doing I/O.
-  static struct iovec32 vec[1024];
+  // ELF staging and shell screen commands are idle while the single guest
+  // executes. Reuse that space to keep the compact kernel below FILE_BASE.
+  enum { MAX_IOV = 1024 };
+  _Static_assert(FILE_BASE % _Alignof(struct iovec32) == 0, "iovec alignment");
+  _Static_assert(MAX_IOV * sizeof(struct iovec32) <= ELF_STAGE_BYTES, "iovec staging");
+  _Static_assert(FILE_BASE + ELF_STAGE_BYTES <= APP_BASE, "guest buffers above staging");
+  struct iovec32 *vec = (struct iovec32 *)FILE_BASE;
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
   if (raw < 3) {
@@ -101,7 +105,7 @@ static int vector_io(int write, unsigned fd, uint32_t addr, unsigned count) {
       return -9;
     if (file->flags == XOS_O_DIRECTORY) return -21;
   }
-  if (count > sizeof vec / sizeof vec[0]) return -22;
+  if (count > MAX_IOV) return -22;
   if (!count) return 0;
   unsigned bytes = count * sizeof vec[0];
   if (!valid(addr, bytes)) return -14;
@@ -285,10 +289,8 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         if (a > 1) return -3;
         if (c) return -95;
         return get_limit(b, d, 1);
-#ifdef XOS_PC
       case 243: return linux_set_thread_area(heap_end, a);
       case 244: return linux_get_thread_area(heap_end, a);
-#endif
       case 91: return linux_munmap(heap_end, a, b);
       case 192: return linux_mmap2(heap_end, a, b, c, d, (int)e, f);
       case 180: case 181: // pread64/pwrite64 use ESI:low, EDI:high on i386.

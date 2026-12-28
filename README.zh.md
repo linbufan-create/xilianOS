@@ -31,7 +31,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-运行 `python -B scripts/xaur.py -S hello` 可以[从 AUR 配方指定的源码构建 GNU Hello](docs/aur.md)。电脑核对配方版本与源码，使用本地适配的构建脚本生成 i386 软件包，再交给 XilianOS 的 pacman 安装。`-Si BASE` 可以查询其他 AUR 包的元数据。当前仅适配了 `hello`，不执行外部 PKGBUILD。
+运行 `python -B scripts/xaur.py -S xdump` 或 `-S hello` 可从 [AUR 配方指定的源码](docs/aur.md)构建十六进制查看器 xdump 和 GNU Hello。电脑核对配方版本和源码，再用本地配方生成 i386 软件包。用 XilianOS 的 pacman 安装后，运行 `linux /ram/bin/xdump -w 4 /ram/pm.conf` 查看原始字节与 ASCII。`-Si BASE` 可查询其他包的元数据，不执行外部 PKGBUILD。
 
 在仓库根目录运行 `python -B scripts/makepkg_xos.py xostext` 可将 [cat 和 head](docs/pacman.md#build-cat-and-head) 打包。安装后，`linux /ram/bin/cat /ram/pm.conf` 会执行软件包里的程序。`linux /ram/bin/head -n 1 /ram/pm.conf` 只读取第一行。`cat` 这个 Shell 内置命令仍然保留。
 
@@ -305,7 +305,7 @@ readelf -h -l build/MYAPP.ELF
 ```
 
 - [ABI v1](apps/xos.h) 以 i386 cdecl 调用 ELF 入口，带有 argc、空终止的 argv 向量以及控制台 API。返回带符号的 int 以恢复 shell。[链接器脚本](apps/app.ld)使用 xos_main 作为入口。使用紧凑核心的指令子集。仅 ELF 机器类型不能保证 CPU 兼容性。
-- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 3 MiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。Linux 入口还接受[无需重定位的静态 PIE](docs/uart_elf.md#static-pie)。只有 PC 版的 ET_EXEC 可使用[静态 TLS 模板](docs/grub_pc.md#static-musl)。两个平台均不加载动态解释器。
+- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 3 MiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。Linux 入口还接受[无需重定位的静态 PIE](docs/uart_elf.md#static-pie)。[PC 版](docs/grub_pc.md#static-musl)和[启用 GS 扩展的紧凑核](docs/uart_elf.md#compact-static-tls)可为 Linux ET_EXEC 加载静态 TLS 模板。两个平台均不加载动态解释器。
 - 内核在 0x40000 之前结束。不超过 128 KiB 的文件暂存在 0x40000..0x5ffff。更大的文件临时放在应用区高端，加载段和 BSS 必须全部位于暂存文件下方。应用区域是 [0x100000, 0x780000)，原生 `run` 的堆栈从 0x7eff00 向下增长。接下来的 256 字节保存原生 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。打开 FAT 文件后，按 ELF 大小向上取整，每 512 字节最多分配两次扇区读取。
 - 实现使用 [xv6 格式定义](third_party/xv6/README.md)。参考资料包括 [ELF 程序头规范](https://gabi.xinuos.com/elf/07-pheader.html)和 [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c)。
 
@@ -360,7 +360,7 @@ linux /sd/ABI.ELF alpha "two words"
 
 [初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。包含程序名在内最多 8 个参数。环境固定为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
 
-程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接或进程隔离。板载紧凑核缺少 TLS 段支持。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接或进程隔离。默认紧凑核拒绝 PT_TLS。可选 `-GsTls` 配置为单任务提供一个 GS 基址，使用 `set_thread_area` 和 `get_thread_area` 管理。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
 
 ### Linux i386 内存、向量 I/O 与进程信息
 
@@ -561,7 +561,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 
 ## 内置内核的 Flash 启动
 
-此构建自动使用 `-ShellOnly`，把 C2 显示控制器、启动程序和压缩内核一起放入 FPGA 配置。保留控制台和帧缓冲功能，使用昔涟桌面请选独立 SPI 内核或串口加载版。上电直接启动内置系统，无需从串口上传，也不依赖 SD 上的启动文件。以下命令只构建文件。写外部 Flash 会替换启动配置，应先保留已核验的旧配置，再用 SRAM 测试同一份新位流。
+此构建自动使用 `-ShellOnly -FitProm`，把 C2 显示控制器、启动程序和压缩内核一起放入 FPGA 配置。链接时移除未引用的内核段，并去掉内嵌程序的符号表，保留用于逐字节比对的 ABI.ELF。保留控制台和帧缓冲功能，使用昔涟桌面请选独立 SPI 内核或串口加载版。上电直接启动内置系统，无需从串口上传，也不依赖 SD 上的启动文件。以下命令只构建文件。写外部 Flash 会替换启动配置，应先保留已核验的旧配置，再用 SRAM 测试同一份新位流。
 
 ```powershell
 pwsh -NoProfile -File scripts/build_flash.ps1
@@ -569,7 +569,7 @@ pwsh -NoProfile -File tests/embedded.ps1
 pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -Video -SdWrite -BootImage ./build/embedded.bin
 ```
 
-需要带扩展 pROM 计数器的[硬件分支](https://github.com/linbufan-create/xilian32/tree/feat/video-console)。[构建脚本](scripts/build_flash.ps1)使用 WSL Ubuntu 中的 Python 3 和 liblz4 将 XOS1 压成单个 [LZ4 块](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md)。ROM 校验 XL33 后，[引导程序](boot/embedded.c)将内核解压到 SDRAM 的 0x40000，验证长度、地址及 CRC32，再由 0x80000 的交接代码复制到 0x2000 执行。校验失败则返回串口加载器。C2 配置下压缩内核与引导程序合计最多 50 KiB，每次构建均应核查资源和时序。
+需要支持 `-SplitSections` 和扩展 pROM 计数器的[硬件分支](https://github.com/linbufan-create/xilian32/tree/feat/hd-scanout)。构建后可运行 `python -B tests/compact_uart.py --embedded`，在紧凑核 RTL 中验证解压、CRC、内核交接和 Linux ABI，无需写入 Flash。[构建脚本](scripts/build_flash.ps1)使用 WSL Ubuntu 中的 Python 3 和 liblz4 将 XOS1 压成单个 [LZ4 块](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md)。ROM 校验 XL33 后，[引导程序](boot/embedded.c)将内核解压到 SDRAM 的 0x40000，验证长度、地址及 CRC32，再由 0x80000 的交接代码复制到 0x2000 执行。校验失败则返回串口加载器。C2 配置下压缩内核与引导程序合计最多 50 KiB，每次构建均应核查资源和时序。
 
 - `halt` 返回 XL32 READY。重新加载 FPGA 配置或断电重启即可再次启动 Flash 内的系统。
 - `sdboot` 从卡上读取受信任的 /XOSBOOT.BIN。加载成功会替换当前会话和 RAMFS，文件无效则留在原 Shell。此命令不改写 SD 文件或 Flash。

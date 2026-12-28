@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Offline tests for the reviewed GNU Hello source cache and AUR metadata reader."""
+"""Offline tests for the reviewed source caches and AUR metadata reader."""
 import contextlib
 from io import StringIO
 from pathlib import Path
@@ -12,8 +12,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import xaur
-
-CACHE = ROOT / "build/aur" / xaur.REVISION
 
 
 class Aur(unittest.TestCase):
@@ -38,22 +36,39 @@ class Aur(unittest.TestCase):
         self.assertIn("$(echo untrusted)", output.getvalue())
         self.assertEqual(xaur.metadata("example", data)["pkgname"], ["tool", "tool-debug"])
 
+    def test_cache_entries(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+            entry = Path(temp) / "commit"
+            entry.write_bytes(b"0" * 65)
+            with self.assertRaises(ValueError):
+                xaur.cached(entry, 64)
+            with self.assertRaises(ValueError):
+                xaur.cached(Path(temp), 64)
+            with self.assertRaises(ValueError):
+                xaur.cached(Path(temp) / ".." / Path(temp).name / "commit", 65)
+
     def test_offline(self):
+        for name, port in xaur.PORTS.items():
+            with self.subTest(port=name):
+                self.check_port(port)
+
+    def check_port(self, port):
+        original_cache = ROOT / "build/aur" / port.revision
         with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
             cache = Path(temp) / "copy"
-            shutil.copytree(CACHE, cache)
+            shutil.copytree(original_cache, cache)
             with patch.object(xaur, "urlopen", side_effect=AssertionError("network")), \
                     patch.object(xaur, "inspect", side_effect=AssertionError("git")), \
                     contextlib.redirect_stdout(StringIO()):
-                src = xaur.prepare(cache, True)
-                self.assertEqual(src.read_bytes(), (CACHE / "hello.c").read_bytes())
-                for name in ("commit", *xaur.DIGESTS):
+                src = xaur.prepare(port, cache, True)
+                self.assertEqual(src.read_bytes(), (original_cache / (port.recipe.name + ".c")).read_bytes())
+                for name in ("commit", *port.digests):
                     with self.subTest(name=name):
                         target = cache / name
                         original = target.read_bytes()
                         target.write_bytes(original + b"bad")
                         with self.assertRaises(ValueError):
-                            xaur.prepare(cache, True)
+                            xaur.prepare(port, cache, True)
                         self.assertEqual(target.read_bytes(), original + b"bad")
                         target.write_bytes(original)
 

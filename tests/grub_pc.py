@@ -61,7 +61,7 @@ class Serial:
         print("ok", expected, flush=True)
 
 
-def test(serial, packages, aur, musl):
+def test(serial, packages, aur, musl, gs_tls):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -90,6 +90,10 @@ def test(serial, packages, aur, musl):
         serial.upload("pc/TLS.ELF", "", "i386 TLS GS OK")
     serial.upload("pc/PIE.ELF", "", "i386 PIE OK")
     serial.upload("pc/DEVICES.ELF", "", "i386 devices OK")
+    if gs_tls:
+        for _ in range(2):
+            serial.upload("GS.ELF", "", "i386 GS OK")
+            serial.upload("MUSLMIN.ELF", "", "i386 musl TLS OK")
     if musl:
         for _ in range(2):
             serial.upload("pc/MUSL.ELF", " check", "i386 musl OK")
@@ -112,6 +116,14 @@ def test(serial, packages, aur, musl):
         serial.command("linux /ram/bin/hello -g XilianOS", "XilianOS\r\nExit 0")
         serial.command("pacman -R --noconfirm hello", "removed hello 2.12.3-1\r\nExit 0")
         serial.command("rm /ram/local.pkg.tar", "OK")
+        serial.upload("pm_xdump.elf", " put", "Saved /ram/local.pkg.tar")
+        serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed xdump 1.0.0-1\r\nExit 0")
+        serial.command("pacman -Qkk xdump", "xdump: 1 total file, 0 altered files\r\nExit 0")
+        serial.command("linux /ram/bin/xdump -w 4 /ram/pm.conf",
+                       "00000000  5b 6f  70 74  |[opt|\r\n00000004  69 6f  6e 73  |ions|\r\n"
+                       "00000008  5d 0a         |].|\r\n0000000a\r\nExit 0")
+        serial.command("pacman -R --noconfirm xdump", "removed xdump 1.0.0-1\r\nExit 0")
+        serial.command("rm /ram/local.pkg.tar", "OK")
         serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     serial.command("cat /ram/pc", "hello")
     serial.send(b"halt\r")
@@ -121,8 +133,9 @@ def test(serial, packages, aur, musl):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", action="store_true", help="also send pacman and xostext")
-    parser.add_argument("--aur", action="store_true", help="also test packages and GNU Hello")
+    parser.add_argument("--aur", action="store_true", help="also test packages, GNU Hello and xdump")
     parser.add_argument("--musl", action="store_true", help="also send the static musl probe")
+    parser.add_argument("--gs-tls", action="store_true", help="also run the compact TLS probes")
     args = parser.parse_args()
     iso = BUILD / "pc/XilianOS.iso"
     print("BIOS CD", iso, "SHA256", sha256(iso.read_bytes()).hexdigest(), flush=True)
@@ -132,7 +145,7 @@ def main():
            "-boot", "order=d", "-cdrom", iso]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
         try:
-            test(Serial(vm), args.packages, args.aur, args.musl)
+            test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls)
         finally:
             if vm.poll() is None:
                 vm.terminate()

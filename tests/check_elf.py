@@ -32,9 +32,17 @@ def pie(size=88, *, end=0x58, origin=0, align=4096, entry=0x54):
     return data
 
 
-def check(directory, status, cases):
+def static_tls(alignment):
+    image = fixture(124, end=0x10007c, entry=0x100074)
+    pack_into("<H", image, 44, 2)
+    pack_into("<I", image, 68, len(image))
+    pack_into("<IIIIIIII", image, 84, 7, 120, 0x100078, 0, 4, 8, 4, alignment)
+    return image
+
+
+def check(directory, status, cases, gs_tls=False):
     result = subprocess.run([sys.executable, "-B", ROOT / "scripts/check_elf.py",
-                             *[name for name, _, _ in cases]], cwd=directory,
+                             *(["--gs-tls"] if gs_tls else []), *[name for name, _, _ in cases]], cwd=directory,
                             capture_output=True, text=True, timeout=90)
     lines = result.stdout.splitlines()
     if result.returncode != status or len(lines) != 1 + len(cases):
@@ -73,6 +81,8 @@ def test(directory):
         "bad.elf": bytes(52),
         "osabi.elf": fixture(osabi=9),
         "tls.elf": fixture(ph_type=7),
+        "static-tls.elf": static_tls(4),
+        "unaligned-tls.elf": static_tls(3),
         "interp.elf": fixture(ph_type=3),
         "entry.elf": fixture(end=0x100060, entry=0x100058),
         "unmapped.elf": fixture(offset=84),
@@ -100,6 +110,7 @@ def test(directory):
         ("short.elf", "REJECT", "Invalid ELF size"),
         ("bad.elf", "REJECT", "Expected a little-endian i386 ELF32 executable"),
         ("osabi.elf", "REJECT", "Unsupported ELF OSABI"),
+        ("static-tls.elf", "REJECT", "Dynamic linking and TLS are unsupported"),
         ("tls.elf", "REJECT", "Dynamic linking and TLS are unsupported"),
         ("interp.elf", "REJECT", "Dynamic linking and TLS are unsupported"),
         ("entry.elf", "REJECT", "Invalid ELF entry"),
@@ -111,6 +122,11 @@ def test(directory):
         cases.append(("NUL", "REJECT", "device path"))
     cases.append(("linux.elf", "OK", "size=88"))
     check(directory, 1, cases)
+    check(directory, 1, [
+        ("static-tls.elf", "OK", "entry=0x00100074"),
+        ("unaligned-tls.elf", "REJECT", "Invalid static TLS template"),
+        ("interp.elf", "REJECT", "Dynamic linking and TLS are unsupported"),
+    ], gs_tls=True)
     if {path.name: path.read_bytes() for path in directory.iterdir()} != files:
         raise AssertionError("Input files changed")
 
