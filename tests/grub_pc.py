@@ -61,7 +61,7 @@ class Serial:
         print("ok", expected, flush=True)
 
 
-def test(serial, packages):
+def test(serial, packages, aur, musl):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -72,6 +72,9 @@ def test(serial, packages):
     serial.expect(PROMPT, b"pwx\b \bd\r\n/ram\r\n")
     serial.command("pwd", "/ram")
     serial.command("mounts", "/ram RAMFS rw volatile\r\n/dev DEVFS devices")
+    serial.command("ls /dev", "<CHR> null\r\n<CHR> zero\r\n<CHR> full")
+    serial.command("write /dev/null discard", "OK")
+    serial.command("write /dev/full discard", "No space left")
     serial.command("write /ram/pc hello", "OK")
     serial.command("cat /ram/pc", "hello")
     serial.command("run :idt", "IDT OK: INT3 INTO 80 81 FF\r\nExit 0")
@@ -83,7 +86,14 @@ def test(serial, packages):
     serial.command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
     serial.command("linux :files /ram", "i386 files OK\r\nExit 0")
     serial.command("linux :memory /ram", "i386 memory OK\r\nExit 0")
-    if packages:
+    for _ in range(2):  # The next process must find every TLS slot free.
+        serial.upload("pc/TLS.ELF", "", "i386 TLS GS OK")
+    serial.upload("pc/PIE.ELF", "", "i386 PIE OK")
+    serial.upload("pc/DEVICES.ELF", "", "i386 devices OK")
+    if musl:
+        for _ in range(2):
+            serial.upload("pc/MUSL.ELF", " check", "i386 musl OK")
+    if packages or aur:
         serial.upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
         serial.upload("pm_xostext.elf", " put", "Saved /ram/local.pkg.tar")
         serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed xostext 1.0-1\r\nExit 0")
@@ -91,6 +101,17 @@ def test(serial, packages):
         serial.command("linux /ram/bin/cat /ram/pc", "hello\r\nExit 0")
         serial.command("linux /ram/bin/head -n 1 /ram/pm.conf", "[options]\r\nExit 0")
         serial.command("pacman -R --noconfirm xostext", "removed xostext 1.0-1\r\nExit 0")
+        serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
+    if aur:
+        serial.command("rm /ram/local.pkg.tar", "OK")
+        serial.upload("pm_hello.elf", " put", "Saved /ram/local.pkg.tar")
+        serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed hello 2.12.3-1\r\nExit 0")
+        serial.command("pacman -Qkk hello", "hello: 1 total file, 0 altered files\r\nExit 0")
+        serial.command("linux /ram/bin/hello", "Hello, world!\r\nExit 0")
+        serial.command("linux /ram/bin/hello -t", "hello, world\r\nExit 0")
+        serial.command("linux /ram/bin/hello -g XilianOS", "XilianOS\r\nExit 0")
+        serial.command("pacman -R --noconfirm hello", "removed hello 2.12.3-1\r\nExit 0")
+        serial.command("rm /ram/local.pkg.tar", "OK")
         serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     serial.command("cat /ram/pc", "hello")
     serial.send(b"halt\r")
@@ -100,6 +121,8 @@ def test(serial, packages):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", action="store_true", help="also send pacman and xostext")
+    parser.add_argument("--aur", action="store_true", help="also test packages and GNU Hello")
+    parser.add_argument("--musl", action="store_true", help="also send the static musl probe")
     args = parser.parse_args()
     iso = BUILD / "pc/XilianOS.iso"
     print("BIOS CD", iso, "SHA256", sha256(iso.read_bytes()).hexdigest(), flush=True)
@@ -109,7 +132,7 @@ def main():
            "-boot", "order=d", "-cdrom", iso]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
         try:
-            test(Serial(vm), args.packages)
+            test(Serial(vm), args.packages, args.aur, args.musl)
         finally:
             if vm.poll() is None:
                 vm.terminate()

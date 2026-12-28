@@ -13,7 +13,8 @@ ISO or the PC ELF into an FPGA boot slot.
 
 ## Build the bootable CD
 
-Use the usual [Windows build tools](../README.en.md) and the
+Use the usual [Windows build tools](../README.en.md), host Python 3 and
+GCC for PIE preflight, and the
 Xilian-32 SDK in `C:\Tools\x86_cpu_from_scratch\fpga\tn20_c`.
 The [PC builder](../scripts/build_pc.ps1) accepts `-Hardware PATH`
 for another checkout. Under WSL Ubuntu use Python 3, `grub-common`,
@@ -84,6 +85,42 @@ Linux i386 initial stack, file calls and memory management. With
 port, pauses between packets, stages pacman, installs both programs,
 checks their records, runs them from RAMFS and removes the package.
 There is no `-kernel` shortcut or connection to a physical serial port.
+
+Add `--aur` to include the [GNU Hello port](aur.md) after building it
+on the host. This option includes the package tests. The default PC test
+also exercises the [static PIE](uart_elf.md#static-pie) probe and runs
+the [device probe](../tests/linux_devices.c). It runs
+the [i386 TLS probe](../tests/linux_tls.c) twice to check that guest state
+is discarded. Keep the companion ELFs from the same build as the ISO.
+
+## Static musl
+
+This optional test uses Zig's unmodified musl startup and libc with an
+ordinary C `main`. Build the ISO as above, then run the same executable
+under WSL and XilianOS. The host build uses Zig with the x86-linux-musl
+target and links at 0x100000. The test requires an i386-capable WSL kernel.
+
+```powershell
+pwsh -NoProfile -File scripts/build_musl.ps1
+wsl -d Ubuntu --exec ./build/pc/MUSL.ELF check
+wsl -d Ubuntu --exec python3 -B tests/grub_pc.py --musl
+```
+
+The [program](../tests/linux_musl.c) checks initialized and zero-filled
+thread-local variables, TID, errno, malloc, a write to `/dev/null` and
+buffered output. Expect `i386 musl OK` once on Linux and twice on COM1.
+The second upload verifies a fresh TLS block. The kernel exports one TID
+and accepts `set_tid_address`. There is no shared task to wake on exit.
+
+The [PC implementation](../boot/pc/tls.c) uses GDT slots 6 through 8 for
+`set_thread_area` and `get_thread_area`. The kernel validates one static
+PT_TLS template in an i386 Linux ET_EXEC. Its size is at most 64 KiB,
+its alignment is a power of two up to 4096, and its initialized bytes
+must match a file-backed PT_LOAD. Musl finds the template via AT_PHDR
+and sets up its own thread pointer. This does not provide pthreads,
+process isolation, shared libraries or a dynamic interpreter.
+The compact FPGA CPU lacks these segment descriptors. Do not send the
+PC TLS or musl probes to the board.
 
 ## Memory and entry point
 

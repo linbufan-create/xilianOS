@@ -31,9 +31,11 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
+运行 `python -B scripts/xaur.py -S hello` 可以[从 AUR 配方指定的源码构建 GNU Hello](docs/aur.md)。电脑核对配方版本与源码，使用本地适配的构建脚本生成 i386 软件包，再交给 XilianOS 的 pacman 安装。`-Si BASE` 可以查询其他 AUR 包的元数据。当前仅适配了 `hello`，不执行外部 PKGBUILD。
+
 在仓库根目录运行 `python -B scripts/makepkg_xos.py xostext` 可将 [cat 和 head](docs/pacman.md#build-cat-and-head) 打包。安装后，`linux /ram/bin/cat /ram/pm.conf` 会执行软件包里的程序。`linux /ram/bin/head -n 1 /ram/pm.conf` 只读取第一行。`cat` 这个 Shell 内置命令仍然保留。
 
-[本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 64 KiB。支持检查已安装的直接依赖，暂不支持联网下载、签名验证或远程软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
+[本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 96 KiB。支持检查已安装的直接依赖，暂不支持联网下载、签名验证或远程软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
 
 ```
 python -B scripts/pacman_demo.py
@@ -215,7 +217,9 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 [控制台](kernel/console.c)独立驱动 80×30 个 ASCII 字符单元。命令输入只在屏幕本地回显，标准输出和错误输出同时送往串口。以 O_WRONLY 打开 `/dev/console` 可只写屏幕。支持 CR、LF、退格、制表、换页，以及 CSI H/f（行列从 1 开始）、A/B/C/D、2J、K、?25h/l 和基本 16 色 SGR。C 字符串 `"\033[2J\033[3;5H\033[96mHello\033[0m"` 会清屏、定位并显示亮青色文字。前台程序退出时恢复文本模式、光标显示和进入应用前的 Shell 配色。当前没有本地键盘输入。
 
-[设备节点](kernel/devfs.c)禁止创建、截断和追加。`/dev/fb0` 是可定位的字符设备，160×120，每行 160 字节，共 19,200 字节。左上角为原点，偏移为 `160*y+x`，位 7:5、4:2、1:0 分别表示红、绿、蓝。写入后切换到图形模式。读取使用所有打开实例共享的内核缓存。首次更新初始化整帧，C2 后续只传输修改区间。读写跨过末尾时只传输剩余字节，在末尾读取返回 0，非空写入返回 ENOSPC。越界定位失败。单缓冲更新可能出现撕裂，绕过驱动写端口会导致缓存失配。
+两个平台都提供[字符设备](kernel/devfs.c) `/dev/null`、`/dev/zero` 和 `/dev/full`。从 `null` 读取会立即到达文件尾，从 `zero` 和 `full` 读取会得到零字节序列。写入 `null` 和 `zero` 会丢弃数据，写入 `full` 返回 ENOSPC。
+
+显示设备禁止创建、截断和追加。`/dev/fb0` 是可定位的字符设备，160×120，每行 160 字节，共 19,200 字节。左上角为原点，偏移为 `160*y+x`，位 7:5、4:2、1:0 分别表示红、绿、蓝。写入后切换到图形模式。读取使用所有打开实例共享的内核缓存。首次更新初始化整帧，C2 后续只传输修改区间。读写跨过末尾时只传输剩余字节，在末尾读取返回 0，非空写入返回 ENOSPC。越界定位失败。单缓冲更新可能出现撕裂，绕过驱动写端口会导致缓存失配。
 
 通过 ioctl 54 支持 [Linux fbdev](https://docs.kernel.org/fb/api.html) 的两项只读查询，[结构体](apps/fb.h)采用 i386 布局。暂不支持文件 mmap、设置分辨率、平移或直接访问物理显存。不支持的请求返回 ENOTTY。无视频硬件时打开设备返回 ENODEV。
 
@@ -301,7 +305,7 @@ readelf -h -l build/MYAPP.ELF
 ```
 
 - [ABI v1](apps/xos.h) 以 i386 cdecl 调用 ELF 入口，带有 argc、空终止的 argv 向量以及控制台 API。返回带符号的 int 以恢复 shell。[链接器脚本](apps/app.ld)使用 xos_main 作为入口。使用紧凑核心的指令子集。仅 ELF 机器类型不能保证 CPU 兼容性。
-- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 3 MiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。不支持 PT_DYNAMIC、PT_INTERP 和 PT_TLS。
+- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 3 MiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。Linux 入口还接受[无需重定位的静态 PIE](docs/uart_elf.md#static-pie)。只有 PC 版的 ET_EXEC 可使用[静态 TLS 模板](docs/grub_pc.md#static-musl)。两个平台均不加载动态解释器。
 - 内核在 0x40000 之前结束。不超过 128 KiB 的文件暂存在 0x40000..0x5ffff。更大的文件临时放在应用区高端，加载段和 BSS 必须全部位于暂存文件下方。应用区域是 [0x100000, 0x780000)，原生 `run` 的堆栈从 0x7eff00 向下增长。接下来的 256 字节保存原生 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。打开 FAT 文件后，按 ELF 大小向上取整，每 512 字节最多分配两次扇区读取。
 - 实现使用 [xv6 格式定义](third_party/xv6/README.md)。参考资料包括 [ELF 程序头规范](https://gabi.xinuos.com/elf/07-pheader.html)和 [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c)。
 
@@ -356,7 +360,7 @@ linux /sd/ABI.ELF alpha "two words"
 
 [初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。包含程序名在内最多 8 个参数。环境固定为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
 
-程序须为小端 i386 静态 ET_EXEC，所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接、TLS 或进程隔离。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接或进程隔离。板载紧凑核缺少 TLS 段支持。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
 
 ### Linux i386 内存、向量 I/O 与进程信息
 
@@ -369,6 +373,8 @@ linux /sd/ABI.ELF alpha "two words"
 | 180、181 | pread64、pwrite64 | 按指定的 64 位字节偏移读写，不移动共享文件位置 |
 | 145, 146 | readv, writev | 最多 1024 组 i386 地址与长度。跳过空缓冲区，遇到短传输停止，后续出错时返回已传输的字节数 |
 | 20, 64, 224 | getpid, getppid, gettid | 单任务，PID 和 TID 为 1，父进程号为 0 |
+| 258 | set_tid_address | 返回单任务 TID，没有共享地址空间的其他任务及退出唤醒 |
+| 243, 244 | set_thread_area, get_thread_area | 仅 PC 版，三个 i386 GDT 槽位 |
 | 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0 或 1 |
 | 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid 及其 32 位版本 | 均返回 1000，与 auxv 和文件记录一致 |
 | 122 | uname | 返回 6 个各占 65 字节的字段，系统名为 XilianOS，机器类型为 i386 |

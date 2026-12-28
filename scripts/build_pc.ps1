@@ -18,7 +18,10 @@ Copy-Item -LiteralPath "$root/third_party/xv6" -Destination "$work/third_party" 
 foreach ($file in 'demo','build_app','packages') {
   Copy-Item -LiteralPath "$PSScriptRoot/$file.ps1" -Destination "$work/scripts"
 }
-foreach ($file in 'linux_entry.s','linux_files.c','linux_cwd.c','linux_memory.c','linux_fb.c') {
+foreach ($file in 'check_elf.py','check_elf.c') {
+  Copy-Item -LiteralPath "$PSScriptRoot/$file" -Destination "$work/scripts"
+}
+foreach ($file in 'linux_entry.s','linux_files.c','linux_cwd.c','linux_memory.c','linux_fb.c','linux_tls.c','linux_pie.s','linux_devices.c') {
   Copy-Item -LiteralPath "$root/tests/$file" -Destination "$work/tests"
 }
 & "$work/scripts/demo.ps1"
@@ -27,6 +30,11 @@ foreach ($name in 'SysTest','Int80','Idt','LinuxAbi','LinuxFiles','LinuxCwd','Li
   & "$work/scripts/demo.ps1" @option
 }
 & "$work/scripts/packages.ps1"
+& "$work/scripts/build_app.ps1" -LinuxAbi -Source "$work/tests/linux_tls.c" -Output "$work/TLS.ELF" | Out-Null
+
+& "$work/scripts/build_app.ps1" -LinuxAbi -Pie -Source "$work/tests/linux_pie.s" -Output "$work/PIE.ELF" | Out-Null
+
+& "$work/scripts/build_app.ps1" -LinuxAbi -Source "$work/tests/linux_devices.c" -Output "$work/DEVICES.ELF" | Out-Null
 
 # NASM records its source argument in the ELF symbol table. Keep the
 # checkout path off the CD and the file symbol stable across builds.
@@ -47,7 +55,7 @@ $sources = foreach ($name in 'main','app','idt','syscall','elf32','linux_stack',
                  'pkg','elf_uart','ui/none') {
   "$work/kernel/$name.c"
 }
-foreach ($file in $sources + @("$pc/platform.c","$sdk/memory.c")) {
+foreach ($file in $sources + @("$pc/platform.c","$pc/tls.c","$sdk/memory.c")) {
   $obj = "$work/unit$($objects.Count).o"
   & clang @flags -c $file -o $obj
   if ($LASTEXITCODE) { throw "PC compilation failed for $file" }
@@ -66,5 +74,8 @@ if ($linker) {
 & $ld @linkFlags -m elf_i386 --gc-sections -z max-page-size=4096 -T "$pc/pc.ld" "-Map=$work/pc.map" -o "$work/XilianOS.elf" @objects
 if ($LASTEXITCODE) { throw 'PC link failed' }
 $null = New-Item -ItemType Directory -Path $out -Force
+Copy-Item -LiteralPath "$work/PIE.ELF" -Destination "$out/PIE.ELF"
+Copy-Item -LiteralPath "$work/DEVICES.ELF" -Destination "$out/DEVICES.ELF"
+Copy-Item -LiteralPath "$work/TLS.ELF" -Destination "$out/TLS.ELF"
 Copy-Item -LiteralPath "$work/XilianOS.elf" -Destination "$out/XilianOS.elf"
 Write-Output (Resolve-Path -LiteralPath "$out/XilianOS.elf").Path

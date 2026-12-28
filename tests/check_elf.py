@@ -24,6 +24,14 @@ def fixture(size=88, *, end=0x100058, osabi=0, ph_type=1, entry=0x100054, offset
     return data
 
 
+def pie(size=88, *, end=0x58, origin=0, align=4096, entry=0x54):
+    data = fixture(size)
+    pack_into("<H", data, 16, 3)
+    pack_into("<I", data, 24, entry)
+    pack_into("<IIIIIIII", data, 52, 1, 0, origin, 0, 88, end - origin, 5, align)
+    return data
+
+
 def check(directory, status, cases):
     result = subprocess.run([sys.executable, "-B", ROOT / "scripts/check_elf.py",
                              *[name for name, _, _ in cases]], cwd=directory,
@@ -50,6 +58,12 @@ def test(directory):
         "ABI test & probe.elf": abi,
         "LARGE.ELF": large,
         "linux.elf": fixture(osabi=3),
+        "pie.elf": pie(),
+        "pie-fits.elf": pie(0x20001, end=0x65fff0),
+        "pie-overlap.elf": pie(0x20001, end=0x65fff1),
+        "pie-origin.elf": pie(origin=4096, end=4096 + 88, entry=4096 + 84),
+        "pie-align.elf": pie(align=0x200000),
+        "pie-entry.elf": pie(entry=0xfff00054),
         "low.elf": fixture(0x20000, end=0x780000),
         "fits.elf": fixture(0x20001, end=0x75fff0),
         "overlap.elf": fixture(0x20001, end=0x75fff1),
@@ -70,12 +84,18 @@ def test(directory):
         ("ABI test & probe.elf", "OK", "stage=0x00040000 ceiling=0x00780000"),
         ("LARGE.ELF", "OK", f"stage={stage:#010x} ceiling={stage:#010x}"),
         ("linux.elf", "OK", "entry=0x00100054 end=0x00100058 phdr=0x00100034 phnum=1"),
+        ("pie.elf", "OK", "entry=0x00100054 end=0x00100058 phdr=0x00100034 phnum=1"),
+        ("pie-fits.elf", "OK", "entry=0x00100054 end=0x0075fff0"),
         ("low.elf", "OK", "end=0x00780000"),
         ("fits.elf", "OK", "stage=0x0075fff0 ceiling=0x0075fff0"),
         ("maximum.elf", "OK", "stage=0x00480000 ceiling=0x00480000"),
     ])
     cases = [
         ("overlap.elf", "REJECT", "ceiling=0x0075fff0 Invalid ELF memory range"),
+        ("pie-overlap.elf", "REJECT", "ceiling=0x0075fff0 Invalid ELF memory range"),
+        ("pie-origin.elf", "REJECT", "Invalid PIE origin"),
+        ("pie-align.elf", "REJECT", "Invalid ELF alignment"),
+        ("pie-entry.elf", "REJECT", "Invalid ELF entry"),
         ("oversize.elf", "REJECT", "Invalid ELF size"),
         ("short.elf", "REJECT", "Invalid ELF size"),
         ("bad.elf", "REJECT", "Expected a little-endian i386 ELF32 executable"),

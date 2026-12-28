@@ -88,6 +88,8 @@ int fs_lseek(unsigned fd, int offset, unsigned whence) {
   struct file *f = fs_file(fd);
   if (!f) return -9;
   if (f->flags == XOS_O_DIRECTORY) return -29;
+  // Linux drivers/char/mem.c null_lseek ignores offsets for all valid origins.
+  if (dev_stream(f)) return whence <= 4 ? 0 : -22;
   if (whence > 2) return -22;
   unsigned start = whence == 0 ? 0 : whence == 1 ? f->pos : f->ops->size(f);
   if (offset < 0 && 0u - (unsigned)offset > start) return -22;
@@ -104,8 +106,10 @@ int fs_lseek(unsigned fd, int offset, unsigned whence) {
 static int read_file(struct file *f, void *buf, unsigned n) {
   if (!f || (f->flags & 3) == XOS_O_WRONLY) return -9;
   if (f->flags == XOS_O_DIRECTORY) return -21;
+  if (!n) return 0;
+  if (dev_stream(f)) return f->ops->read(f, buf, n);
   unsigned size = f->ops->size(f);
-  if (!n || f->pos >= size) return 0;
+  if (f->pos >= size) return 0;
   if (n > size - f->pos) n = size - f->pos;
   if (f->ops != &dev_ops && n > 4096) n = 4096;
   int rc = f->ops->read(f, buf, n);
@@ -115,6 +119,8 @@ static int read_file(struct file *f, void *buf, unsigned n) {
 
 static int write_file(struct file *f, const void *buf, unsigned n) {
   if (!f || !(f->flags & 3) || !f->ops->write) return -9;
+  // Even a zero-byte write to /dev/full returns ENOSPC.
+  if (dev_stream(f)) return f->ops->write(f, buf, n);
   if (!n) return 0;
   unsigned old = f->pos;
   if (high_flag(f, XOS_O_APPEND)) f->pos = f->ops->size(f);

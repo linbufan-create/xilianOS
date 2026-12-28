@@ -3,6 +3,7 @@
 import os
 import unittest
 
+from pacman_archive import PAYLOAD_LIMIT
 from pacman_dbops_wsl import fingerprint
 import pacman_search_wsl as search
 import pacman_sync_wsl as sync
@@ -220,20 +221,20 @@ class Fingerprints(unittest.TestCase):
             self.query("-Qkk", name, error=f"error: {name}: cannot read file fingerprints")
         # The ordinary markers still have their own size and path restrictions.
         for name, path, size in (("binary", "bin/pacman", 100), ("conf", "pm.conf", 10),
-                                 ("large", "bin/tool", 65537)):
+                                 ("large", "bin/tool", PAYLOAD_LIMIT + 1)):
             entry = sync.local_record(self.local, name, "1-1", [path])
             with (entry / "desc").open("a", encoding="ascii") as f:
                 f.write(f"%XOSFILE%\n{size} 493 1\n\n")
             self.query("-Qkk", name, error=f"error: {name}: cannot read file fingerprints")
         for name, path, size in (("mixed", "bin/pacman", 100), ("etc", "pm.conf", 10),
-                                 ("combined", "bin/tool", 65536)):
+                                 ("combined", "bin/tool", PAYLOAD_LIMIT)):
             entry = sync.local_record(self.local, name, "1-1", ["bin/a", path])
             with (entry / "desc").open("a", encoding="ascii") as f:
                 f.write(f"%XOSFILES%\n1 493 1 bin/a\n{size} 420 2 {path}\n\n")
             self.query("-Qkk", name, error=f"error: {name}: cannot read file fingerprints")
 
     def test_limit_and_late_byte(self):
-        files = [(f"bin/file{i}", bytes([i]) * 8192, 0o644) for i in reversed(range(8))]
+        files = [(f"bin/file{i}", bytes([i]) * (PAYLOAD_LIMIT // 8), 0o644) for i in reversed(range(8))]
         archive = sync.OfflineSync.bundle(self, "large", files=files, gzip=True)
         sync.OfflineSync.call(self, "-U", "--noconfirm", archive, output="installed large 1-1\n")
         self.query("-Qkk", output="large: 8 total files, 0 altered files\n")

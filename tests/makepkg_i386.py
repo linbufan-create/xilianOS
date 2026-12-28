@@ -7,8 +7,10 @@ from pathlib import Path
 import tarfile
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
-# Independent expectations for the two supported package layouts.
+# Independent expectations for makepkg ports and one locally packed size probe.
 RECIPES = {
+    "hello": ("2.12.3-1", "Prints Hello World and more", ("hello",)),
+    "pmclient": ("3.5.4-1", "Secondary pacman for payload tests", ("pmclient",)),
     "vercmp": ("3.5.4-1", "Compare two package versions with libalpm", ("vercmp",)),
     "xostext": ("1.0-1", "Read regular files with cat and head", ("cat", "head")),
 }
@@ -18,6 +20,10 @@ def artifact(name):
     data = (BUILD / name).read_bytes()
     print(name, "SHA256", sha256(data).hexdigest())
     return data
+
+
+def filename(program):
+    return "pacman.elf" if program == "pmclient" else f"makepkg_{program}.elf"
 
 
 def check_package(name):
@@ -30,7 +36,9 @@ def check_package(name):
         if tar.getnames() != [".PKGINFO", *("bin/" + p for p in programs)]:
             raise AssertionError("Unexpected board package contents")
         for program in programs:
-            payload = artifact(f"makepkg_{program}.elf")
+            payload = artifact(filename(program))
+            if program == "pmclient" and not 65536 < len(payload) <= 98304:
+                raise AssertionError("Expected an executable in the extended size range")
             member = tar.getmember("bin/" + program)
             if not member.isfile() or member.mode != 0o755 or tar.extractfile(member).read() != payload:
                 raise AssertionError(f"Incorrect executable: {program}")
@@ -71,6 +79,16 @@ def run(kernel, name, carrier):
             (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
             (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
         ])
+    elif name == "hello":
+        tool = base + "/bin/hello"
+        cases.extend([
+            (f"linux {tool}", "Hello, world!\r\nExit 0"),
+            (f"linux {tool} -t", "hello, world\r\nExit 0"),
+            (f"linux {tool} -g XilianOS", "XilianOS\r\nExit 0"),
+            (f"linux {tool} --greeting=Tang", "Tang\r\nExit 0"),
+        ])
+    elif name == "pmclient":
+        cases.append((f"linux {base}/bin/pmclient -Q pacman", "pacman 3.5.4-1\r\nExit 0"))
     else:
         send(pm, f"-Qo -r {base} {base}/bin/head", f"{base}/bin/head is owned by {label}\nExit 0")
         cases.extend([
@@ -91,7 +109,7 @@ def run(kernel, name, carrier):
     # Exercise the documented workflow with the shell's own installed client.
     send(carrier, "put", "Saved /ram/local.pkg.tar\nExit 0")
     send(carrier, "put", "Package transfer refused\nExit 1")
-    size = sum((BUILD / f"makepkg_{p}.elf").stat().st_size for p in programs)
+    size = sum((BUILD / filename(p)).stat().st_size for p in programs)
     files = "".join(f"{name} /ram/bin/{p}\r\n" for p in programs)
     cases.extend([
         ("pacman -Qpil /ram/local.pkg.tar",
@@ -104,6 +122,10 @@ def run(kernel, name, carrier):
     ])
     if name == "vercmp":
         cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
+    elif name == "hello":
+        cases.append(("linux /ram/bin/hello -g XilianOS", "XilianOS\r\nExit 0"))
+    elif name == "pmclient":
+        cases.append(("linux /ram/bin/pmclient -Q pacman", "pacman 3.5.4-1\r\nExit 0"))
     else:
         cases.extend([
             ("linux /ram/bin/cat /ram/pm.conf", "[options]\r\nExit 0"),

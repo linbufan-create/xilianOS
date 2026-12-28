@@ -63,6 +63,28 @@ These images replay the board's text memory and wide drawing buffer through
 the Xilian-32 video RTL. The last lines of the shell image are the capture
 commands. These are digital checks, independent of a physical display.
 
+## Build GNU Hello and test larger packages
+
+The [AUR host adapter](aur.md) uses the audited release of GNU Hello.
+To exercise the payload limit with a real executable, use a freshly built
+client in a separate test package called `pmclient`. It contains a second
+copy of the client under a different name. The live test sends a current
+client over UART and runs the newly installed copy to query the existing
+database. The resident executable and bootstrap record are left intact.
+
+```powershell
+pwsh -NoProfile -File scripts/stage_pacman.ps1 -BuildOnly
+python -B scripts/pacman_demo.py --client
+python -B tests/makepkg_i386.py --package pmclient --check-only
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package pmclient
+```
+
+Use the live command only on an idle shell with a staged pacman.
+An older resident client still enforces its own lower payload limit.
+The 96 KiB limit applies per package. The client reserves up to 2 MiB
+for eight new archives and eight rollback snapshots together. Actual
+RAMFS space for the files, database and archives is a separate limit.
+
 ## Build vercmp with Git and makepkg
 
 The PC runs Git and [MSYS2 makepkg](https://www.msys2.org/wiki/Creating-Packages/).
@@ -154,7 +176,7 @@ individual Linux i386 ELF executables. They are small XilianOS tools.
 The recipe needs no external source download. Both use the i386 entry
 stack and `int 0x80` directly. The [shared builder](../scripts/makepkg_xos.py)
 accepts only `vercmp` and `xostext`. It checks each executable against the
-compiler output and limits their combined size to 64 KiB. MSYS2 build
+compiler output and limits their combined size to 96 KiB. MSYS2 build
 information stays in a private build directory.
 
 ```powershell
@@ -1020,7 +1042,7 @@ If an operation fails, the client tries to repair the current package and
 restore earlier packages in reverse removal order. See the rollback limits
 below before retrying a failed transaction.
 
-The client accepts up to eight distinct names and needs up to 64 KiB of
+The client accepts up to eight distinct names and needs up to 96 KiB of
 payload memory per package plus metadata. The XilianOS shell allows up to
 five short names after `pacman -R --noconfirm`. Extra options reduce the
 available space. The complete command must fit in 63 characters.
@@ -1102,7 +1124,7 @@ transaction, use [`-Su`](#offline-system-upgrade).
   data and concatenated gzip members. CRC32 does not prove authenticity.
 - Include one `.PKGINFO` up to 2048 bytes, an optional `bin/` directory
   and one to eight distinct, nonempty `bin/NAME` regular files with modes
-  0755 or 0644. The combined payload limit is 64 KiB. An optional `size`
+  0755 or 0644. The combined payload limit is 96 KiB. An optional `size`
   field must equal the total payload bytes. Use `pkgname = machine`, `pkgver = 1.0-1`
   and `arch = i386` or `arch = any`. Names start with an ASCII letter or
   digit and can also contain `_`, `.`, `+` and `-`. The version has one
@@ -1135,7 +1157,7 @@ transaction, use [`-Su`](#offline-system-upgrade).
   The original single-file `%XOSFILE%` record relies on the trusted file
   list for its path. Multi-file `%XOSFILES%` binds each entry to its path.
   These checks cannot authenticate packages. Each previous or incoming
-  package has its own payload buffer of up to 64 KiB. If a later unlink
+  package has its own payload buffer of up to 96 KiB. If a later unlink
   or replacement write fails, the client tries to restore removed files
   and both original database records. Inode numbers and timestamps may change.
   An incomplete rollback reports `transaction aborted`. Preserve the tree
@@ -1266,7 +1288,7 @@ format also stores the paths and requires an exact match in order.
 The [bootstrap](../ports/pacman/bootstrap.c) writes a separate `%XOSBOOT%`
 record restricted to `pacman 3.5.4-1` with no dependencies, `bin/pacman` at
 0755 and `pm.conf` at 0644. Its ELF must fit within the 3 MiB loader limit
-and available RAMFS space. Ordinary packages retain the 64 KiB aggregate
+and available RAMFS space. Ordinary packages have a 96 KiB aggregate
 payload limit. Older records without fingerprints report
 `no file fingerprints` and status 1 on a full check. You can still use
 `-Qk` on those packages or `-Qkk` on a named package with records.

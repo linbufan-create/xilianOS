@@ -8,6 +8,9 @@
 #include "path.h"
 #include "linux_fs.h"
 #include "linux_memory.h"
+#ifdef XOS_PC
+#include "linux_tls.h"
+#endif
 #include "tn20.h"
 #include "../apps/syscall.h"
 #include <string.h>
@@ -238,6 +241,9 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     if (legacy_nr == 24) return LINUX_ID;
     switch (nr) {
       case 20: case 65: case 224: return 1; // pid, pgrp, tid
+      // set_tid_address never writes on registration. There is no other
+      // task sharing the address space to wake or clear a TID for on exit.
+      case 258: return 1;
       case 60: return linux_umask(a);
       case 64: return 0; // no parent task
       case 132: case 147: return a <= 1 ? 1 : -3; // getpgid, getsid
@@ -279,6 +285,10 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         if (a > 1) return -3;
         if (c) return -95;
         return get_limit(b, d, 1);
+#ifdef XOS_PC
+      case 243: return linux_set_thread_area(heap_end, a);
+      case 244: return linux_get_thread_area(heap_end, a);
+#endif
       case 91: return linux_munmap(heap_end, a, b);
       case 192: return linux_mmap2(heap_end, a, b, c, d, (int)e, f);
       case 180: case 181: // pread64/pwrite64 use ESI:low, EDI:high on i386.

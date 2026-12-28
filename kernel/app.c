@@ -7,6 +7,9 @@
 #include "syscall.h"
 #include "elf32.h"
 #include "linux_stack.h"
+#ifdef XOS_PC
+#include "linux_tls.h"
+#endif
 #include "fs.h"
 #include "../apps/xos.h"
 
@@ -304,6 +307,9 @@ int run_app(char *args, int linux_abi, const char *executable) {
   syscall_begin(info.end, linux_abi);
   idt_begin(int80_entry, probe);
   int status = app_enter(info.entry, argc, argv, &api, sp);
+#ifdef XOS_PC
+  linux_tls_reset();
+#endif
   idt_end();
   fs_cleanup();
   console_resume();

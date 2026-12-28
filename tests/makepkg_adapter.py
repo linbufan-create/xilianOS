@@ -88,13 +88,17 @@ def test_text(path):
         except ValueError:
             continue
         raise AssertionError("Accepted missing, duplicate or invalid program")
-    oversized = {"bin/cat": b"c" * 32768, "bin/head": b"h" * 32769}
-    archive(path, meta.replace(b"size = 8", b"size = 65537"), files=oversized.items())
+    boundary = {"bin/cat": b"c" * 49152, "bin/head": b"h" * 49152}
+    archive(path, meta.replace(b"size = 8", b"size = 98304"), files=boundary.items())
+    _, offsets = convert(path, TEXT, boundary)
+    assert sum(n for _, _, n in offsets) == 98304
+    oversized = {**boundary, "bin/head": boundary["bin/head"] + b"h"}
+    archive(path, meta.replace(b"size = 8", b"size = 98305"), files=oversized.items())
     try:
         convert(path, TEXT, oversized)
     except ValueError:
         return
-    raise AssertionError("Accepted more than 64 KiB across two files")
+    raise AssertionError("Accepted more than 96 KiB across two files")
 
 
 if __name__ == "__main__":

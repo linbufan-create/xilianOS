@@ -82,7 +82,7 @@ static void report(int rc) {
     case -20: s = "Not a directory"; break;
     case -21: s = "Is a directory"; break;
     case -22: s = "Invalid path"; break;
-    case -28: s = "RAMFS full"; break;
+    case -28: s = "No space left"; break;
     case -30: s = "Read-only filesystem"; break;
     case -36: s = "Name too long"; break;
     case -84: s = "SD commit uncertain. Check card before retry"; break;

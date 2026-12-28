@@ -24,6 +24,10 @@ struct file_set {
   struct pm_archive payload;
   char targets[PM_MAX_FILES][PATH_MAX];
 };
+// One incoming set and one rollback snapshot per package at peak.
+// Leave room in the i386 app arena for the image, archive buffers and DB.
+_Static_assert(2 * PM_REPO_LIMIT * sizeof(struct file_set) <= 2 * 1024 * 1024,
+               "transaction payloads exceed the 2 MiB budget");
 static struct file_set previous;
 // These buffers live for one guest invocation. The loader retains archive
 // bytes so a transaction never reopens its inputs after dependency checks.

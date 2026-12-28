@@ -1,5 +1,5 @@
 # Exercise the running kernel through its normal USB terminal. Leaves it running.
-param([Parameter(Mandatory)][string]$Port, [switch]$Legacy)
+param([Parameter(Mandatory)][string]$Port, [switch]$Legacy, [switch]$LegacyDevices)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $commands = @('screen info','ls /dev','clear','color 14 0','cursor 5 12',
@@ -27,13 +27,15 @@ Assert-ResponseCount ($prefix + 'graphics') 2
 Assert-ResponseCount 'Access denied' 2
 Assert-ResponseCount "run :fb`nlibc fb0 OK - use fb show`nExit 0" 1
 Assert-ResponseCount "fb text`nText on" 2
+$devices = "ls /dev`n<CHR> fb0"
+if (!$Legacy) { $devices += "`n<CHR> console" }
+if (!$LegacyDevices) { $devices += "`n<CHR> null`n<CHR> zero`n<CHR> full" }
+Assert-ResponseCount "$devices`nclear" 1
 if ($Legacy) {
   Assert-ResponseCount ($prefix + 'text') 2
   Assert-ResponseCount 'Direct text requires video C2' 6
-  Assert-ResponseCount "ls /dev`n<CHR> fb0`nclear" 1
 } else {
   Assert-ResponseCount ($prefix + 'text') 3
-  Assert-ResponseCount "ls /dev`n<CHR> fb0`n<CHR> console" 1
   Assert-ResponseCount 'Usage: cursor 0..79 0..29' 2
   Assert-ResponseCount 'Usage: color 0..15 0..15' 2
   Assert-ResponseCount "linux :fb`ni386 fb0 OK`nExit 0" 2

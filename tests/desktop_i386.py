@@ -598,7 +598,7 @@ def check_taskbar(frames, visible, home, cycle, note, hidden, legacy):
     print(f"XILIANOS I386 COMPACT PANEL PASS (36x36 icons, 60x54 targets, {expected} update bytes)")
 
 
-def test(kernel, hardware=None, legacy_panel=False):
+def test(kernel, hardware=None, legacy_panel=False, legacy_devices=False):
     video = Wide()
     cases = []
     visible = {}
@@ -633,16 +633,17 @@ def test(kernel, hardware=None, legacy_panel=False):
     cancel_home = gui("ui back", "Home Files")
     gui("ui files", "Volumes /ram")
     gui("ui prev", "Volumes /dev")
-    gui("ui open", "Folder 1/2")
-    folder = gui("ui next", "Folder 2/2")
+    devices = 2 if legacy_devices else 5
+    gui("ui open", f"Folder 1/{devices}")
+    folder = gui("ui next", f"Folder 2/{devices}")
     hide_folder = gui("ui desktop", "Desktop Files")
     unchanged = [gui(cmd, "Desktop Files") for cmd in
                  ("ui next", "ui row 1", "ui move 0 14", "ui refresh", "ui status")]
-    show_folder = gui("ui desktop", "Folder 2/2")
+    show_folder = gui("ui desktop", f"Folder 2/{devices}")
     gui("ui switch", "Switcher Notes")
-    cancel_folder = gui("ui back", "Folder 2/2")
+    cancel_folder = gui("ui back", f"Folder 2/{devices}")
     gui("ui system", "System")
-    restored_folder = gui("ui files", "Folder 2/2")
+    restored_folder = gui("ui files", f"Folder 2/{devices}")
     gui("ui back", "Volumes /dev")
     gui("ui next", "Volumes /ram")
     drag_folder = gui("ui open", "Folder 1/1")
@@ -1162,7 +1163,9 @@ if __name__ == "__main__":
     parser.add_argument("kernel", type=Path, nargs="?", default=IMAGE)
     parser.add_argument("--legacy-panel", action="store_true",
                         help="require the preceding fixed 34-row taskbar instead of the compact one")
+    parser.add_argument("--legacy-devices", action="store_true",
+                        help="require the earlier devfs with only fb0 and console")
     parser.add_argument("--preview", type=Path, metavar="XILIAN32",
                         help="use this hardware checkout and Tk to save desktop previews")
     args = parser.parse_args()
-    test(args.kernel.read_bytes(), args.preview, args.legacy_panel)
+    test(args.kernel.read_bytes(), args.preview, args.legacy_panel, args.legacy_devices)

@@ -69,10 +69,11 @@ if ($item -isnot [IO.FileInfo] -or $item.Length -lt 52 -or $item.Length -gt 3145
 }
 $elf = [IO.File]::ReadAllBytes($item.FullName)
 if ($elf.Length -ne $item.Length) { throw 'ELF file size changed while reading.' }
+$kind = [BitConverter]::ToUInt16($elf,16)
 if ([BitConverter]::ToString($elf,0,7) -cne '7F-45-4C-46-01-01-01' -or
-    $elf[7] -notin @(0,3) -or [BitConverter]::ToUInt16($elf,16) -ne 2 -or
+    $elf[7] -notin @(0,3) -or $kind -notin @(2,3) -or
     [BitConverter]::ToUInt16($elf,18) -ne 3 -or [BitConverter]::ToUInt32($elf,20) -ne 1) {
-  throw 'Expected a little-endian i386 ELF32 ET_EXEC executable for Linux.'
+  throw 'Expected a little-endian i386 ELF32 ET_EXEC or static PIE executable for Linux.'
 }
 # Reject unsupported formats before taking the port. The kernel checks load ranges and entry.
 $phoff = [BitConverter]::ToUInt32($elf,28)
@@ -85,10 +86,27 @@ $executable = $false
 for ($i = 0; $i -lt $phnum; ++$i) {
   $ph = $phoff + 32 * $i
   $type = [BitConverter]::ToUInt32($elf,$ph)
-  if ($type -in @(2,3,7)) { throw 'Dynamic linking and TLS are unsupported.' }
+  if ($type -in @(3,7) -or ($type -eq 2 -and $kind -eq 2)) {
+    throw 'Dynamic linking and TLS are unsupported.'
+  }
   if ($type -eq 1 -and ($elf[$ph + 24] -band 1)) { $executable = $true }
 }
 if (!$executable) { throw 'ELF has no executable PT_LOAD segment.' }
+if ($kind -eq 3) {
+  # Check the exact bytes being transmitted. The shared loader validates
+  # the load bias, staging overlap and allowed PT_DYNAMIC tags before UART.
+  $dir = Join-Path $PSScriptRoot ('../build/obj_pie_' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $dir | Out-Null
+  $copy = Join-Path $dir 'guest.elf'
+  try {
+    [IO.File]::WriteAllBytes($copy, $elf)
+    $report = & python -B "$PSScriptRoot/check_elf.py" $copy
+    if ($LASTEXITCODE) { throw "Unsupported static PIE: $report" }
+  } finally {
+    if (Test-Path -LiteralPath $copy) { Remove-Item -LiteralPath $copy }
+    Remove-Item -LiteralPath $dir
+  }
+}
 $header = '{0:X8}{1:X8}' -f $elf.Length, (Get-XosCrc32 $elf)
 
 $uart = [IO.Ports.SerialPort]::new($Port,562500,'None',8,'One')

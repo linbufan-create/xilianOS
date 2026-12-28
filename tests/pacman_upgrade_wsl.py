@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from pacman_archive import member, package
+from pacman_archive import PAYLOAD_LIMIT, member, package
 from pacman_dbops_wsl import IMAGE, fingerprint, tree
 from pacman_wsl import package as local_record
 
@@ -103,6 +103,20 @@ class Upgrades(unittest.TestCase):
             self.success(f"upgraded kit {version}\n", "-U", self.bundle("kit", version))
             self.success(f"kit {version}\n", "-Q")
             self.assertEqual((self.bin / "kit").read_bytes(), version.encode())
+
+    def test_large_single_file_boundary(self):
+        payload = bytes(range(256)) * (PAYLOAD_LIMIT // 256)
+        def files(data):
+            return [("bin/kit", data, 0o755)]
+
+        self.install("kit", "1-1", files(payload[:65537]))
+        self.reject(self.bundle("kit", "1-2", files(payload + b"x"), gzip=True))
+        self.success("upgraded kit 1-2\n", "-U", self.bundle("kit", "1-2", files(payload), gzip=True))
+        self.assertEqual((self.bin / "kit").read_bytes(), payload)
+        self.success("", "-Qqkk", "kit")
+        self.reject(self.bundle("kit", "1-3", files(payload + b"x")))
+        self.success("removed kit 1-2\n", "-R", "kit")
+        self.assertFalse(list(self.local.iterdir()) or list(self.bin.iterdir()))
 
     def test_full_payload_exchange(self):
         old = [(f"bin/x{i}", bytes([i]) * 8192, 0o755) for i in range(8)]

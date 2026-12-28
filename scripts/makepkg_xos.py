@@ -40,6 +40,12 @@ VERCMP = Recipe(
 TEXT = Recipe(
     "xostext", "1.0-1", "Read regular files with cat and head", ("cat", "head"),
     ("scripts/build_app.ps1", "apps/tools/tool.h", "apps/tools/cat.c", "apps/tools/head.c"))
+# xaur supplies the checked C file, never a remote shell recipe.
+HELLO = Recipe(
+    "hello", "2.12.3-1", "Prints Hello World and more", ("hello",),
+    ("scripts/build_hello.ps1", "ports/aur/hello", "ports/pacman/entry.s",
+     "ports/pacman/getopt.c", "ports/pacman/include/getopt.h", "libc",
+     "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
 PACKAGES = {r.name: r for r in (VERCMP, TEXT)}
 
 
@@ -65,11 +71,11 @@ def makepkg(work, msys, recipe, archive):
                 raise ValueError(f"Uncommitted port change in {item.name}")
     digest = sha256(source.read_bytes()).hexdigest()
     print("XilianOS Git", commit, "port SHA256", digest, flush=True)
-    # Both jobs share the original, invocation-local MSYS2 configuration.
+    # All jobs share the invocation-local MSYS2 configuration.
     for path in (RECIPES / recipe.name / "PKGBUILD", RECIPES / "vercmp/makepkg.conf"):
         (work / path.name).write_text(path.read_text(encoding="ascii"), encoding="ascii", newline="\n")
     if archive is not None:
-        shutil.copyfile(archive, work / prepare_pacman.ARCHIVE)
+        shutil.copyfile(archive, work / ("hello.c" if recipe == HELLO else prepare_pacman.ARCHIVE))
     epoch = subprocess.check_output([*git, "show", "-s", "--format=%ct", commit], text=True).strip()
     env = dict(os.environ, XOS_PORT_SHA256=digest, SOURCE_DATE_EPOCH=epoch,
                MSYSTEM="MSYS", LC_ALL="C")
@@ -86,8 +92,8 @@ def convert(path, recipe, built):
     if set(built) != set(members) or not all(built.values()):
         raise ValueError("Missing or unexpected compiler output")
     total = sum(map(len, built.values()))
-    if total > 65536:
-        raise ValueError("Combined payload exceeds 64 KiB")
+    if total > 96 * 1024:
+        raise ValueError("Combined payload exceeds 96 KiB")
     with tarfile.open(path, "r:") as tar:
         entries = tar.getmembers()
         allowed = [".BUILDINFO", ".MTREE", ".PKGINFO", "bin", *members]
@@ -139,12 +145,16 @@ def main(recipe=None):
         archive = args.archive or BUILD / prepare_pacman.ARCHIVE
     elif args.archive:
         parser.error("--archive is only valid for vercmp")
+    build(recipe, args.msys, archive)
+
+
+def build(recipe, msys, archive=None):
     if BUILD.resolve() != BUILD:
         raise ValueError("build directory must not be redirected")
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="obj_makepkg_", dir=BUILD))
     print("Build directory:", work, flush=True)
-    raw = makepkg(work, args.msys.resolve(), recipe, archive)
+    raw = makepkg(work, msys.resolve(), recipe, archive)
     elfs = {}
     for name in recipe.programs:
         elf = work / f"makepkg_{name}.elf"

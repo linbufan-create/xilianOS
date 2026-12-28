@@ -54,12 +54,39 @@ exit code. The script reports that status separately from transport errors.
 `argv[0]` is `:uart`. Use at most seven more words and 63 printable ASCII
 characters including `linux :uart `. The kernel must support INT 80h.
 
+## Static PIE
+
+The Linux entry accepts a limited form of static ET_DYN on both targets.
+The loader places a zero-origin program at a fixed bias of 0x100000 and
+adjusts the initial entry, AT_ENTRY, AT_PHDR and heap boundary. The first
+load segment must include the complete program table. Alignment and
+staging bounds are checked before installing any segment. The native
+`run` ABI remains ET_EXEC only.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Pie -Source tests/linux_pie.s -Output build/PIE.ELF
+python -B scripts/check_elf.py build/PIE.ELF
+python -B tests/linux_pie.py build/XilianOS.bin build/PIE.ELF
+```
+
+The last command needs Unicorn and a newly built full kernel. Older
+kernels may have the same banner and still reject PIE. The [probe](../tests/linux_pie.s)
+derives addresses from EIP, checks auxv and changes its data and BSS.
+Running it twice tests reinitialization. It also runs unchanged on Linux.
+
+Both the builder and sender run the shared loader preflight for PIE.
+LLD may emit PT_DYNAMIC even without an interpreter. The loader permits
+one mapped table of at most 16 entries with DF_1_PIE, inert metadata and
+a zero terminator. Relocation entries, shared dependencies, PT_INTERP
+and PT_TLS are rejected. A C initializer that embeds a pointer can
+introduce a relocation even with `-fPIE`. Use relative offsets instead.
+
 ## Layout and protocol
 
 The same [loader](../kernel/elf32.c) validates filesystem and UART images.
-Use little-endian ELF32 ET_EXEC with at most 16 program headers, the complete
-program table in a PT_LOAD, and an entry backed by executable file bytes.
-Use the compact instruction subset. Dynamic linking, TLS, standard high
+Use little-endian ELF32 ET_EXEC or the static PIE subset above, at most
+16 program headers, the complete program table in a PT_LOAD, and an entry backed by executable file bytes.
+Use the compact instruction subset. On the board, dynamic linking, TLS, high
 Linux link addresses and memory isolation are unavailable.
 
 - Up to 128 KiB uses the original low staging area at 0x40000. RAMFS still
@@ -78,6 +105,31 @@ Linux link addresses and memory isolation are unavailable.
   before installing any of them. Invalid hex, size errors, UART faults,
   receive timeouts and checksum failures abort the transfer. Reconnect to
   an idle shell before retrying. CRC checks transmission errors only.
+
+## Compact RTL replay
+
+This optional check needs the full kernel, Clang/LLD, the Xilian-32 checkout
+and MSYS2 UCRT64 with Verilator, GNU make and G++. From the XilianOS root
+build the two probes, then run the [driver](../tests/compact_uart.py).
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Pie -Output build/PIE.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_devices.c -Output build/DEVICES.ELF
+python -B tests/compact_uart.py
+```
+
+Use `--hardware PATH` or `--msys PATH` for a different checkout or toolchain.
+Add `--hello` after [building GNU Hello](aur.md) to execute that binary too.
+The [harness](../tests/compact_uart.cpp) runs the actual compact core, decoder,
+register file, ALU and iterative multiplier/divider. It starts with the kernel
+at 0x2000 and a reset line that sets ESP and performs the XL33 far jump.
+An 8 MiB byte array responds with deterministic stalls. The driver feeds
+the normal ELF1 packets at the I/O ports and checks the exact output,
+including IDT delivery, program results, exit status and return to ROM.
+
+The harness substitutes RAM, UART registers and a minimal reset stub.
+It does not simulate the SDRAM controller, UART pins, complete boot ROM,
+video or SD card. It opens no physical serial port.
 
 ## Reproduction
 

@@ -74,6 +74,7 @@ def compile_probe(out):
 
 
 INFO = b"# test\npkgname = star-tool\npkgver = 1.2-3\narch = i386\n"
+PAYLOAD_LIMIT = 96 * 1024
 META = (".PKGINFO", INFO)
 FILE = ("bin/star", b"payload\0")
 DIR = ("bin/", b"", 0o755, tarfile.DIRTYPE)
@@ -140,11 +141,12 @@ def gzip_cases(base, valid, invalid):
     yield "gzip oversized input", metadata(padded, 16, fill + b"x\0"), invalid
     yield "gzip max output", member(base.ljust(131072, b"\0")), valid
     yield "gzip oversized output", member(base.ljust(131584, b"\0")), invalid
-    data = bytes(range(256)) * 256
-    large = package(META, ("bin/x", data, 0o644))
-    for level in (0, 9):
-        yield f"gzip 64 KiB level {level}", member(large, level), (
-            b"star-tool 1.2-3 bin/x 420 65536\n" + data)
+    for size in (65536, PAYLOAD_LIMIT):
+        data = bytes(range(256)) * (size // 256)
+        large = package(META, ("bin/x", data, 0o644))
+        for level in (0, 9):
+            yield f"gzip {size} bytes level {level}", member(large, level), (
+                f"star-tool 1.2-3 bin/x 420 {size}\n".encode() + data)
 
     yield "empty input", b"", invalid
     yield "gzip empty output", member(b""), invalid
@@ -195,10 +197,11 @@ def multi_cases(invalid):
     yield "size last", package(DIR, *mixed, sized(12)), expected(mixed)
     yield "size first", package(sized(12), *reversed(mixed)), expected(mixed)
     yield "size between", package(mixed[0], sized(12), *mixed[1:]), expected(mixed)
-    maximum = [(f"bin/{i}", bytes([i]) * 8192, 0o755) for i in range(8, 0, -1)]
-    yield "max files and bytes", package(sized(65536), *maximum), expected(maximum)
+    maximum = [(f"bin/{i}", bytes([i]) * (PAYLOAD_LIMIT // 8), 0o755) for i in range(8, 0, -1)]
+    yield "max files and bytes", package(sized(PAYLOAD_LIMIT), *maximum), expected(maximum)
     yield "too many files", package(META, *mixed, *maximum[:4], FILE), invalid
-    yield "aggregate overflow", package(META, ("bin/big", b"x" * 65529), FILE), invalid
+    too_big = b"x" * (PAYLOAD_LIMIT + 1 - len(FILE[1]))
+    yield "aggregate overflow", package(META, ("bin/big", too_big), FILE), invalid
     yield "duplicate across files", package(META, *mixed, ("bin/A2", b"other")), invalid
     yield "empty file", package(META, ("bin/zero", b"")), invalid
     yield "reserved file", package(META, ("bin/pacman", b"other")), invalid
@@ -264,7 +267,11 @@ def cases():
     yield "any", package((".PKGINFO", INFO.replace(b"i386\n", b"any")), FILE), valid
     data = bytes(range(256)) * 256
     yield "64 KiB", package(META, ("bin/x", data, 0o644)), b"star-tool 1.2-3 bin/x 420 65536\n" + data
-    yield "oversize", package(META, ("bin/x", data + b"x")), invalid
+    data = bytes(range(256)) * (PAYLOAD_LIMIT // 256)
+    yield "96 KiB", package(META, ("bin/x", data, 0o644)), b"star-tool 1.2-3 bin/x 420 98304\n" + data
+    oversize = package(META, ("bin/x", data + b"x"))
+    yield "oversize", oversize, invalid
+    yield "gzip oversize", member(oversize), invalid
     for bad in (b"no-key", b"backup = bin/star", b"depend = abc>=", b"conflict = xyz",
                 b"optdepend = a", b"unknown = x", b"pkgname = repeated", b"arch = any",
                 b"pkgver = 2-1", b"#embedded\0", b"#" + b"x" * 2048):

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-enum { PM_MAX_FILES = 8, PM_MAX_PAYLOAD = 65536 };
+enum { PM_MAX_FILES = 8, PM_MAX_PAYLOAD = 96 * 1024 };
 enum { PM_MAX_DEPS = 8, PM_DEP_LEN = 49, PM_DESCRIPTION_LEN = 128 };
 
 struct pm_deps {

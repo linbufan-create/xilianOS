@@ -1,6 +1,8 @@
 # Check the live desktop without creating or reading regular files.
-param([Parameter(Mandatory)][string]$Port, [switch]$CheckSD, [switch]$CheckPixels, [switch]$Wide)
+param([Parameter(Mandatory)][string]$Port, [switch]$CheckSD, [switch]$CheckPixels, [switch]$Wide,
+      [switch]$LegacyDevices)
 $ErrorActionPreference = 'Stop'
+$devices = if ($LegacyDevices) { 2 } else { 5 }
 $boot = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/boot.ps1'
 function Test-DesktopKeys([string]$Mode, [string[]]$Keys, [string[]]$Expected) {
   $lines = @($Keys | & pwsh -NoProfile -File $boot -Port $Port -Attach -Desktop $Mode)
@@ -23,8 +25,8 @@ $off = @('ui exit' | & pwsh -NoProfile -File $boot -Port $Port -Attach)
 if ($LASTEXITCODE -or $off -cnotcontains 'UI Shell') { throw 'Cannot reach the shell' }
 Test-DesktopKeys 'TUI' @('Enter','UpArrow','Enter','Enter','Escape','Escape','DownArrow','Enter',
                          'Escape','DownArrow','Enter','Home','DownArrow','Enter') @(
-  'UI TUI Home Files', 'UI TUI Volumes /ram', 'UI TUI Volumes /dev', 'UI TUI Folder 1/2',
-  'UI TUI Folder 1/2 - Device info only', 'UI TUI Volumes /dev', 'UI TUI Home Files',
+  'UI TUI Home Files', 'UI TUI Volumes /ram', 'UI TUI Volumes /dev', "UI TUI Folder 1/$devices",
+  "UI TUI Folder 1/$devices - Device info only", 'UI TUI Volumes /dev', 'UI TUI Home Files',
   'UI TUI Home Notes', 'UI TUI Notes( - No note yet)?', 'UI TUI Home Notes',
   'UI TUI Home System', 'UI TUI System', 'UI TUI Home System', 'UI TUI Home Shell', 'UI Shell')
 if ($CheckSD) {
@@ -37,8 +39,8 @@ if ($CheckSD) {
 Test-DesktopKeys 'Menu' @('DownArrow','Enter','Enter','Tab','Tab','UpArrow','Enter',
                           'Tab','DownArrow','Tab','Home','DownArrow','DownArrow','Enter','Q') @(
   'UI Menu TUI', 'UI Menu GUI', 'UI GUI Home Files', 'UI GUI Volumes /ram',
-  'UI TUI Volumes /ram', 'UI GUI Volumes /ram', 'UI GUI Volumes /dev', 'UI GUI Folder 1/2',
-  'UI TUI Folder 1/2', 'UI TUI Folder 2/2', 'UI GUI Folder 2/2', 'UI GUI Home Files',
+  'UI TUI Volumes /ram', 'UI GUI Volumes /ram', 'UI GUI Volumes /dev', "UI GUI Folder 1/$devices",
+  "UI TUI Folder 1/$devices", "UI TUI Folder 2/$devices", "UI GUI Folder 2/$devices", 'UI GUI Home Files',
   'UI GUI Home Notes', 'UI GUI Home System', 'UI GUI System', 'UI Shell')
 # Returning to the shell must keep the same serial session open. The two
 # explicit status probes below must be answered by the kernel after exit.

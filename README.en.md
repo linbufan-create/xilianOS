@@ -19,7 +19,7 @@ Installed commands last for the current kernel session.
 
 The [pacman port](docs/pacman.md) runs Arch's pacman 3.5.4 frontend and
 libalpm as a static Linux i386 ELF. Each trusted RAMFS package can contain
-one to eight files under `bin/`, up to 64 KiB combined. On the full kernel,
+one to eight files under `bin/`, up to 96 KiB combined. On the full kernel,
 use an idle serial port to stage the client and database once per session.
 
 ```powershell
@@ -46,7 +46,13 @@ To [build a package with Git and makepkg](docs/pacman.md#build-vercmp-with-git-a
 run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 [vercmp recipe](ports/makepkg/vercmp/PKGBUILD) to compile Arch's version
 comparator into a static i386 executable. The board's pacman installs the
-adapted archive. Git and makepkg run on the PC. There is no AUR client.
+adapted archive. Git and makepkg run on the PC.
+
+For a [reviewed AUR source port](docs/aur.md), run
+`python -B scripts/xaur.py -S hello`. The host checks the AUR revision,
+builds the original GNU Hello source with an i386 runtime and produces
+an archive for the guest pacman. `-Si BASE` reads metadata for other
+package bases. There is no on-board AUR helper or general PKGBUILD runner.
 
 Build the [xostext package](docs/pacman.md#build-cat-and-head) with
 `python -B scripts/makepkg_xos.py xostext`. The same adapter checks both
@@ -355,7 +361,10 @@ It accepts CR, LF, BS, TAB, FF, CSI H/f (one-based row and column), A/B/C/D,
 There is no local keyboard. On exit the shell restores its previous colors,
 shows the cursor and switches back to text.
 
-[Device files](kernel/devfs.c) cannot be created, truncated or appended.
+Both targets offer [character devices](kernel/devfs.c) under `/dev`.
+Reads from `null` return EOF. Reads from `zero` and `full` return zeros.
+Writes to `null` and `zero` discard the data. Writes to `full` return ENOSPC.
+The display devices reject create, truncate and append flags.
 `/dev/fb0` is a seekable character device. The image has 120 lines of 160
 bytes each, for 19,200 bytes total. Pixel (x,y) is at `160*y+x` from the top left. Bits 7:5 are red, 4:2 green, 1:0 blue.
 A write selects graphics. A read uses the kernel shadow shared across opens.
@@ -517,7 +526,9 @@ readelf -h -l build/MYAPP.ELF
 - [The loader](kernel/elf32.c) accepts little-endian i386 ET_EXEC up to 3 MiB
   and 16 program headers. It validates ordered, nonoverlapping PT_LOAD ranges
   and a file-backed executable entry before copying any segment. It clears BSS
-  on each launch. PT_DYNAMIC, PT_INTERP and PT_TLS are unsupported.
+  on each launch. The Linux entry also accepts [relocation-free static
+  PIE](docs/uart_elf.md#static-pie). [Static TLS](docs/grub_pc.md#static-musl)
+  is limited to PC ET_EXEC. Neither target loads an interpreter.
 - The kernel ends before 0x40000. Files up to 128 KiB stage at 0x40000..0x5ffff.
   Larger files temporarily occupy the high end of the application region.
   All loaded segments and BSS must fit below the staged file. The application
@@ -612,10 +623,11 @@ values include the mapped program headers, page size, entry, platform,
 executable path and synthetic user IDs. AT_RANDOM is omitted without an
 entropy source.
 
-Use a little-endian i386 static ET_EXEC. Its PT_LOAD segments must fit
+Use a little-endian i386 static ET_EXEC or a supported static PIE.
+After applying any fixed load bias, PT_LOAD segments must fit
 `[0x100000, 0x780000)` and one must include the entire file-backed program
-header table. No virtual address remapping, dynamic linker, TLS or process
-isolation is provided. Linux mode uses six INT 80h argument registers and
+header table. There is no address remapping, dynamic linker or process
+isolation. The compact core has no TLS segments. Linux mode uses six INT 80h argument registers and
 raw negative errno returns, with raw brk semantics. Unsupported calls
 return -ENOSYS. Native file records and
 signed exit values remain available through `run`.
@@ -635,6 +647,8 @@ file with that name is left untouched and the test stops. Expect
 | 180, 181 | pread64, pwrite64 | Use an explicit 64-bit byte offset without moving the shared file position |
 | 145, 146 | readv, writev | Up to 1024 i386 pointer/length pairs. Skip empty buffers, stop on short transfers and return bytes already transferred on a later error |
 | 20, 64, 224 | getpid, getppid, gettid | One task with PID and TID 1, parent 0 |
+| 258 | set_tid_address | Single-task TID, no shared address space or exit wakeup |
+| 243, 244 | set_thread_area, get_thread_area | PC only, three i386 GDT slots |
 | 65, 132, 147 | getpgrp, getpgid, getsid | Group and session 1. PID arguments accept 0 or 1 |
 | 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid and 32-bit variants | All return 1000, matching auxv and file records |
 | 122 | uname | Six 65-byte fields identifying XilianOS and i386 |

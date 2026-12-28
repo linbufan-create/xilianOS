@@ -125,7 +125,7 @@ int linux_fcntl(unsigned fd, unsigned cmd, unsigned arg) {
       if (arg & ~(3u | O_LARGEFILE | XOS_O_DIRECTORY | XOS_O_APPEND)) return -22;
       unsigned append = arg & XOS_O_APPEND;
       struct file *f = fs_file(raw);
-      if (append && f && f->ops == &dev_ops) return -22;
+      if (append && f && f->ops == &dev_ops && !dev_stream(f)) return -22;
       o->flags = (o->flags & ~XOS_O_APPEND) | append;
       if (f && f->flags != XOS_O_DIRECTORY) {
         f->flags = (f->flags & ~XOS_O_APPEND) | append;
@@ -271,8 +271,14 @@ static int file_info(const char *path, unsigned fd, struct file_info *out) {
     if (device) {
       dev = 4;
       ino = dev_identity(path, f);
-      if (!dir) rdev = ino == DEV_FB ? 0x1d00 : 0x501;
-      perm = dir ? 0555 : ino == DEV_FB ? 0666 : 0222;
+      switch (ino) {
+        case DEV_FB: rdev = 0x1d00; break;
+        case DEV_CONSOLE: rdev = 0x501; break;
+        case DEV_NULL: rdev = 0x103; break;
+        case DEV_ZERO: rdev = 0x105; break;
+        case DEV_FULL: rdev = 0x107; break;
+      }
+      perm = dir ? 0555 : ino == DEV_CONSOLE ? 0222 : 0666;
     } else if (ram) {
       int id = ram_identity(path ? ram_path(path) : NULL, f, &perm, &links);
       if (id < 0) return id;

@@ -12,6 +12,7 @@ import pacman_multi_sync_wsl as multi
 import pacman_print_wsl as preview
 import pacman_search_wsl as search
 import pacman_sync_wsl as sync
+from pacman_archive import PAYLOAD_LIMIT
 from pacman_rollback import snapshot as contents
 
 
@@ -342,9 +343,11 @@ class SystemUpgrade(unittest.TestCase):
                 self.plan("-Sup", option, reject=True)
 
     def test_eight_full_replacements_and_ninth_archive_rejected(self):
+        chunk = PAYLOAD_LIMIT // 8
+
         def catalog(version, base):
             for i in range(8):
-                files = [(f"bin/p{i}-{j}", bytes([base+8*i+j])*8192, 0o755) for j in range(8)]
+                files = [(f"bin/p{i}-{j}", bytes([base+8*i+j]) * chunk, 0o755) for j in range(8)]
                 deps = [f"p{i+1}={version}"] if i < 7 else []
                 self.bundle(f"p{i}", *deps, version=version, files=files, gzip=bool(i % 2))
 
@@ -360,8 +363,38 @@ class SystemUpgrade(unittest.TestCase):
         self.assertEqual(len(list(self.bin.iterdir())), 64)
         for i in order:
             for j in range(8):
-                self.assertEqual((self.bin / f"p{i}-{j}").read_bytes(), bytes([64+8*i+j])*8192)
+                self.assertEqual((self.bin / f"p{i}-{j}").read_bytes(), bytes([64+8*i+j]) * chunk)
         self.query("-Qqkk")
+
+        # Only the last package in the chain exceeds the per-file limit.
+        # Its short write must undo seven upgrades and restore all 768 KiB.
+        catalog("3-1", 128)
+        self.bundle("p0", "p1=3-1", version="3-1", files=[("bin/p0-0", b"x" * PAYLOAD_LIMIT, 0o755)])
+        before = contents(self.root)
+        create, delete = sync.IN_CREATE, sync.IN_DELETE
+        fd, (local,) = self.watch((self.local, create | delete))
+        self.short_write(chunk)
+        events = self.events(fd, -1)
+        for i in order[:-1]:
+            self.assertIn((local, create, f"p{i}-3-1"), events)
+            self.assertIn((local, delete, f"p{i}-3-1"), events)
+        self.assertIn((local, delete, "p0-2-1"), events)
+        self.assertEqual(contents(self.root), before)
+        self.query("-Qqkk")
+
+    def short_write(self, limit):
+        def limit_file_size():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+            # Keep the data segment and heap below the guest's app arena.
+            resource.setrlimit(resource.RLIMIT_DATA, (3 * 1024 * 1024,) * 2)
+
+        p = subprocess.run([self.binary, "-Su", "-r", self.root, "--config", self.conf,
+                            "--noconfirm"], cwd=self.root, stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=5, umask=0o022, preexec_fn=limit_file_size)
+        self.assertEqual((p.returncode, p.stdout), (1, b""), p)
+        self.assertIn(b"failed to commit transaction", p.stderr)
+        return p
 
     def test_late_payload_short_write(self):
         self.late_short_write(metadata=False)
@@ -393,10 +426,6 @@ class SystemUpgrade(unittest.TestCase):
         self.describe("app", desc, deps=("layer" if mixed else "core=2-1",), version="2-1",
                       files=[("bin/added", b"new", 0o644), ("bin/app", payload, 0o755)])
 
-        def limit_file_size():
-            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
-
         # Track original inodes and the new core record to distinguish
         # rollback from early refusal or a failure in the first package.
         before = contents(self.root)
@@ -406,11 +435,7 @@ class SystemUpgrade(unittest.TestCase):
                  self.local / "app-1-1/desc"]
         with ExitStack() as stack:
             old = [stack.enter_context(path.open("rb")) for path in paths]
-            p = subprocess.run([self.binary, "-Su", "-r", self.root, "--config", self.conf,
-                                "--noconfirm"], cwd=self.root, stdin=subprocess.DEVNULL,
-                               capture_output=True, timeout=5, umask=0o022, preexec_fn=limit_file_size)
-            self.assertEqual((p.returncode, p.stdout), (1, b""), p)
-            self.assertIn(b"failed to commit transaction", p.stderr)
+            p = self.short_write(limit)
             if metadata:
                 self.assertIn(b"could not update database", p.stderr)
             for stream in old:

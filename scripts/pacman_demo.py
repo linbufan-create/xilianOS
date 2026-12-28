@@ -99,6 +99,7 @@ def build_package(work, name, stem, description, files, *, version="1.0-1", deps
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--client", action="store_true", help="package a second pacman for size tests")
     group.add_argument("--upgrade", action="store_true", help="build motd upgrades, a split data package and a conflict")
     group.add_argument("--motd", action="store_true", help="build motd plus its data dependency")
     group.add_argument("--chmod", action="store_true", help="package the numeric Linux chmod utility")
@@ -107,6 +108,13 @@ def main():
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="obj_pmdemo_", dir=BUILD))
+    if args.client:
+        client = (BUILD / "pacman.elf").read_bytes()
+        if not 65536 < len(client) <= 98304:
+            parser.error("expected a pacman build over 64 KiB and at most 96 KiB")
+        build_package(work, "pmclient", "pm_pmclient", "Secondary pacman for payload tests",
+                      {"bin/pmclient": client}, version="3.5.4-1")
+        return
     if args.motd or args.upgrade:
         # 1.10 vs 1.9 exercises numeric version segments, not string ordering.
         build_package(work, "motd-data", "pm_motd_data", "Welcome text",

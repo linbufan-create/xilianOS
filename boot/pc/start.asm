@@ -32,11 +32,15 @@ _start:
     hlt
     jmp .stop
 
-section .rodata align=8
+section .data align=8
 gdt:
     dq 0
     dq 0x00cf9a000000ffff         ; code 0x08, used by the kernel IDT gates
     dq 0x00cf92000000ffff         ; data 0x10
+    times 3 dq 0                  ; reserve entries 3..5
+global pc_tls_slots
+pc_tls_slots:
+    times 3 dq 0                  ; i386 TLS entries 6..8, see tls.c
 gdt_ptr:
     dw gdt_ptr - gdt - 1
     dd gdt

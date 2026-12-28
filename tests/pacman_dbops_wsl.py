@@ -11,6 +11,8 @@ import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 
+from pacman_archive import PAYLOAD_LIMIT
+
 
 IMAGE = Path(__file__).resolve().parents[1] / "build/pacman.elf"
 PAYLOAD = b"xilian\0test\n" + bytes(range(256)) * 19
@@ -130,7 +132,7 @@ class LocalTransactions(unittest.TestCase):
         # The larger compressed case fills the entire data arena, eight slots
         # and all 31 bytes of each pathname, with distinct contents and modes.
         pair = [("bin/z", b"\0z", 0o644), ("bin/abc", PAYLOAD, 0o755)]
-        full = [("bin/" + str(i) * 27, bytes([i]) * 8192, 0o755 if i % 2 else 0o644)
+        full = [("bin/" + str(i) * 27, bytes([i]) * (PAYLOAD_LIMIT // 8), 0o755 if i % 2 else 0o644)
                 for i in reversed(range(8))]
         for members in (pair, full):
             with self.subTest(count=len(members)):
@@ -158,7 +160,7 @@ class LocalTransactions(unittest.TestCase):
 
     def test_multi_file_limits(self):
         first = ("bin/abc", b"a", 0o755)
-        for path, size in [("bin/b", 65536), ("bin/b", 0), ("bin/abc", 5), ("bin/pacman", 1)]:
+        for path, size in [("bin/b", PAYLOAD_LIMIT), ("bin/b", 0), ("bin/abc", 5), ("bin/pacman", 1)]:
             with self.subTest(path=path, size=size):
                 self.bundle([first, (path, b"x" * size, 0o644)])
                 self.call(self.install, reject=True)

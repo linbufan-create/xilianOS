@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted build for the exact upstream source selected by AUR hello.
+pkgname=hello
+pkgver=2.12.3
+pkgrel=1
+pkgdesc='Prints Hello World and more'
+arch=('i386')
+url='https://www.gnu.org/software/hello/'
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'hello.c')
+sha256sums=("$XOS_PORT_SHA256"
+            'c1cc8989d3fc7b3cc97fca71278b1097b035b755607ea7629753d7a57f107252')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_hello.ps1 -Source hello.c
+}
+
+package() {
+  install -Dm755 xos/build/hello.elf "$pkgdir/bin/hello"
+}
