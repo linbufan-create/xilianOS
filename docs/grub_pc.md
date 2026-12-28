@@ -89,6 +89,10 @@ There is no `-kernel` shortcut or connection to a physical serial port.
 Add `--aur` after [building the three ports with --repo](aur.md#install-by-name).
 It includes the package tests, installs GNU Hello and xdump individually,
 then installs all three by name and exercises urlencode in both directions.
+Add `--execve` after building the [replacement probes](execve.md) and
+`--grepcidr` after building [the fourth port](aur.md). Together they
+also replace a running program with pacman and the installed filter.
+The latter flag includes the package tests, so build xostext as well.
 Add `--relative` after building [REL.ELF](uart_elf.md#static-pie) to test
 the self-relocating probe twice. The default PC test
 also exercises the [static PIE](uart_elf.md#static-pie) probe and runs

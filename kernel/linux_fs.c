@@ -89,6 +89,13 @@ int linux_close(unsigned fd) {
   return fs_close(raw);
 }
 
+// Commit only after exec succeeds. Aliases share offsets and directory
+// cookies, but each descriptor has its own close-on-exec bit.
+void linux_fs_exec(void) {
+  for (unsigned i = 0; i < FD_COUNT; ++i)
+    if (fds[i].raw >= 0 && fds[i].cloexec) linux_close(i);
+}
+
 static int copy_fd(int raw, unsigned dst, unsigned cloexec) {
   if (fds[dst].raw >= 0) linux_close(dst);
   fds[dst] = (struct descriptor){raw, cloexec};

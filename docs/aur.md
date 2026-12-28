@@ -1,11 +1,12 @@
 # Build an AUR source port for XilianOS
 
 The host can inspect [AUR](https://wiki.archlinux.org/title/Arch_User_Repository)
-package bases. It cross-builds three reviewed upstream source releases for
+package bases. It cross-builds four reviewed upstream source releases for
 the XilianOS i386 ABI. The on-board pacman performs local transactions.
 
 | AUR base | Source release | Guest program |
 | --- | --- | --- |
+| [grepcidr](https://aur.archlinux.org/packages/grepcidr) | [grepcidr](https://www.pc-tools.net/unix/grepcidr/) 2.0-1 | Filter IPv4 and IPv6 text in local files |
 | [hello](https://aur.archlinux.org/packages/hello) | [GNU Hello](https://www.gnu.org/software/hello/) 2.12.3-1 | Print a greeting |
 | [urlencode](https://aur.archlinux.org/packages/urlencode) | [urlencode](https://github.com/AquilaIrreale/urlencode/tree/v1.6.0) 1.6.0-1 | Encode and decode URL data |
 | [xdump](https://aur.archlinux.org/packages/xdump) | [xdump](https://github.com/xfgusta/xdump/tree/v1.0.0) 1.0.0-1 | Read files as hex and ASCII |
@@ -18,6 +19,8 @@ in a clean checkout with Python 3.10 or newer. Run from the repository root.
 ```powershell
 python -B scripts/xaur.py -Si hello
 python -B scripts/xaur.py -Si yay
+python -B scripts/xaur.py -S grepcidr
+python -B tests/makepkg_i386.py --package grepcidr --check-only
 python -B scripts/xaur.py -S hello urlencode xdump --repo
 python -B tests/aur_repo.py --check-only
 python -B tests/makepkg_i386.py --package urlencode --check-only
@@ -60,13 +63,29 @@ waiting for stdin. Use `-u` for uppercase escapes or `-d` to decode. The
 source is GPL-3.0-or-later and the combined port is GPL-3.0-only. Keep
 the corresponding sources, notices and license with any distribution.
 
-For all three ports the local PKGBUILD and makepkg configuration must match
+`-S grepcidr` checks the AUR metadata and recipe at
+`eebb307fb2c9c20125ff604780a8421b999046df`. It uses HTTPS for the
+[2.0 source archive](https://www.pc-tools.net/files/unix/grepcidr-2.0.tar.gz)
+and verifies both the recipe SHA-512 and SHA-256
+`61886a377dabf98797145c31f6ba95e6837b6786e70c932324b7d6176d50f7fb`.
+The [i386 recipe](../ports/makepkg/grepcidr/PKGBUILD) uses a
+[private copy](../scripts/build_grepcidr.ps1) of the upstream C file.
+It starts with 64 patterns per array, grows them as needed, uses unsigned
+IPv4 shifts and preserves an unterminated final line at a buffer boundary.
+The [adapter](../ports/aur/grepcidr/compat.c) parses addresses in memory,
+sorts patterns and supplies the subset of libc used by this program.
+It needs no network access. Upstream grepcidr.c is GPL-2.0-or-later.
+The combined executable is GPL-3.0-only.
+
+For all four ports the local PKGBUILD and makepkg configuration must match
 the selected XilianOS commit. The builds never source the downloaded
 PKGBUILD. Use `--fetch-only` to populate the revision-specific cache under `build/aur`.
 If upstream changes, review the new version before changing the pins.
 A previously populated cache can be checked and reused without network access.
 
 ```powershell
+python -B scripts/xaur.py -S grepcidr --offline
+wsl -d Ubuntu --exec python3 -B tests/grepcidr_wsl.py build/makepkg_grepcidr.elf -v
 python -B scripts/xaur.py -S hello urlencode xdump --offline --repo
 wsl -d Ubuntu --exec python3 -B tests/urlencode_wsl.py build/makepkg_urlencode.elf -v
 python -B tests/xaur.py -v
@@ -77,7 +96,7 @@ wsl -d Ubuntu --exec python3 -B tests/xdump_wsl.py build/makepkg_xdump.elf -v
 The WSL tests run the same i386 ELFs under Linux. They check option
 handling, failed writes and all 256 byte values for xdump and urlencode.
 For an instruction-level check use the [compact RTL replay](uart_elf.md#compact-rtl-replay)
-with `--hello --urlencode --xdump --repo`.
+with `--hello --urlencode --xdump --grepcidr --repo`.
 
 The [local recipe](../ports/makepkg/hello/PKGBUILD) uses the original C file,
 the project's int 0x80 runtime and a [small compatibility layer](../ports/aur/hello/compat.c)
@@ -92,8 +111,20 @@ redistributing. Do not publish the raw host archive with its build metadata.
 `--repo` creates `build/pm_aur.elf` with the normalized archives from the
 selected builds. The host verifies every source before starting makepkg.
 The bundle accepts one to eight distinct single-program ports and at most
-256 KiB of archives. Only the three names above have reviewed recipes.
+256 KiB of archives. Only the four names above have reviewed recipes.
 The host never runs the external AUR shell scripts.
+
+For the four-program bundle, use the following commands instead of the
+three-program example. Each `--repo` build replaces the host carrier.
+The second line only verifies its contents. The third runs a disposable
+Unicorn guest with the full kernel and pacman bootstrap, installs all four
+in one transaction, runs grepcidr from the desktop and removes the packages.
+
+```powershell
+python -B scripts/xaur.py -S grepcidr hello urlencode xdump --repo
+python -B tests/aur_repo.py --check-only --ports grepcidr hello urlencode xdump
+python -B tests/aur_repo.py --desktop --ports grepcidr hello urlencode xdump
+```
 
 On a full kernel with [pacman staged](pacman.md), use an idle shell and
 an empty or absent `/ram/repo`. Close the serial console before transfer.
@@ -119,6 +150,14 @@ linux /ram/bin/urlencode -f /ram/pm.conf
 linux /ram/bin/xdump -w 4 /ram/pm.conf
 ```
 
+For the four-program bundle add `grepcidr` before `hello` in the install,
+check and removal commands. To try it, create a new text file in an empty
+test session with `write /ram/ip 192.0.2.7`. Run
+`linux /ram/bin/grepcidr -c 192.0.2.7 /ram/ip` and expect `1` and exit
+status 0. Changing the filter to `192.0.2.8` gives `0` and status 1.
+Always specify a file for unattended use. The desktop accepts the same
+arguments in the [confirmation dialog](desktop.md#program-arguments).
+
 For a configuration containing `[options]` and LF, urlencode prints
 `%5boptions%5d%0a`. In the [HD launcher](desktop.md#program-arguments)
 select urlencode, enter `-f /ram/pm.conf` with F11 and confirm with F10.
@@ -131,7 +170,9 @@ Use an idle shell with the [resident client](pacman.md) already staged.
 The test sends the new client separately over UART, uses a unique test
 root in RAMFS, checks the installed bytes and runs the programs. It
 removes the test packages and directory and restores the original view.
-Use `-Package aur` with the three ports built in the order shown above.
+Use `-Package aur` with exactly `hello urlencode xdump` in that order.
+The shorter list fits the private test root and UART line limit together.
+Rebuild that carrier if you selected the four-program bundle above.
 This checks listing, installation by name, integrity, exact ELF bytes,
 program output and removal in one private repository. The single-package
 tests use the separate inbox workflow.
@@ -142,6 +183,7 @@ pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package aur
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package urlencode
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package hello
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package xdump
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package grepcidr
 ```
 
 To keep the program in RAMFS for the current session, use the transfer

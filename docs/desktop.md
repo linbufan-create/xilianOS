@@ -62,6 +62,7 @@ and accepts the shell commands below.
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
 | F10 | `ui launch` | Run the reviewed program once and display its console output |
 | F11 in Apps | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
+| Ctrl+V on an editable HD review | USB viewer only | Prefill the argument editor from the host clipboard |
 | F11 on a program review | `ui args TEXT` / `ui args` | Edit or clear arguments for one launch |
 | F12 | `ui output` | Review the last program's output in this HD desktop session |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
@@ -260,6 +261,12 @@ the arguments for one launch. For example, after installing the
 `-f /ram/pm.conf`. Give `xdump` the arguments `-w 4 /ram/pm.conf`.
 The GUI waits for the program to exit. A filter without a filename may
 need input at the PowerShell console.
+
+With the wide viewer focused on an editable confirmation card, **Ctrl+V**
+reads one line from the PC clipboard into the argument dialog. Nothing is
+sent until you approve the text. Cancel to keep the current arguments.
+A long or invalid line is rejected in full. You still need **F10** or
+**Run** to launch. Older cards without an Args field cannot paste.
 
 ![Argument review for the installed urlencode program](display/launcher-arguments.png)
 

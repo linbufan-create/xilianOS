@@ -2370,6 +2370,72 @@ def check_apps(viewer, desktop):
         simpledialog.askstring = original
 
 
+def check_argument_paste(viewer, desktop):
+    legacy = desktop.replace("Home Files", "Confirm urlencode")
+    review = legacy.replace(" [HD]", " Args [HD]")
+    blocked = legacy.replace(" [HD]", " Invalid [HD]")
+    text = "-f /ram/pm.conf"
+    edited = text + " -u"
+
+    def press(state=4):
+        viewer.key(SimpleNamespace(keysym="v", state=state))
+        viewer.key_release(SimpleNamespace(keysym="v"))
+
+    output = StringIO()
+    with redirect_stdout(output), patch.object(viewer.root, "focus_displayof", return_value=viewer.root) as focus, \
+            patch.object(viewer.root, "clipboard_get", return_value=text) as clipboard, \
+            patch.object(simpledialog, "askstring", return_value=None) as ask:
+        for frame in (desktop, desktop.replace("Home Files", "Apps 1/3"), legacy):
+            viewer.draw(frame)
+            assert "Ctrl+V" not in viewer.hint.cget("text")
+            press()
+        viewer.draw(review)
+        assert "Ctrl+V" in viewer.hint.cget("text")
+        for state in (0, 5, 0x20004):
+            press(state)
+        focus.return_value = None
+        press()
+        focus.return_value = viewer.root
+        viewer.inbox.put(review)
+        press()
+        viewer.inbox.get_nowait()
+        viewer.busy = True
+        press()
+        viewer.busy = False
+        clipboard.assert_not_called()
+        clipboard.side_effect = tk.TclError("no text")
+        press()
+        clipboard.side_effect = None
+        for bad in ("", "a\nF10", "x"*31, "x;y", "a  b", "a b c d e f g h", "\u00e9"):
+            clipboard.return_value = bad
+            press()
+            assert not viewer.busy and "Paste rejected" in viewer.status.cget("text")
+        ask.assert_not_called()
+        clipboard.return_value = text
+        press()
+        assert ask.call_args.kwargs["initialvalue"] == text and not viewer.busy
+        # Even a second identical card invalidates a dialog opened for the first.
+        def stale(*args, **kwargs):
+            viewer.draw(review)
+            return edited
+
+        ask.side_effect = stale
+        press()
+        assert not viewer.busy and not output.getvalue()
+        ask.side_effect = None
+        ask.return_value = edited
+        viewer.draw(blocked)
+        viewer.key(SimpleNamespace(keysym="v", state=4))
+        viewer.send("F10")
+        assert output.getvalue() == "ARGS " + edited + "\n"
+        viewer.draw(review.replace(" Args ", " Args " + edited + " "))
+        viewer.key(SimpleNamespace(keysym="v", state=4))
+        viewer.key_release(SimpleNamespace(keysym="v"))
+        assert ask.call_count == 3 and not viewer.busy
+        viewer.send("F10")
+        assert output.getvalue() == "ARGS " + edited + "\nF10\n"
+
+
 def check_output(viewer, desktop):
     status = "UI GUI Output test-app 2/3 [HD]"
     assert wide_key(status, 27, 118) == wide_key(status, 77, 133) == "LeftArrow"
@@ -2470,6 +2536,7 @@ def run(root, hardware):
     check_inline_filter(viewer, frame)
     check_app_list_keys(viewer, frame)
     check_apps(viewer, desktop)
+    check_argument_paste(viewer, desktop)
     check_output(viewer, desktop)
     out = StringIO()
     with redirect_stdout(out):

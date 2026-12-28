@@ -48,14 +48,16 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-The [AUR source adapter](docs/aur.md) cross-builds three reviewed programs.
+The [AUR source adapter](docs/aur.md) cross-builds four reviewed programs.
 Run `python -B scripts/xaur.py -S hello urlencode xdump --repo` on the PC.
 It verifies the pinned recipes and sources, then uses local build scripts.
 [Transfer the bundle](docs/aur.md#install-by-name) to populate the offline
 repository in RAMFS. On the board, `pacman -S --noconfirm hello urlencode xdump`
 installs all three by name. Run `linux /ram/bin/urlencode -f /ram/pm.conf`
 to encode the configuration or `linux /ram/bin/xdump -w 4 /ram/pm.conf`
-to inspect its bytes. `-Si BASE` on the PC only reads metadata. There is
+to inspect its bytes. For the fourth program, prepend `grepcidr` to the
+package list in both commands. It counts matching IPv4 or IPv6 lines
+in local files. `-Si BASE` on the PC only reads metadata. There is
 no on-board AUR helper or general PKGBUILD runner.
 
 Build the [xostext package](docs/pacman.md#build-cat-and-head) with
@@ -253,7 +255,9 @@ in the list and press Enter to apply the filter. **Ctrl+F** opens the search
 dialog. A blank search clears the filter. Press Enter again to select
 `motd`, check its path, then press F10 to run it or Esc to cancel. On the
 [confirmation card](docs/desktop.md#program-arguments), press F11 to edit
-arguments for this launch. The HD desktop shows the program's output and exit
+arguments for this launch. In the wide USB viewer, Ctrl+V opens the
+argument editor with a valid clipboard line. Review the text before
+confirming and press F10 to run. The HD desktop shows the output and exit
 status. Press Enter to return to your workspace or F12 to review the last
 output without starting the program again.
 
@@ -624,11 +628,16 @@ Use `-Source` and `-Output` for a freestanding source with its own `_start`.
 
 The [initial stack](kernel/linux_stack.c) uses the top 4 KiB application page.
 ESP points to argc, followed by argv pointers and NULL, envp pointers and
-NULL, then auxv pairs ending in AT_NULL. Up to eight words include argv[0].
-The environment contains `PATH=/ram:/sd`, `HOME=/` and `LANG=C`. Auxiliary
+NULL, then auxv pairs ending in AT_NULL. Shell launches accept up to eight
+words including argv[0]. The board shell sets `PATH=/ram:/sd`, `HOME=/` and `LANG=C`. Auxiliary
 values include the mapped program headers, page size, entry, platform,
 executable path and synthetic user IDs. AT_RANDOM is omitted without an
 entropy source.
+
+[execve](docs/execve.md) replaces the active Linux program with a RAMFS
+executable. The caller supplies up to 16 arguments and 16 environment strings,
+all within one initial stack page. The PID, working directory, umask and
+shared file positions survive. There is no fork or wait.
 
 Use a little-endian i386 static ET_EXEC or a supported static PIE.
 After applying any fixed load bias, PT_LOAD segments must fit
@@ -650,13 +659,14 @@ file with that name is left untouched and the test stops. Expect
 
 | i386 number | Call | XilianOS behavior |
 |---|---|---|
+| 11 | execve | Replace the active image on full kernels. The C2 recovery shell returns -ENOSYS |
 | 192 | mmap2 | Private anonymous read/write memory only. Use prot 3, flags 0x22, fd -1 and page offset 0 |
 | 91 | munmap | Page-aligned start and a nonzero length rounded up to 4 KiB. A partial unmap preserves both neighbors |
 | 180, 181 | pread64, pwrite64 | Use an explicit 64-bit byte offset without moving the shared file position |
 | 145, 146 | readv, writev | Up to 1024 i386 pointer/length pairs. Skip empty buffers, stop on short transfers and return bytes already transferred on a later error |
 | 20, 64, 224 | getpid, getppid, gettid | One task with PID and TID 1, parent 0 |
 | 258 | set_tid_address | Single-task TID, no shared address space or exit wakeup |
-| 243, 244 | set_thread_area, get_thread_area | PC only, three i386 GDT slots |
+| 243, 244 | set_thread_area, get_thread_area | Three i386 GDT slots on PC, one slot on GS-enabled compact hardware |
 | 65, 132, 147 | getpgrp, getpgid, getsid | Group and session 1. PID arguments accept 0 or 1 |
 | 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid and 32-bit variants | All return 1000, matching auxv and file records |
 | 122 | uname | Six 65-byte fields identifying XilianOS and i386 |
@@ -706,7 +716,8 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | 55, 221 | fcntl, fcntl64 | F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and append control via F_SETFL |
 
 Each launch has 32 descriptor numbers backed by at most four independent VFS
-opens. CLOEXEC is per descriptor. There is no execve yet. Unlinking or replacing a
+opens. A successful execve closes only descriptors marked CLOEXEC.
+Unlinking or replacing a
 RAMFS file keeps its old contents accessible through existing handles
 until the last close. Cross-mount renames return `-EXDEV`.
 The Linux SD mount stays read-only.

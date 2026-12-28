@@ -31,7 +31,7 @@ def compile_cpu(directory, hardware, msys, gs_tls):
     abi = "-D_GLIBCXX_USE_CXX11_ABI=0 -B" + (msys / "ucrt64/bin").as_posix() + "/"
     subprocess.run([msys / "ucrt64/bin/verilator_bin.exe", "--cc", "--exe", "--build", "-j", "4",
                     "--top-module", "xilian32_compact", "-GEXTERNAL_RAM=1'b1", "-GUNIFIED=1'b1",
-                    *(["-GGS_TLS=1'b1"] if opts.gs_tls else []),
+                    *(["-GGS_TLS=1'b1"] if gs_tls else []),
                     "-Wall", "-Wno-DECLFILENAME", "-Wno-UNUSEDPARAM",
                     "-CFLAGS", abi, "-LDFLAGS", abi + " -static", "--Mdir", "obj", "-o", "sim.exe",
                     *(Path(f).name for f in rtl), "compact_uart.cpp"],
@@ -87,6 +87,30 @@ def run(directory, opts):
         command("write /ram/raw a+b%21%0a", "OK")
         upload("makepkg_urlencode.elf", " -f /ram/raw", "a%2bb%2521%250a")
         upload("makepkg_urlencode.elf", " -f /ram/raw -d", "a b!")
+    if opts.grepcidr:
+        command("write /ram/ip 192.0.2.7", "OK")
+        upload("makepkg_grepcidr.elf", " -c 192.0.2.0/24 /ram/ip", "1")
+        upload("makepkg_grepcidr.elf", " -c 192.0.2.8 /ram/ip", "0\r\nExit 1", success=False)
+    if opts.execve:
+        upload("EXECINIT.ELF", "", "exec target ready")
+        upload("EXEC.ELF", " /ram", "i386 execve OK")
+        command("rm /ram/child", "OK")
+        command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
+    if opts.exec_packages:
+        # Keep this profile separate from --repo to fit the RTL cycle budget.
+        upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
+        upload("pm_grepcidr.elf", " put", "Saved /ram/local.pkg.tar")
+        upload("REPLACE.ELF", " /ram/bin/pacman -U --noconfirm /ram/local.pkg.tar",
+               "installed grepcidr 2.0-1")
+        upload("REPLACE.ELF", " /ram/bin/pacman -Qkk grepcidr",
+               "grepcidr: 1 total file, 0 altered files")
+        command("write /ram/line 192.0.2.7", "OK")
+        upload("REPLACE.ELF", " /ram/bin/grepcidr -c 192.0.2.7 /ram/line", "1")
+        upload("REPLACE.ELF", " /ram/bin/grepcidr -c 192.0.2.8 /ram/line",
+               "0\r\nExit 1", success=False)
+        upload("REPLACE.ELF", " /ram/bin/pacman -R --noconfirm grepcidr",
+               "removed grepcidr 2.0-1")
+        command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     if opts.repo:
         upload("pm_aur.elf", " init 12345678", "Repository ready")
         upload("pm_aur.elf", " clean 12345678", "Repository removed")
@@ -107,7 +131,12 @@ if __name__ == "__main__":
     parser.add_argument("--hello", action="store_true", help="also run the cross-built GNU Hello")
     parser.add_argument("--xdump", action="store_true", help="also test xdump on a RAMFS file")
     parser.add_argument("--urlencode", action="store_true", help="encode and decode a RAMFS file")
-    parser.add_argument("--repo", action="store_true", help="stage and remove the reviewed repository")
+    parser.add_argument("--grepcidr", action="store_true", help="test the offline text filter")
+    parser.add_argument("--execve", action="store_true", help="replace a running guest via int 80h")
+    package_mode = parser.add_mutually_exclusive_group()
+    package_mode.add_argument("--repo", action="store_true", help="stage and remove the reviewed repository")
+    package_mode.add_argument("--exec-packages", action="store_true",
+                              help="use execve to install, check, run and remove grepcidr")
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--legacy-tls", action="store_true", help="reject PT_TLS on unextended RTL")
     profile.add_argument("--gs-tls", action="store_true", help="build GS_TLS and run two static TLS probes")
@@ -115,7 +144,7 @@ if __name__ == "__main__":
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     opts = parser.parse_args()
     if opts.embedded and (opts.relative or opts.gs_tls or opts.legacy_tls or opts.hello or opts.xdump
-                          or opts.urlencode or opts.repo):
+                          or opts.urlencode or opts.repo or opts.grepcidr or opts.execve or opts.exec_packages):
         parser.error("the embedded shell does not provide the UART ELF transfer command")
     work = Path(tempfile.mkdtemp(dir=BUILD, prefix="obj_compact_"))
     print("RTL simulation directory", work, flush=True)

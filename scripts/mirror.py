@@ -749,6 +749,7 @@ class Viewer:
         ctrl = state & 4 or self.controls
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
+        paste = state & 4 and symbol in ("v", "V")
         recent = ctrl and symbol in ("r", "R")
         desktop = ctrl and symbol in ("d", "D")
         side = state & ALT and symbol in ("Left", "Right")
@@ -768,11 +769,11 @@ class Viewer:
         menu_chord = symbol == "F3" and state & ALT
         if (not repeat and not self.opening_search and not search_chord and not desktop
                 and not side and not parent and not apps and not forget and not review and not list_key
-                and not self.window_menu and not menu_chord
+                and not self.window_menu and not menu_chord and not paste
                 and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent and not move_pin):
             # A modifier added while a movement key repeats must not hide
             # the desktop or focus the other pane. Keep plain repeats intact.
-            if symbol in ("d", "D", "Left", "Right", "Up", "r", "R"):
+            if symbol in ("d", "D", "Left", "Right", "Up", "r", "R", "v", "V"):
                 self.held_navigation.add(code)
             return False
         self.shortcut_release = None
@@ -780,6 +781,15 @@ class Viewer:
         # Never reinterpret a rejected chord or a delayed repeat as a
         # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
+            return True
+        if paste:
+            # Only a fresh, focused Ctrl+V on the argument card may read
+            # the host clipboard. The dialog still needs explicit approval.
+            if (self.view and self.view.editable and not state & (ALT | 1)
+                    and code not in self.held_navigation and not self.closing
+                    and not (stamp and self.navigation_release == (code, stamp))
+                    and self.inbox.empty() and self.root.focus_displayof() is not None):
+                self.send("F11", paste=True)
             return True
         if review:
             if not ctrl and not state & (ALT | 1) and not self.closing and self.inbox.empty():
@@ -1289,7 +1299,7 @@ class Viewer:
             return
         self.send("UpArrow" if delta > 0 else "DownArrow")
 
-    def send(self, key):
+    def send(self, key, *, paste=False):
         if self.window_menu:
             # A toolbar click dismisses the popup without activating the button.
             self.dismiss_window_menu()
@@ -1314,11 +1324,28 @@ class Viewer:
         self.busy = True
         self.panel.configure(cursor="")
         if key == "F11" and self.view.editable:
+            review = self.view
+            initial = review.arguments
+            if paste:
+                try:
+                    initial = self.root.clipboard_get()
+                except (tk.TclError, UnicodeError):
+                    initial = ""
+                # Reject entire input, never trim or forward a partial line.
+                if len(initial) > 30 or not APP_ARGS.fullmatch(initial):
+                    self.busy = False
+                    self.status.config(text="Paste rejected. Arguments unchanged. Use F11 to edit.")
+                    return
             value = simpledialog.askstring("Launch arguments", "Up to 7 words, 30 characters total. "
                                            "Use letters, digits, . _ + / - and single spaces. Blank clears.",
-                                           parent=self.root, initialvalue=self.view.arguments)
-            if value is None:
+                                           parent=self.root, initialvalue=initial)
+            # Tk processes other events during a modal dialog. Do not apply
+            # the result to a different review, even if its text is identical.
+            if self.view is not review:
+                return
+            if value is None or self.closing or not self.inbox.empty():
                 self.busy = False
+                self.status.config(text=self.last)
                 return
             # Replace malformed input with a fixed rejection. The board will
             # discard old arguments and disable Run until repaired or cleared.
@@ -1381,7 +1408,7 @@ class Viewer:
             self.view = self.view._replace(dock=True)
         hint = "Arrows / WASD"
         if self.view and self.view.editable:
-            hint = "F11 Edit arguments  /  Esc Cancel" if self.view.invalid else "F11 Edit arguments  /  F10 Run"
+            hint = "F11 Args  Ctrl+V Paste  " + ("Esc Cancel" if self.view.invalid else "F10 Run")
         elif self.view and self.view.page == "Forget":
             hint = "Y Clear all recent apps  /  Esc Cancel"
         elif self.view and self.view.can_place:

@@ -327,6 +327,49 @@ static void positioned_io(void) {
   assert(linux_seek(fd, 0, 1) == 10 && !linux_close(fd));
 }
 
+static void close_on_exec(void) {
+  enum { CLOEXEC = 0x80000, GETFD = 1, SETFD = 2, GETFL = 3, DUPFD_CLOEXEC = 1030 };
+  unsigned char entry[24];
+  char cwd[XOS_PATH_MAX] = "/sd";
+  linux_fd_begin();
+  assert(!ram_used_kib() && linux_umask(0077) == 0022);
+  assert(!linux_mkdir("/ram/run", 0777));
+  int dir = linux_open("/ram/run", XOS_O_DIRECTORY | CLOEXEC, 0);
+  assert(dir == 3 && linux_dup(dir, 0, 0, 41) == 4);
+  assert(!linux_fchdir(dir, cwd) && linux_dents(dir, entry, sizeof entry, 1) == 24);
+  int drop = linux_open("/ram/run/drop", XOS_O_CREAT | XOS_O_RDWR | CLOEXEC, 0666);
+  int keep = linux_open("/ram/run/keep", XOS_O_CREAT | XOS_O_RDWR | XOS_O_APPEND, 0666);
+  assert(drop == 5 && keep == 6);
+  assert(fs_write(linux_resolve(drop), "x", 1) == 1 && !ram_unlink("/run/drop"));
+  assert(fs_write(linux_resolve(keep), "abc", 3) == 3 && !ram_unlink("/run/keep"));
+  assert(ram_used_kib() == 8);
+  assert(linux_fcntl(drop, DUPFD_CLOEXEC, 31) == 31);
+  assert(linux_dup(keep, 0, CLOEXEC, 330) == 0);
+  assert(linux_fcntl(keep, DUPFD_CLOEXEC, 12) == 12 && !linux_fcntl(12, SETFD, 0));
+  assert(!linux_fcntl(1, SETFD, 1) && linux_dup(1, 17, 0, 63) == 17);
+
+  linux_fs_exec();
+  assert(linux_resolve(0) == -9 && linux_resolve(1) == -9 && linux_resolve(2) == 2);
+  assert(linux_resolve(17) == 1 && linux_fcntl(17, GETFD, 0) == 0);
+  assert(linux_resolve(dir) == -9 && linux_resolve(drop) == -9 && linux_resolve(31) == -9);
+  assert(!strcmp(cwd, "/ram/run") && linux_umask(0022) == 0077);
+  assert(linux_dents(4, entry, sizeof entry, 1) == 24 && !strcmp((char *)entry+19, ".."));
+  assert(ram_used_kib() == 4 && linux_fcntl(12, GETFL, 0) == (XOS_O_RDWR | XOS_O_APPEND));
+  assert(linux_seek(keep, 0, 1) == 3 && linux_seek(12, -1, 1) == 2);
+  assert(linux_seek(keep, 0, 1) == 2 && !linux_fcntl(12, GETFD, 0));
+
+  // Reuse descriptor zero and the released VFS slot. Neither should
+  // inherit the old close-on-exec bit or the deleted file's position.
+  assert(linux_open("/ram/run/new", XOS_O_CREAT | XOS_O_RDWR, 0600) == 0);
+  assert(linux_resolve(0) == 4 && !linux_seek(0, 0, 1));
+  assert(!linux_fcntl(keep, SETFD, 1) && !linux_fcntl(12, SETFD, 1));
+  linux_fs_exec();
+  assert(linux_resolve(0) == 4 && linux_resolve(1) == -9 && !ram_used_kib());
+  assert(linux_close(keep) == -9 && linux_close(12) == -9);
+  assert(!linux_close(17) && !linux_close(4) && !linux_close(0));
+  assert(!ram_unlink("/run/new") && !fs_remove("/ram/run", 1));
+}
+
 int main(void) {
   unsigned char data[513], *p = data + 1;
   linux_fd_begin();
@@ -402,6 +445,8 @@ int main(void) {
   change_modes();
   access_checks();
   positioned_io();
+  close_on_exec();
+  puts("XILIANOS LINUX CLOSE ON EXEC HOST PASS");
   puts("XILIANOS LINUX POSITIONED HOST PASS");
   puts("XILIANOS LINUX CHMOD HOST PASS");
   puts("XILIANOS LINUX UMASK HOST PASS");

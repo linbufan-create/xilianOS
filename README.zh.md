@@ -31,7 +31,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-目前有三个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S hello urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，便可用 `pacman -S --noconfirm hello urlencode xdump` 一次按名称安装三个程序。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
+目前有四个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S hello urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，便可用 `pacman -S --noconfirm hello urlencode xdump` 一次按名称安装三个程序。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。在构建和安装命令的包名列表开头都加上 `grepcidr`，还可以安装第四个程序，用来筛选本地文本里的 IPv4 和 IPv6 地址。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
 
 在仓库根目录运行 `python -B scripts/makepkg_xos.py xostext` 可将 [cat 和 head](docs/pacman.md#build-cat-and-head) 打包。安装后，`linux /ram/bin/cat /ram/pm.conf` 会执行软件包里的程序。`linux /ram/bin/head -n 1 /ram/pm.conf` 只读取第一行。`cat` 这个 Shell 内置命令仍然保留。
 
@@ -129,7 +129,7 @@ pacman -R --noconfirm machine
 
 ![i386 桌面启动器中的最近使用列表](docs/display/launcher-recent.png)
 
-**Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。新版宽屏[启动确认框](docs/desktop.md#program-arguments)支持按 F11 或点击 Args 输入本次运行的参数，例如给 `urlencode` 填入 `-f /ram/pm.conf`。最多 7 个单词、共 30 个 ASCII 字符。输入有误时运行按钮会锁定，改正或清空后才能继续。最近使用列表只记录程序名。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
+**Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。新版宽屏[启动确认框](docs/desktop.md#program-arguments)支持按 F11 或点击 Args 输入本次运行的参数，例如给 `urlencode` 填入 `-f /ram/pm.conf`。在宽屏 USB 镜像的确认框里按 Ctrl+V，可以把符合格式的剪贴板文本填入编辑窗口。确认参数后还要按 F10 或点击 Run 才会启动。最多 7 个单词、共 30 个 ASCII 字符。输入有误时运行按钮会锁定，改正或清空后才能继续。最近使用列表只记录程序名。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 
@@ -358,7 +358,9 @@ linux /sd/ABI.ELF alpha "two words"
 
 前两条使用[内置的独立 ELF](tests/linux_entry.s)，预期输出 `i386 stack envp auxv regs errno OK` 和 `Exit 37`。`linux :abi wrong` 故意传入错误参数，预期 `Exit 11`。第三条要求卡上已有相应文件。以 `pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi` 生成 `build/ABI.ELF`，也可以用 `-Source` 和 `-Output` 指定自带 `_start` 的无运行库源码和目标文件。
 
-[初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。包含程序名在内最多 8 个参数。环境固定为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
+[初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。从开发板的 shell 启动时，包含程序名在内最多 8 个参数。默认环境为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
+
+完整内核支持 [execve](docs/execve.md)。运行中的 Linux 程序可以用 RAMFS 里的另一个可执行文件替换自身，成功后直接进入新程序的入口。调用者最多可传入 16 个参数和 16 条环境字符串，连同路径、指针和 auxv 一起放入 4 KiB 初始栈页。PID、当前目录、umask 和共享文件偏移保持不变。系统仍为单任务，暂不支持 fork 和 wait。
 
 程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接或进程隔离。默认紧凑核拒绝 PT_TLS。可选 `-GsTls` 配置为单任务提供一个 GS 基址，使用 `set_thread_area` 和 `get_thread_area` 管理。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
 
@@ -368,13 +370,14 @@ linux /sd/ABI.ELF alpha "two words"
 
 | i386 编号 | 调用 | XilianOS 行为 |
 |---|---|---|
+| 11 | execve | 完整内核可替换当前程序。C2 恢复版返回 -ENOSYS |
 | 192 | mmap2 | 仅支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
 | 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
 | 180、181 | pread64、pwrite64 | 按指定的 64 位字节偏移读写，不移动共享文件位置 |
 | 145, 146 | readv, writev | 最多 1024 组 i386 地址与长度。跳过空缓冲区，遇到短传输停止，后续出错时返回已传输的字节数 |
 | 20, 64, 224 | getpid, getppid, gettid | 单任务，PID 和 TID 为 1，父进程号为 0 |
 | 258 | set_tid_address | 返回单任务 TID，没有共享地址空间的其他任务及退出唤醒 |
-| 243, 244 | set_thread_area, get_thread_area | 仅 PC 版，三个 i386 GDT 槽位 |
+| 243, 244 | set_thread_area, get_thread_area | PC 版有三个 i386 GDT 槽位，启用 GS 的紧凑核有一个槽位 |
 | 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0 或 1 |
 | 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid 及其 32 位版本 | 均返回 1000，与 auxv 和文件记录一致 |
 | 122 | uname | 返回 6 个各占 65 字节的字段，系统名为 XilianOS，机器类型为 i386 |
@@ -409,7 +412,7 @@ linux /sd/ABI.ELF alpha "two words"
 | 54 | ioctl | /dev/fb0 支持 FBIOGET_VSCREENINFO 和 FBIOGET_FSCREENINFO |
 | 55、221 | fcntl、fcntl64 | 支持 F_DUPFD、F_DUPFD_CLOEXEC、F_GETFD、F_SETFD、F_GETFL 和 F_SETFL 的追加标志 |
 
-每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。CLOEXEC 按描述符保存，目前没有 execve。RAMFS 文件被 unlink 或被改名操作替换后，仍可通过已有描述符读写原文件，最后一个打开实例关闭时回收数据。跨挂载点改名返回 `-EXDEV`。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
+每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。execve 成功时只关闭带 CLOEXEC 标记的描述符，失败时所有描述符保留。RAMFS 文件被 unlink 或被改名操作替换后，仍可通过已有描述符读写原文件，最后一个打开实例关闭时回收数据。跨挂载点改名返回 `-EXDEV`。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
 
 目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
 

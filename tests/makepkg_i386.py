@@ -9,6 +9,7 @@ import tarfile
 BUILD = Path(__file__).resolve().parents[1] / "build"
 # Independent expectations for makepkg ports and one locally packed size probe.
 RECIPES = {
+    "grepcidr": ("2.0-1", "Filter IPv4 and IPv6 addresses matching CIDR patterns", ("grepcidr",)),
     "urlencode": ("1.6.0-1", "base64-like encoder/decoder for URL percent-encoding", ("urlencode",)),
     "xdump": ("1.0.0-1", "Display file contents in hexadecimal and ASCII", ("xdump",)),
     "hello": ("2.12.3-1", "Prints Hello World and more", ("hello",)),
@@ -91,6 +92,14 @@ def run(kernel, name, carrier):
             (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
             (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
         ])
+    elif name == "grepcidr":
+        cases.extend([
+            (f"write {base}/i 192.0.2.7", "OK"),
+            (f"linux {base}/bin/grepcidr -c 192.0.2.7 {base}/i", "1\r\nExit 0"),
+            (f"linux {base}/bin/grepcidr -c 192.0.2.8 {base}/i", "0\r\nExit 1"),
+            (f"cat {base}/i", "192.0.2.7"),
+            (f"rm {base}/i", "OK"),
+        ])
     elif name == "urlencode":
         cases.append((f"linux {base}/bin/urlencode -f /ram/pm.conf", "%5boptions%5d%0a\r\nExit 0"))
         cases.append((f"linux {base}/bin/urlencode -f /ram/pm.conf -u", "%5Boptions%5D%0A\r\nExit 0"))
@@ -139,6 +148,13 @@ def run(kernel, name, carrier):
     ])
     if name == "vercmp":
         cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
+    elif name == "grepcidr":
+        cases.extend([
+            ("write /ram/example 2001:db8::12", "OK"),
+            ("linux /ram/bin/grepcidr -c 2001:db8::/32 /ram/example", "1\r\nExit 0"),
+            ("linux /ram/bin/grepcidr -c 192.0.2.0/24 /ram/example", "0\r\nExit 1"),
+            ("rm /ram/example", "OK"),
+        ])
     elif name == "urlencode":
         cases.extend([
             ("write /ram/encoded Tang+Nano%2B20K%21%0a", "OK"),

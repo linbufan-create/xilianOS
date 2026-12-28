@@ -79,6 +79,10 @@ __asm__(
   "  iretl\n"
   ".global syscall_gate\n"
   "syscall_gate:\n"
+#ifdef XOS_PC
+  // Enter C with forward string operations. IRET restores the caller's DF.
+  "  cld\n"
+#endif
   "  cmpl $0, linux_mode\n"
   "  je 2f\n"
   "  cmpl $252, %eax\n"
@@ -121,6 +125,10 @@ __asm__(
   // Linux _start sees argc at ESP, without a return PC or XilianOS API.
   "  movl 20(%edx), %eax\n"
   "  movl 36(%edx), %esp\n"
+  "linux_start:\n"
+#ifdef XOS_PC
+  "  cld\n"
+#endif
   "  xorl %ebp, %ebp\n"
   "  xorl %ebx, %ebx\n"
   "  xorl %ecx, %ecx\n"
@@ -128,6 +136,12 @@ __asm__(
   "  xorl %edi, %edi\n"
   "  xorl %edx, %edx\n"
   "  jmp *%eax\n"
+  // execve discards the old interrupt frame. Do not save another kernel_sp.
+  "  .global app_replace\n"
+  "app_replace:\n"
+  "  movl 4(%esp), %eax\n"
+  "  movl 8(%esp), %esp\n"
+  "  jmp linux_start\n"
   "4:\n"
   "  movl $0x7eff00, %esp\n"
   "  pushl %edx\n"

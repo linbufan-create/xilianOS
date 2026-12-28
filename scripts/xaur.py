@@ -34,6 +34,16 @@ class Port:
 # Pin every input independently of each AUR recipe and its choice of digest.
 GNU = "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
 PORTS = {
+    "grepcidr": Port(xos.GREPCIDR, "eebb307fb2c9c20125ff604780a8421b999046df",
+                     "http://www.pc-tools.net/files/unix/grepcidr-2.0.tar.gz",
+                     "https://www.pc-tools.net/files/unix/grepcidr-2.0.tar.gz",
+                     "i686", ("grepcidr.c", "COPYING"), {
+        ".SRCINFO": "a6c4965dbe8946ed95ed0a86d817bc87b011f10d9c4053f553a88dcbc200d2bc",
+        "PKGBUILD": "f739e612bcac0ba484cd3477eac0ab00905518d0084570e272805ef28637563a",
+        "grepcidr-2.0.tar.gz": "61886a377dabf98797145c31f6ba95e6837b6786e70c932324b7d6176d50f7fb",
+        "grepcidr.c": "437b694ac7048fd5f340aa06ea8b52b18533be5f703aca9122dd59ad7767ad30",
+        "COPYING": "c8d47f38980adf051103a9286c7e5a4e221a7b2f19d4706bb4e26ebb076caae6",
+    }),
     "hello": Port(xos.HELLO, "5ebfec0b8e0923aa40f058d64bb7d2c49f428221",
                   GNU, GNU, "i686", ("src/hello.c", "COPYING"), {
         ".SRCINFO": "ab9b7eb8d483828fcdd91be6613c1f3db19a707bc27abe93d11a23046678f48c",

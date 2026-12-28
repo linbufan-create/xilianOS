@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Attach to an idle, already staged session. Use only this run's private root.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
-      [ValidateSet('vercmp','xostext','hello','xdump','urlencode','pmclient','aur')][string]$Package = 'vercmp')
+      [ValidateSet('vercmp','xostext','hello','xdump','urlencode','grepcidr','pmclient','aur')][string]$Package = 'vercmp')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pm = "$root/build/pacman.elf"
@@ -22,11 +22,12 @@ if ($batch) {
   $label = 'vercmp 3.5.4-1'
   $listing = "vercmp $base/bin/vercmp"
   $integrity = 'vercmp: 1 total file, 0 altered files'
-} elseif ($Package -cin @('pmclient','hello','xdump','urlencode')) {
+} elseif ($Package -cin @('pmclient','hello','xdump','urlencode','grepcidr')) {
   $label = switch ($Package) {
     'hello' { 'hello 2.12.3-1' }
     'xdump' { 'xdump 1.0.0-1' }
     'urlencode' { 'urlencode 1.6.0-1' }
+    'grepcidr' { 'grepcidr 2.0-1' }
     'pmclient' { 'pmclient 3.5.4-1' }
   }
   $listing = "$Package $base/bin/$Package"
@@ -105,6 +106,17 @@ try {
     Test-XosShell "linux $base/bin/vercmp 1:1.0-1 9.9-9" "1`nExit 0"
   } elseif ($Package -ceq 'pmclient') {
     Test-XosShell "linux $base/bin/pmclient -Q pacman" "pacman 3.5.4-1`nExit 0"
+  } elseif ($Package -ceq 'grepcidr') {
+    # A local documentation address in this invocation's fresh private root.
+    Test-XosShell "ls $base/i" 'Not found'
+    Test-XosShell "write $base/i 192.0.2.7" 'OK'
+    try {
+      Test-XosShell "linux $base/bin/grepcidr -c 192.0.2.7 $base/i" "1`nExit 0"
+      Test-XosShell "linux $base/bin/grepcidr -c 192.0.2.8 $base/i" "0`nExit 1"
+    } finally {
+      Test-XosShell "cat $base/i" '192.0.2.7'
+      Test-XosShell "rm $base/i" 'OK'
+    }
   } elseif ($Package -ceq 'urlencode') {
     Test-XosShell "linux $base/bin/urlencode -f /ram/pm.conf" "%5boptions%5d%0a`nExit 0"
   } elseif ($batch -or $Package -ceq 'xdump') {

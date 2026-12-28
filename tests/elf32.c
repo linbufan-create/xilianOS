@@ -94,6 +94,26 @@ static void test_startup(void) {
   assert(page[k] == 31 && !strcmp(string_at(page[k+1]), "/ram/bin/program"));
   assert(!linux_stack(page, &info, 0, argv, NULL));
   assert(!linux_stack(page, &info, 9, argv, NULL));
+  struct linux_initial plan;
+  const char *args[16], *env[16];
+  for (unsigned i = 0; i < 16; i++) {
+    args[i] = i & 1 ? "a" : "b";
+    env[i] = i & 1 ? "X=" : "Y=two words";
+  }
+  assert(linux_stack_plan(&plan, page, 16, args, 16, env, "./program"));
+  assert(!(plan.sp & 15) && plan.sp >= LINUX_STACK_PAGE);
+  k = (plan.sp - LINUX_STACK_PAGE) / 4;
+  assert(page[k++] == 16);
+  for (int i = 0; i < 16; i++) assert(!strcmp(string_at(page[k++]), args[i]));
+  assert(!page[k++]);
+  for (int i = 0; i < 16; i++) assert(!strcmp(string_at(page[k++]), env[i]));
+  assert(!page[k++] && page+k == plan.aux);
+  assert(page[k] == 3 && !page[k+1]);
+  linux_stack_bind(&plan, &info);
+  assert(page[k+1] == info.phdr && page[k+5] == info.phnum && page[k+13] == info.entry);
+  assert(!linux_stack_plan(&plan, page, 17, args, 0, NULL, "./program"));
+  assert(!linux_stack_plan(&plan, page, 1, args, 17, env, "./program"));
+  assert(linux_stack_plan(&plan, page, 1, args, 0, NULL, "./program"));
   char huge[4097];
   memset(huge, 'x', sizeof huge);
   huge[4096] = 0;

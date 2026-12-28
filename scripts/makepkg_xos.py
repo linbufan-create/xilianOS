@@ -41,6 +41,11 @@ TEXT = Recipe(
     "xostext", "1.0-1", "Read regular files with cat and head", ("cat", "head"),
     ("scripts/build_app.ps1", "apps/tools/tool.h", "apps/tools/cat.c", "apps/tools/head.c"))
 # xaur supplies the checked C file, never a remote shell recipe.
+GREPCIDR = Recipe(
+    "grepcidr", "2.0-1", "Filter IPv4 and IPv6 addresses matching CIDR patterns", ("grepcidr",),
+    ("scripts/build_grepcidr.ps1", "ports/aur/grepcidr", "ports/pacman/entry.s",
+     "ports/pacman/getopt.c", "ports/pacman/posix.c", "ports/pacman/strings.c",
+     "ports/pacman/include", "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
 HELLO = Recipe(
     "hello", "2.12.3-1", "Prints Hello World and more", ("hello",),
     ("scripts/build_hello.ps1", "ports/aur/hello", "ports/pacman/entry.s",

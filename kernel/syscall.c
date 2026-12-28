@@ -9,6 +9,7 @@
 #include "linux_fs.h"
 #include "linux_memory.h"
 #include "linux_tls.h"
+#include "linux_stack.h"
 #include "tn20.h"
 #include "../apps/syscall.h"
 #include <string.h>
@@ -234,6 +235,91 @@ static int rename_at(unsigned oldfd, uint32_t a, unsigned newfd, uint32_t b) {
   return rc ? rc : path_renameat(src, from, dst, to);
 }
 
+#ifndef XOS_NO_EXECVE
+extern _Noreturn void app_replace(uint32_t entry, uint32_t sp);
+
+// Pointer vectors may be unaligned and can straddle a mapping boundary.
+// Cap total scanning as well as the final page including auxv and strings.
+static int exec_vector(uint32_t address, const char **out, unsigned *budget) {
+  if (!address) return 0;
+  for (unsigned i = 0; ; ++i, address += 4) {
+    uint32_t p;
+    if (!valid(address, 4)) return -14;
+    memcpy(&p, (const void *)address, 4);
+    if (!p) return (int)i;
+    if (i == LINUX_VECTOR_MAX) return -7;
+    out[i] = (const char *)p;
+    do {
+      if (!*budget) return -7;
+      --*budget;
+      if (!valid(p, 1)) return -14;
+    } while (*(const char *)p++);
+  }
+}
+
+// RAMFS is the executable mount. Use a temporary reference so an image
+// change does not need a free guest descriptor or disturb a shared offset.
+static int exec_image(const char *path, struct elf32_info *info) {
+  int rc = linux_access(path, 0, 1);
+  if (rc < 0) return rc;
+  if (!ram_executable(path)) return -13;
+  struct file file = {0};
+  rc = ram_ops.open(&file, path+4);
+  if (rc) return rc;
+  for (unsigned fd = 3; fd < 7; ++fd) {
+    struct file *other = fs_file(fd);
+    if (other && other->ops == &ram_ops && other->object == file.object && (other->flags & 3))
+      rc = -26; // ETXTBSY, including writers that would close on exec
+  }
+  unsigned size = ram_ops.size(&file);
+  unsigned stage = elf32_stage(size);
+  // The old heap and all mmap pages must survive every validation failure.
+  if (!rc && (stage == 0 || (stage >= APP_BASE &&
+      (stage < heap_end || !linux_can_grow(stage, APP_LIMIT))))) rc = -12;
+  if (!rc && ram_ops.read(&file, (void *)stage, size) != (int)size) rc = -5;
+  ram_ops.close(&file);
+  if (rc) return rc;
+  int mode = ELF32_LINUX;
+#ifndef XOS_PC
+  if (compact_tls_available()) mode = ELF32_LINUX_TLS;
+#endif
+  return elf32_prepare((const uint8_t *)stage, size, (uint8_t *)APP_BASE, info, mode) ? -8 : 0;
+}
+
+static int execve32(uint32_t name, uint32_t args, uint32_t env) {
+  int rc = user_path(name);
+  if (rc) return rc;
+  char path[XOS_PATH_MAX];
+  rc = path_resolve(guest_cwd, (const char *)name, path);
+  if (rc) return rc;
+  const char *argv[LINUX_VECTOR_MAX], *envp[LINUX_VECTOR_MAX];
+  unsigned budget = LINUX_PAGE_SIZE;
+  int argc = exec_vector(args, argv, &budget);
+  if (argc < 0) return argc;
+  if (!argc) argv[argc++] = "";
+  int envc = exec_vector(env, envp, &budget);
+  if (envc < 0) return envc;
+
+  // Both kernel stacks are 64 KiB. The old interrupt frame and arguments
+  // may occupy the live guest stack page until the final image check.
+  uint32_t page[LINUX_PAGE_SIZE / 4];
+  struct linux_initial plan;
+  if (!linux_stack_plan(&plan, page, argc, argv, envc, envp, (const char *)name)) return -7;
+  struct elf32_info info;
+  rc = exec_image(path, &info);
+  if (rc) return rc;
+
+  // Committed. No further guest pointer access or return to the old EIP.
+  linux_stack_bind(&plan, &info);
+  memcpy((void *)LINUX_STACK_PAGE, page, sizeof page);
+  linux_fs_exec();
+  linux_tls_reset();
+  linux_maps_begin();
+  heap_base = heap_end = (info.end + 15u) & ~15u;
+  app_replace(info.entry, plan.sp);
+}
+#endif
+
 // exit is handled directly in the gate to abandon the entire application stack.
 int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
                      uint32_t d, uint32_t e, uint32_t f) {
@@ -243,6 +329,9 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     // compiles to BT, unavailable on the compact CPU.
     volatile unsigned legacy_nr = nr;
     if (legacy_nr == 24) return LINUX_ID;
+#ifndef XOS_NO_EXECVE
+    if (legacy_nr == 11) return execve32(a, b, c);
+#endif
     switch (nr) {
       case 20: case 65: case 224: return 1; // pid, pgrp, tid
       // set_tid_address never writes on registration. There is no other

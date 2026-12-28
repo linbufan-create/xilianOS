@@ -60,6 +60,69 @@ def negative(recipes):
             raise AssertionError("Accepted oversized bundle")
 
 
+TRIO = ["hello", "urlencode", "xdump"]
+ALL_PORTS = ["grepcidr", *TRIO]
+
+
+def exercise_four(kernel, guest, desktop, preview):
+    """One transaction under /ram, within the 63-byte shell command limit."""
+    from boot_i386 import boot
+    from uart_elf import cases, packets, transfer
+
+    def command(line, reply):
+        if len(line) > 63:
+            raise AssertionError(f"Long command: {line}")
+        cases.append((line, reply.replace("\n", "\r\n")))
+        return len(cases)
+
+    def expect(prefix):
+        return "".join(f"{prefix} {name} {version}\n" for name, version in zip(
+            ALL_PORTS, ("2.0-1", "2.12.3-1", "1.6.0-1", "1.0.0-1"))) + "Exit 0"
+
+    names = " ".join(ALL_PORTS)
+    bootstrap = (BUILD / "pacman_bootstrap.elf").read_bytes()
+    if bootstrap.count((BUILD / "pacman.elf").read_bytes()) != 1:
+        raise AssertionError("Stale pacman bootstrap")
+    transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
+    transfer(guest, "ELF OK\r\nRepository ready\r\nExit 0", " sync")
+    command("pacman -Sl", expect("offline"))
+    command("pacman -S --noconfirm " + names, expect("installed"))
+    command("pacman -Qkk " + names, "".join(
+        f"{n}: 1 total file, 0 altered files\n" for n in ALL_PORTS) + "Exit 0")
+    command("write /ram/ip 192.0.2.7", "OK")
+    command("linux /ram/bin/grepcidr -c 192.0.2.8 /ram/ip", "0\nExit 1")
+    video = None
+    if desktop:
+        from desktop_i386 import Wide
+        video = Wide()
+        command("gui", "UI GUI Home Files [HD]")
+        command("ui apps", "UI GUI Apps 1/8 [HD]")
+        command("ui find grep", "UI GUI Apps 1/1 [HD]")
+        command("ui open", "UI GUI Confirm grepcidr Args [HD]")
+        review = command("ui args -c 192.0.2.7 /ram/ip",
+                         "UI GUI Confirm grepcidr Args -c 192.0.2.7 /ram/ip [HD]")
+        result = command("ui launch", "1\nExit 0\nUI GUI Output grepcidr 1/1 [HD]")
+        command("ui back", "UI GUI Home Files [HD]")
+        command("ui exit", "UI Shell")
+    command("pacman -R --noconfirm " + names, expect("removed"))
+    command("pacman -Q", "pacman 3.5.4-1\nExit 0")
+    for name in ALL_PORTS:
+        command("ls /ram/bin/" + name, "Not found")
+    image = kernel.read_bytes()
+    print(kernel.name, "SHA256", sha256(image).hexdigest())
+    boot(image, tuple(cases), packets, video=video)
+    if video:
+        if video.frames[review][0] == video.frames[result][0]:
+            raise AssertionError("Expected distinct review and output frames")
+        if preview:
+            from desktop_i386 import save_frames
+            items = [(tag, tag + ".png", video.frames[i][0]) for tag, i in (
+                ("grepcidr-review", review), ("grepcidr-output", result))]
+            save_frames(items, preview, hd={item[1] for item in items})
+            save_frames(items, preview)
+    print("XILIANOS FOUR AUR PORTS PASS")
+
+
 def exercise(kernel, guest, desktop=False, preview=None):
     from boot_i386 import boot
     from makepkg_i386 import DUMP
@@ -207,15 +270,16 @@ if __name__ == "__main__":
     mode.add_argument("--check-only", action="store_true")
     mode.add_argument("--desktop", action="store_true")
     parser.add_argument("--preview", type=Path, metavar="XILIAN32")
-    parser.add_argument("--ports", nargs="+", choices=xaur.PORTS, default=["hello", "urlencode", "xdump"])
+    parser.add_argument("--ports", nargs="+", choices=xaur.PORTS, default=TRIO)
     args = parser.parse_args()
     if args.preview and not args.desktop:
         parser.error("Use --preview with --desktop")
-    if not args.check_only and args.ports != ["hello", "urlencode", "xdump"]:
-        parser.error("Guest transaction test expects hello, urlencode, xdump in order")
+    if not args.check_only and args.ports not in (TRIO, ALL_PORTS):
+        parser.error("Guest transaction test expects [grepcidr] hello urlencode xdump in order")
     selected = [xaur.PORTS[name].recipe for name in args.ports]
     carrier = validate(selected)
     if not args.check_only:
         negative(selected)
-        exercise(args.kernel, carrier, args.desktop, args.preview)
+        run = exercise_four if args.ports == ALL_PORTS else exercise
+        run(args.kernel, carrier, args.desktop, args.preview)
     print("XILIANOS AUR REPOSITORY PASS")
