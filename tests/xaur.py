@@ -46,6 +46,16 @@ class AurCli(unittest.TestCase):
                          [Path("csvquote.c"), *sources, Path("hexd.c")],
                          [xaur.xos.CSVQUOTE, *recipes, xaur.xos.HEXD])
 
+    def test_qprint_batch(self):
+        # Keep the original eight-port selection above. Substitute qprint for
+        # ddate here so the repository still fits the eight-package limit.
+        self.check_batch(
+            ["csvquote-git", "grepcidr", "hello", "hexd", "minised", "qprint", "urlencode", "xdump"],
+            [Path(name) for name in ("csvquote.c", "grepcidr.c", "hello.c", "hexd.c",
+                                     "minised-1.16.tar.gz", "qprint.c", "urlencode.c", "xdump.c")],
+            [xaur.xos.CSVQUOTE, xaur.xos.GREPCIDR, xaur.xos.HELLO, xaur.xos.HEXD,
+             xaur.xos.MINISED, xaur.xos.QPRINT, xaur.xos.URLENCODE, xaur.xos.XDUMP])
+
     def check_batch(self, names, sources, recipes):
         ports = [xaur.PORTS[name] for name in names]
         self.steps.prepare.side_effect = sources
@@ -54,6 +64,28 @@ class AurCli(unittest.TestCase):
         expected += [call.build(p.recipe, Path("custom"), src) for p, src in zip(ports, sources)]
         expected.append(call.bundle(recipes))
         self.assertEqual(self.steps.mock_calls, expected)
+
+    def test_extra_inbox_port(self):
+        catalog = sorted(name for name in xaur.PORTS if name != "qprint")[:8]
+        self.assertEqual(len(catalog), 8)
+        names = catalog + ["qprint"]
+        recipes = [xaur.PORTS[n].recipe for n in names]
+        inputs = [Path(f"source-{i}") for i in range(9)]
+        self.steps.prepare.side_effect = inputs
+        self.invoke("-S", *catalog, "--offline", "--repo", "--inbox", "qprint", "--msys", "msys")
+        expected = [call.prepare(xaur.PORTS[n], ROOT / "build/aur" / xaur.PORTS[n].revision, True)
+                    for n in names]
+        expected.extend(call.build(r, Path("msys"), src) for r, src in zip(recipes, inputs))
+        expected.append(call.bundle(recipes[:-1]))
+        self.assertEqual(self.steps.mock_calls, expected)
+        self.assertIn("build/pm_qprint.elf", self.output.getvalue())
+
+    def test_inbox_verification_precedes_all_compilation(self):
+        self.steps.prepare.side_effect = [Path("hello.c"), ValueError("bad extra port")]
+        with self.assertRaisesRegex(ValueError, "bad extra port"):
+            self.invoke("-S", "hello", "--repo", "--inbox", "qprint")
+        self.steps.build.assert_not_called()
+        self.steps.bundle.assert_not_called()
 
     def test_batch_failure_stops_before_build(self):
         self.steps.prepare.side_effect = [Path("hello.c"), ValueError("unreviewed revision")]
@@ -74,6 +106,11 @@ class AurCli(unittest.TestCase):
         for args in [("-S", "hello", "urlencode", "hello"),
                      ("-S", "csvquote"), ("-S", "csvquote-git", "csvquote-git"),
                      ("-S", "xdump", "xdump", "--repo"),
+                     ("-S", *xaur.PORTS, "--repo"),
+                     ("-S", "qprint", "--inbox", "hello"),
+                     ("-S", "qprint", "--repo", "--inbox", "qprint"),
+                     ("-S", "qprint", "--repo", "--inbox", "hello", "--inbox", "xdump"),
+                     ("-Si", "hello", "--inbox", "qprint"),
                      ("-S", "urlencode", "-S", "urlencode"),
                      ("-S", "urlencode", "--repo", "--fetch-only"),
                      ("-Si", "hello", "--repo"), ("-Si", "hello", "--offline"),
@@ -164,6 +201,29 @@ class Aur(unittest.TestCase):
             moving = replace(port, download=port.download.rsplit("/", 1)[0] + "/HEAD")
             with contextlib.redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "VCS"):
                 xaur.prepare(moving, cache, True)
+
+    def test_qprint_source(self):
+        port = xaur.PORTS["qprint"]
+        self.assertEqual(port.recipe, xaur.xos.QPRINT)
+        self.assertEqual(port.recipe.version, "1.1-1")
+        self.assertEqual(port.recipe.programs, ("qprint",))
+        self.assertEqual(port.members, ("qprint.c", "COPYING"))
+        self.assertEqual(port.archive, "qprint-1.1.tar.gz")
+        self.assertEqual(port.download, "https://www.fourmilab.ch/webtools/qprint/qprint-1.1.tar.gz")
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+            cache = Path(temp) / "copy"
+            shutil.copytree(ROOT / "build/aur" / port.revision, cache)
+            fields = xaur.metadata(port.base, (cache / ".SRCINFO").read_bytes())
+            # Invalidate one AUR digest at a time, keeping the local pins intact.
+            for algorithm, size in (("SHA256", 64), ("SHA512", 128)):
+                with self.subTest(algorithm=algorithm):
+                    key = algorithm.lower() + "sums"
+                    self.assertEqual(len(fields[key][0]), size)
+                    altered = {**fields, key: ["0" * size]}
+                    with patch.object(xaur, "metadata", return_value=altered), \
+                            contextlib.redirect_stdout(StringIO()), \
+                            self.assertRaisesRegex(ValueError, f"AUR {algorithm} mismatch"):
+                        xaur.prepare(port, cache, True)
 
     def test_offline(self):
         self.assertEqual(xaur.PORTS["hexd"].members, ("hexd.c", "LICENSE"))

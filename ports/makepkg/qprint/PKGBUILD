@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Compile the reviewed standalone C program without configure or make.
+pkgname=qprint
+pkgver=1.1
+pkgrel=1
+pkgdesc='Quoted-Printable format (RFC1521) encode / decode.'
+arch=('i386')
+url='https://www.fourmilab.ch/webtools/qprint/'
+# The public-domain program is linked with the XilianOS GPL runtime.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'qprint.c')
+sha256sums=("$XOS_PORT_SHA256"
+            '762f21af710c2f6e48dfb7d897d046f4d9b7b5fea6fd6d2086a495214049c09c')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_qprint.ps1 -Source qprint.c
+}
+
+package() {
+  install -Dm755 xos/build/qprint.elf "$pkgdir/bin/qprint"
+}

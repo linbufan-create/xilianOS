@@ -15,6 +15,10 @@ void linux_maps_resume(uint32_t heap);
 extern uint32_t test_words[(LINUX_STACK_TOP - APP_BASE) / sizeof(uint32_t)];
 #endif
 void linux_maps_begin(void);
+// Full profile dispatch. linux_mmap2 below remains the page allocator.
+int linux_map(uint32_t heap, uint32_t hint, unsigned len, unsigned prot,
+              unsigned flags, int fd, unsigned pgoff);
+int linux_old_mmap(uint32_t heap, uint32_t args);
 int linux_mmap2(uint32_t heap, uint32_t hint, unsigned len, unsigned prot,
                 unsigned flags, int fd, unsigned pgoff);
 int linux_munmap(uint32_t heap, uint32_t addr, unsigned len);

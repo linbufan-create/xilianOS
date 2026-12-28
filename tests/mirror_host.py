@@ -2284,6 +2284,92 @@ def check_filter_history(viewer):
             tap("Return")
             expect(sent="FIND abmini\n")
 
+            # Word navigation is local, including while the Apps frame is
+            # in flight. Movement must preserve both sides of the undo stack.
+            name = "..x2_-+ab9.z--"
+            viewer.draw(home)
+            tap("F2", 8)
+            for c in name + "x":
+                tap(c)
+            tap("z", 4)
+            history = tuple(viewer.filter_undo), tuple(viewer.filter_redo)
+            tap("Left", 5)
+            tap("Return")
+            expect(name, 11, 14, sent="F9\n")
+            viewer.draw(apps)
+            expect(name, 11, 14)
+            assert viewer.status.winfo_reqwidth() <= viewer.picture.width()
+            tap("Left", 5)
+            expect(name, 7, 14)
+            tap("Right", 5)
+            expect(name, 10, 14)
+            tap("Right", 4)  # Collapse a selection before moving further.
+            expect(name, 14)
+            for i in (11, 7, 2, 0, 0):
+                tap("Left", 4)
+                expect(name, i)
+            for i in (4, 10, 12, 14, 14):
+                tap("Right", 4)
+                expect(name, i)
+            tap("Home")
+            tap("Right", 5)
+            tap("Right", 5)
+            expect(name, 10, 0)
+            tap("Left", 4)
+            expect(name, 0)
+
+            # Double click inside the rendered text, not an assumed host
+            # font cell. Both separators and alphanumeric runs are selectable.
+            left, y = viewer.panel.coords("filter-value")
+            font = viewer.panel.itemcget("filter-value", "font")
+            for i, start, end in ((3, 2, 4), (5, 4, 7), (8, 7, 10)):
+                x = left + viewer.root.tk.call("font", "measure", font, name[:i]) + 1
+                point = SimpleNamespace(x=int(x), y=int(y))
+                viewer.click(point)
+                viewer.double_click(point)
+                expect(name, end, start)
+            for x in (32, 194, 210):
+                viewer.double_click(SimpleNamespace(x=x*3*scale, y=int(y)))
+            for state in (1, 4, 8, 0x20000):
+                viewer.double_click(SimpleNamespace(x=int(left+1), y=int(y), state=state))
+            for state in (12, 13, 0x20004):
+                tap("Left", state)
+            viewer.inbox.put(home)
+            tap("Right", 5)
+            viewer.click(point)
+            viewer.inbox.get_nowait()
+            focus.return_value = None
+            tap("Left", 4)
+            viewer.double_click(SimpleNamespace(x=int(left+1), y=int(y)))
+            focus.return_value = viewer.root
+            viewer.busy = True
+            tap("Right", 4)
+            viewer.click(point)
+            viewer.busy = False
+            expect(name, 10, 7)
+            assert history == (tuple(viewer.filter_undo), tuple(viewer.filter_redo))
+            tap("y", 4)
+            expect(name + "x", 15)
+            tap("z", 4)
+            viewer.click(point)
+            viewer.double_click(point)
+            tap("q")
+            expect("..x2_-+q.z--", 8)
+            tap("z", 4)
+            expect(name, 10, 7)
+            tap("End")
+            # Holding the chord across a frame change cannot tile a window.
+            arrow = SimpleNamespace(keysym="Left", state=5, time=87)
+            viewer.key(arrow)
+            viewer.key(arrow)
+            expect(name, 11, 14)
+            viewer.draw(panel("Folder 1/3", 0))
+            viewer.key(arrow)
+            viewer.key_release(arrow)
+            viewer.key(arrow)
+            viewer.key_release(arrow)
+            expect()
+
         viewer.draw(panel("Apps 2/4 Recent", 0))
         for c in "foo._+-bar99":
             tap(c)

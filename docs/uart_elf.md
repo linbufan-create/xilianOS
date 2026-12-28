@@ -159,6 +159,10 @@ filter within the simulator's cycle budget. See the [fork replay](fork.md)
 for the standalone `--fork` and `--fork-packages` checks. The
 [pipe replay](pipes.md) uses `--pipe --minised` to exercise the FIFO and
 the editor, then `--pipe-packages` separately for pacman output filtering.
+Use `--filemap --qprint` with [FILEMAP.ELF](filemap.md) and
+makepkg_qprint.elf for private mappings and quoted-printable conversions.
+Run `--filemap-packages` separately to install, map, execute, check and
+remove the qprint package in compact RTL simulation.
 Use `--poll --csvquote` with POLL.ELF and makepkg_csvquote.elf to
 test descriptor readiness and CSV escaping. Use `--reg-bitops` with
 POLL_BITS.ELF to exercise compiler-generated BTS on enhanced compact RTL.

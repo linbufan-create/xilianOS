@@ -1,7 +1,7 @@
 # Build an AUR source port for XilianOS
 
 The host can inspect [AUR](https://wiki.archlinux.org/title/Arch_User_Repository)
-package bases. It cross-builds eight reviewed source snapshots for
+package bases. It cross-builds nine reviewed source snapshots for
 the XilianOS i386 ABI. The on-board pacman performs local transactions.
 
 | AUR base | Source release | Guest program |
@@ -12,6 +12,7 @@ the XilianOS i386 ABI. The on-board pacman performs local transactions.
 | [hello](https://aur.archlinux.org/packages/hello) | [GNU Hello](https://www.gnu.org/software/hello/) 2.12.3-1 | Print a greeting |
 | [hexd](https://aur.archlinux.org/packages/hexd) | [hexd](https://github.com/FireyFly/hexd/tree/v1.1.0) 1.1.0-1 | Dump files or stdin with byte ranges and optional colors |
 | [minised](https://aur.archlinux.org/packages/minised) | [minised](https://exactcode.com/site/open_source/minised/) 1.16-2 | Edit text from files or stdin, write to stdout |
+| [qprint](https://aur.archlinux.org/packages/qprint) | [qprint](https://www.fourmilab.ch/webtools/qprint/) 1.1-1 | Encode or decode MIME quoted-printable data to stdout |
 | [urlencode](https://aur.archlinux.org/packages/urlencode) | [urlencode](https://github.com/AquilaIrreale/urlencode/tree/v1.6.0) 1.6.0-1 | Encode and decode URL data |
 | [xdump](https://aur.archlinux.org/packages/xdump) | [xdump](https://github.com/xfgusta/xdump/tree/v1.0.0) 1.0.0-1 | Read files as hex and ASCII |
 
@@ -23,6 +24,8 @@ in a clean checkout with Python 3.10 or newer. Run from the repository root.
 ```powershell
 python -B scripts/xaur.py -Si hello
 python -B scripts/xaur.py -Si yay
+python -B scripts/xaur.py -S qprint
+python -B tests/makepkg_i386.py --package qprint --check-only
 python -B scripts/xaur.py -S csvquote-git
 python -B tests/makepkg_i386.py --package csvquote --check-only
 python -B scripts/xaur.py -S hexd
@@ -153,13 +156,26 @@ rejects NUL bytes and overlong lines. Do not use -f, in-place editing or
 file commands in scripts. The [pipeline runner](pipes.md) can filter output
 from pacman or ddate on kernels with anonymous pipe support.
 
-For all eight ports the local PKGBUILD and makepkg configuration must match
+`-S qprint` pins AUR revision `83c8a4b0f73ac923a415aaa603b2a1df02ef7e37`
+and retrieves John Walker's 1.1 archive over HTTPS. The adapter checks the
+archive, C source and [public domain notice](../ports/aur/qprint/COPYING).
+The [local recipe](../ports/makepkg/qprint/PKGBUILD) uses
+[reviewed edits](../ports/aur/qprint/prepare.py) and a compatibility layer
+for file and stream I/O. Long options must match exactly. Invalid hex
+digits no longer cause a negative shift, and diagnostics track the escape
+position across paired line endings. Use `-d` to decode, `-e` to encode
+and `-eb` for binary input. Input comes from one file or stdin. Output
+goes only to stdout. A second filename is rejected.
+
+For all nine ports the local PKGBUILD and makepkg configuration must match
 the selected XilianOS commit. The builds never source the downloaded
 PKGBUILD. Use `--fetch-only` to populate the revision-specific cache under `build/aur`.
 If upstream changes, review the new version before changing the pins.
 A previously populated cache can be checked and reused without network access.
 
 ```powershell
+python -B scripts/xaur.py -S qprint --offline
+wsl -d Ubuntu --exec python3 -B tests/qprint_wsl.py build/makepkg_qprint.elf -v
 python -B scripts/xaur.py -S csvquote-git --offline
 wsl -d Ubuntu --exec python3 -B tests/csvquote_wsl.py build/makepkg_csvquote.elf -v
 python -B scripts/xaur.py -S hexd --offline
@@ -195,7 +211,7 @@ redistributing. Do not publish the raw host archive with its build metadata.
 `--repo` creates `build/pm_aur.elf` with the normalized archives from the
 selected builds. The host verifies every source before starting makepkg.
 The bundle accepts one to eight distinct single-program ports and at most
-256 KiB of archives. Only the eight names above have reviewed recipes.
+256 KiB of archives. Only the nine names above have reviewed recipes.
 The host never runs the external AUR shell scripts.
 
 For the eight-program bundle, use the following commands instead of the
@@ -270,6 +286,44 @@ and leaves the repository available for later use. For all eight, use
 `pacman -R --noconfirm csvquote ddate grepcidr hello` and then
 `pacman -R --noconfirm hexd minised urlencode xdump`.
 
+### One extra package
+
+Use `--inbox BASE` with `--repo` to build one more distinct program
+alongside the catalog. All sources must pass verification before any
+build begins. The separate archive consumes no catalog slot and does
+not appear in `pacman -Sl`. The local database can track all nine programs.
+
+```powershell
+python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo --inbox qprint
+python -B tests/aur_repo.py --desktop --inbox qprint --ports csvquote-git ddate grepcidr hello hexd minised urlencode xdump
+```
+
+The second command uses a disposable guest. For manual use, sync the
+eight-program catalog and install both groups as above. With the serial
+console closed, an empty inbox and sufficient RAMFS space, transfer the
+separate package.
+
+```powershell
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_qprint.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+Continue only after `Saved /ram/local.pkg.tar` and `Exit 0`. Check the
+package name and version before installing. Use a fresh input path.
+
+```text
+pacman -Qpil /ram/local.pkg.tar
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Qkk qprint
+write /ram/qp X=69lian=21
+linux /ram/bin/qprint -d /ram/qp
+```
+
+The decoded text is `Xilian!`. Remove only your own inbox and input files.
+Use `pacman -R --noconfirm qprint` to uninstall it. To install qprint by
+name instead, replace `ddate` with `qprint` in the host catalog and shell
+install commands, and omit `--inbox`. Use a fresh repository for that case.
+
 ## Try it on a running board
 
 Use an idle shell with the [resident client](pacman.md) already staged.
@@ -294,6 +348,7 @@ pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package ddate
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package csvquote
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package hexd
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package minised
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package qprint
 ```
 
 To keep the program in RAMFS for the current session, use the transfer

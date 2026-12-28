@@ -70,6 +70,11 @@ HEXD = Recipe(
     ("scripts/build_hexd.ps1", "ports/aur/hexd", "ports/pacman/entry.s",
      "ports/pacman/getopt.c", "ports/pacman/posix.c", "ports/pacman/strings.c",
      "ports/pacman/include", "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
+QPRINT = Recipe(
+    "qprint", "1.1-1", "Quoted-Printable format (RFC1521) encode / decode.", ("qprint",),
+    ("scripts/build_qprint.ps1", "ports/aur/qprint", "ports/pacman/entry.s",
+     "ports/pacman/getopt.c", "ports/pacman/posix.c", "ports/pacman/include",
+     "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
 XDUMP = Recipe(
     "xdump", "1.0.0-1", "Display file contents in hexadecimal and ASCII", ("xdump",),
     ("scripts/build_xdump.ps1", "ports/aur/xdump", "ports/pacman/entry.s",

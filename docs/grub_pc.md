@@ -102,6 +102,10 @@ cooperative switching, TLS selectors, live waits and streaming beyond
 With [POLL.ELF](poll.md) and [makepkg_csvquote.elf](aur.md), add
 `--poll --csvquote` to check descriptor readiness, error paths, i386
 timeout layouts and the exact escaped CSV bytes through the guest UART.
+Use `--filemap --qprint` with [FILEMAP.ELF](filemap.md) and
+[makepkg_qprint.elf](aur.md) to test private mappings and MIME conversion.
+With `--packages --aur` and pm_qprint.elf this also maps the installed
+ELF, executes it through the regular loader and checks the package.
 
 With [FORK.ELF and SPAWN.ELF](fork.md), add `--fork` to check the child
 and restored parent. Use `--ddate` with the xostext and ddate carriers to

@@ -557,7 +557,12 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       case 243: return linux_set_thread_area(heap_end, a);
       case 244: return linux_get_thread_area(heap_end, a);
       case 91: return linux_munmap(heap_end, a, b);
+#ifdef XOS_NO_EXECVE
       case 192: return linux_mmap2(heap_end, a, b, c, d, (int)e, f);
+#else
+      case 90: return linux_old_mmap(heap_end, a);
+      case 192: return linux_map(heap_end, a, b, c, d, (int)e, f);
+#endif
       case 180: case 181: // pread64/pwrite64 use ESI:low, EDI:high on i386.
         return linux_positioned(a, nr == 181, valid(b, c) ? (void *)b : NULL, c, d, e);
 #ifndef XOS_NO_EXECVE

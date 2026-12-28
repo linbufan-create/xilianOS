@@ -61,6 +61,8 @@ and accepts the shell commands below.
 | Ctrl+F | HD USB mirror only | Search the open application list |
 | Left / Right, Home / End (search draft) | HD USB mirror only | Move the caret one character or jump to the start or end |
 | Shift with Left / Right, Home / End or click | HD USB search draft only | Extend or shrink the selection |
+| Ctrl+Left / Ctrl+Right (search draft) | HD USB mirror only | Move by part of a name. Hold Shift to select. |
+| Double-click text in the search draft | HD USB mirror only | Select a run of letters and digits or a run of separators |
 | Ctrl+A / Ctrl+V (search draft) | HD USB mirror only | Select all / paste a name into the open Apps search |
 | Backspace / Delete (search draft) | HD USB mirror only | Remove the character before or after the caret |
 | Ctrl+Backspace / Ctrl+Delete (search draft) | HD USB mirror only | Delete the previous or next part of a name |
@@ -241,12 +243,17 @@ Use **Ctrl+A** to select the whole draft, or hold **Shift** while moving
 the caret with Left, Right, Home, End or a click. Typing replaces the
 highlighted text. Delete or Backspace removes it.
 
-With no selection, **Ctrl+Backspace** deletes toward the start and
-**Ctrl+Delete** toward the end. Each removes adjacent separators
-(`.`, `_`, `+`, `-`) and the next run of letters and digits in that
-direction. For example, place the caret before the hyphen in `tool-v2`
-and press Ctrl+Delete to keep `tool`. With a selection, both shortcuts
-delete only the highlighted text.
+**Ctrl+Left** and **Ctrl+Right** skip adjacent separators (`.`, `_`, `+`,
+`-`) and a run of letters and digits in that direction. Hold **Shift** to
+extend or shrink the selection from its original anchor. Without Shift,
+the first jump collapses an existing selection to the chosen edge.
+These keys also work while Alt+F2 opens Apps. Once the list appears,
+double-click a name part to select it. For example, double-click `v2`
+in `tool-v2` and type `v3` to keep the hyphen and change the version.
+
+**Ctrl+Backspace** and **Ctrl+Delete** remove the same span a jump would
+cross, or just the highlighted text if selected. With the caret before
+the hyphen in `tool-v2`, press Ctrl+Delete to keep `tool`.
 
 Once Apps opens, **Ctrl+V** pastes from the host clipboard into the
 active draft. It replaces a selection or inserts at the caret. For example,

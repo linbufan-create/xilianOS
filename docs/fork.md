@@ -82,12 +82,12 @@ the interval, gives `-ENOMEM` without creating a child.
 | --- | --- |
 | Mapping ledger | 4 KiB |
 | Full application stack, `[0x780000,0x7f0000)` | 448 KiB |
-| Program and heap from `0x100000` through the break rounded up to a page, plus every live anonymous page | At most 1596 KiB combined |
+| Program and heap from `0x100000` through the break rounded up to a page, plus every live anonymous or [private file](filemap.md) page | At most 1596 KiB combined |
 
 A fork followed directly by child exit needs only the parent snapshot.
 A live switch packs the parent from the low end and the child from the
 high end. Two ledgers and two stacks leave **1144 KiB in total** for
-page-rounded images, heaps and anonymous mappings. Capacity is checked
+page-rounded images, heaps and private mappings. Capacity is checked
 before saving the outgoing task. Failure returns `-ENOMEM` to the caller
 without changing the suspended task or consuming a pipe byte. A successful
 execve or heap expansion does not guarantee a future switch will fit.

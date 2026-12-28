@@ -9,6 +9,7 @@ import tarfile
 BUILD = Path(__file__).resolve().parents[1] / "build"
 # Independent expectations for makepkg ports and one locally packed size probe.
 RECIPES = {
+    "qprint": ("1.1-1", "Quoted-Printable format (RFC1521) encode / decode.", ("qprint",)),
     "csvquote": ("0.r52.baf37fa-1", "smart and simple CSV processing on the command line", ("csvquote",)),
     "hexd": ("1.1.0-1", "colourful, human-friendly hexdump tool", ("hexd",)),
     "minised": ("1.16-2", "Smaller, faster sed implementation", ("minised",)),
@@ -37,6 +38,19 @@ def artifact(name):
 
 def filename(program):
     return "pacman.elf" if program == "pmclient" else f"makepkg_{program}.elf"
+
+
+def qprint_cases(base, path):
+    # No newline in the input. In encode mode qprint emits a final soft break.
+    return [
+        (f"ls {path}", "Not found"),
+        (f"write {path} X=69lian=21", "OK"),
+        (f"linux {base}/bin/qprint -d {path}", "Xilian!\r\nExit 0"),
+        (f"linux {base}/bin/qprint -e {path}", "X=3D69lian=3D21=\r\nExit 0"),
+        (f"cat {path}", "X=69lian=21"),
+        (f"rm {path}", "OK"),
+        (f"ls {path}", "Not found"),
+    ]
 
 
 def check_package(name):
@@ -98,6 +112,8 @@ def run(kernel, name, carrier):
             (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
             (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
         ])
+    elif name == "qprint":
+        cases.extend(qprint_cases(base, base + "/i"))
     elif name == "csvquote":
         cases.extend([
             (f"write {base}/i 1,Qa,bQ", "OK"),
@@ -181,6 +197,8 @@ def run(kernel, name, carrier):
     ])
     if name == "vercmp":
         cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
+    elif name == "qprint":
+        cases.extend(qprint_cases("/ram", "/ram/qp"))
     elif name == "csvquote":
         cases.extend([
             ("write /ram/csv 1,Qa,bQ", "OK"),

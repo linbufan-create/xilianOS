@@ -61,7 +61,7 @@ class Serial:
         print("ok", expected, flush=True)
 
 
-def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe, coop, hexd, poll, csvquote):
+def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe, coop, hexd, poll, csvquote, filemap, qprint):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -117,6 +117,15 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
         serial.upload("POLL.ELF", "", "i386 poll OK")
         serial.upload("POLL.ELF", " -e", "i386 poll errors OK")
         serial.upload("POLL.ELF", " -t", "i386 poll time OK")
+    if filemap:
+        serial.command("cd /ram", "OK")
+        serial.upload("FILEMAP.ELF", "", "i386 filemap OK")
+        serial.command("ls /ram/.filemap", "Not found")
+    if qprint:
+        serial.command("write /ram/qp X=69lian=21", "OK")
+        serial.upload("makepkg_qprint.elf", " -d /ram/qp", "Xilian!")
+        serial.upload("makepkg_qprint.elf", " -e /ram/qp", "X=3D69lian=3D21=")
+        serial.command("cat /ram/qp", "X=69lian=21")
     if csvquote:
         serial.command("write /ram/csv 1,Qa,bQ", "OK")
         serial.upload("makepkg_csvquote.elf", " -q Q /ram/csv", "1,Qa\x1fbQ")
@@ -148,6 +157,15 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
             serial.command("pacman -R --noconfirm minised", "removed minised 1.16-2\r\nExit 0")
         serial.command("pacman -R --noconfirm xostext", "removed xostext 1.0-1\r\nExit 0")
         serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
+    if aur and qprint:
+        serial.command("rm /ram/local.pkg.tar", "OK")
+        serial.upload("pm_qprint.elf", " put", "Saved /ram/local.pkg.tar")
+        serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed qprint 1.1-1\r\nExit 0")
+        if filemap:
+            serial.upload("FILEMAP.ELF", " -p /ram/bin/qprint", "i386 mapped ELF OK")
+        serial.command("linux /ram/bin/qprint -d /ram/qp", "Xilian!\r\nExit 0")
+        serial.command("pacman -Qkk qprint", "qprint: 1 total file, 0 altered files\r\nExit 0")
+        serial.command("pacman -R --noconfirm qprint", "removed qprint 1.1-1\r\nExit 0")
     if aur:
         serial.command("rm /ram/local.pkg.tar", "OK")
         serial.upload("pm_hello.elf", " put", "Saved /ram/local.pkg.tar")
@@ -234,6 +252,8 @@ def main():
     parser.add_argument("--gs-tls", action="store_true", help="also run the compact TLS probes")
     parser.add_argument("--execve", action="store_true", help="test Linux process replacement")
     parser.add_argument("--poll", action="store_true", help="check poll, select and time64 layouts")
+    parser.add_argument("--filemap", action="store_true", help="check private file mappings and fork")
+    parser.add_argument("--qprint", action="store_true", help="test qprint directly and optionally with --aur")
     parser.add_argument("--csvquote", action="store_true", help="check the quoted CSV field bytes")
     parser.add_argument("--hexd", action="store_true", help="exercise plain hexd output")
     parser.add_argument("--coop", action="store_true", help="exercise task switches and a streaming pipe")
@@ -253,7 +273,7 @@ def main():
         try:
             test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls, args.relative,
                  args.execve, args.grepcidr, args.fork, args.ddate, args.pipe, args.coop, args.hexd,
-                 args.poll, args.csvquote)
+                 args.poll, args.csvquote, args.filemap, args.qprint)
         finally:
             if vm.poll() is None:
                 vm.terminate()

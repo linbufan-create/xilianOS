@@ -11,6 +11,7 @@ import pacman_demo as pm
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
+MAX_PACKAGES = 8  # Offline catalog limit in ports/pacman/transaction.h
 MAX_TOTAL = 256 * 1024
 
 
@@ -26,7 +27,7 @@ def read_input(path, limit):
 
 def packages(recipes):
     # The caller selects trusted local recipes, never remote metadata or shell.
-    if not 1 <= len(recipes) <= 8:
+    if not 1 <= len(recipes) <= MAX_PACKAGES:
         raise ValueError("Expected one to eight reviewed packages")
     seen = set()
     total = 0

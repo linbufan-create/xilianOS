@@ -110,6 +110,16 @@ PORTS = {
         "hexd.c": "983dcf5fd729bad33d90c9f611cbfdef441e6c77030a7439a6683b459fb9360c",
         "LICENSE": "1b4b574e7d002e2fa89f82922b59186fd8194cc4c2e75cc61448c6cffec74dd7",
     }),
+    "qprint": Port(xos.QPRINT, "83c8a4b0f73ac923a415aaa603b2a1df02ef7e37",
+                   "http://www.fourmilab.ch/webtools/qprint/qprint-1.1.tar.gz",
+                   "https://www.fourmilab.ch/webtools/qprint/qprint-1.1.tar.gz",
+                   "i686", ("qprint.c", "COPYING"), {
+        ".SRCINFO": "1a739514e3546eee804636bb8b5487f0bd86793f540b531d98532d347c9f9cd3",
+        "PKGBUILD": "37f4097cdcdafe7dd857bf8e854a93e19d605dce75fcd83799c215cfdf9ba53d",
+        "qprint-1.1.tar.gz": "ffa9ca1d51c871fb3b56a4bf0165418348cf080f01ff7e59cd04511b9665019c",
+        "qprint.c": "762f21af710c2f6e48dfb7d897d046f4d9b7b5fea6fd6d2086a495214049c09c",
+        "COPYING": "3bd4089942977a357fed0d3c84b6ea877000c20c7c344c2feabf4b10db9f7495",
+    }),
     "urlencode": Port(xos.URLENCODE, "28099e30bb94f7723f484492b08523ec6450c03f",
                       "https://github.com/AquilaIrreale/urlencode/archive/refs/tags/v1.6.0.tar.gz",
                       "https://codeload.github.com/AquilaIrreale/urlencode/tar.gz/refs/tags/v1.6.0",
@@ -268,24 +278,31 @@ def main():
     parser.add_argument("--offline", action="store_true", help="reuse pinned metadata and source")
     parser.add_argument("--fetch-only", action="store_true", help="verify and cache without compiling")
     parser.add_argument("--repo", action="store_true", help="bundle selected ports as build/pm_aur.elf")
+    parser.add_argument("--inbox", choices=PORTS, action="append", metavar="BASE",
+                        help="build one extra port for pacman -U outside the --repo catalog")
     parser.add_argument("--msys", type=Path, default=Path("C:/msys64"))
     args = parser.parse_args()
     if xos.BUILD.resolve() != xos.BUILD:
         parser.error("build directory must not be redirected")
     xos.BUILD.mkdir(exist_ok=True)
     if args.info is not None:
-        if args.fetch_only or args.offline or args.repo:
-            parser.error("--fetch-only, --offline and --repo require -S")
+        if args.fetch_only or args.offline or args.repo or args.inbox:
+            parser.error("--fetch-only, --offline, --repo and --inbox require -S")
         with tempfile.TemporaryDirectory(dir=xos.BUILD, prefix="obj_aur_") as directory:
             report(args.info, *inspect(args.info, Path(directory)))
         return
     if args.fetch_only and args.repo:
         parser.error("--fetch-only cannot produce a repository")
-    if len(set(args.build)) != len(args.build):
+    if args.repo and len(args.build) > aur_repo.MAX_PACKAGES:
+        parser.error("at most eight catalog packages, use --inbox BASE for one separate package")
+    if args.inbox and (not args.repo or len(args.inbox) != 1):
+        parser.error("--inbox requires --repo and exactly one additional package")
+    names = args.build + (args.inbox or [])
+    if len(set(names)) != len(names):
         parser.error("duplicate package")
     # Verify every release before launching any of the local builds.
     selected = {}
-    for name in args.build:
+    for name in names:
         port = PORTS[name]
         cache = xos.BUILD / "aur" / port.revision
         if cache.resolve() != cache:
@@ -296,7 +313,10 @@ def main():
     for recipe, source in selected.items():
         xos.build(recipe, args.msys, source)
     if args.repo:
-        aur_repo.build(list(selected))
+        aur_repo.build([PORTS[base].recipe for base in args.build])
+        if args.inbox:
+            name = PORTS[args.inbox[0]].recipe.name
+            print(f"Separate inbox package: build/pm_{name}.elf (put, then pacman -U)")
 
 
 if __name__ == "__main__":

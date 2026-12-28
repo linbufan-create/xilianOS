@@ -35,6 +35,13 @@ APP_LIST_KEYS = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
                  "Delete": "APP FORGET"}
 
 
+def filter_boundary(text, cursor, backward):
+    # Move and delete across exactly the same part of an application name.
+    side = text[:cursor][::-1] if backward else text[cursor:]
+    n = re.match(r"[._+-]*[A-Za-z0-9]*", side).end()
+    return cursor - n if backward else cursor + n
+
+
 def channel(n):
     return n << 5 | n << 2 | n >> 1
 
@@ -762,6 +769,7 @@ class Viewer:
         select = state & 4 and symbol in ("a", "A") and self.filter_text is not None
         history = ctrl and symbol in ("z", "Z", "y", "Y")
         delete_word = ctrl and symbol in ("BackSpace", "Delete") and self.filter_text is not None
+        move_word = ctrl and symbol in ("Left", "Right") and self.filter_text is not None
         recall = state & 4 and symbol == "Up" and self.view and self.view.editable
         recent = ctrl and symbol in ("r", "R")
         desktop = ctrl and symbol in ("d", "D")
@@ -796,17 +804,20 @@ class Viewer:
         # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
             return True
-        if history or delete_word:
+        if history or delete_word or move_word:
             # Reserve Ctrl+Y even outside a draft. A repeat with Ctrl released
             # must not approve Clear Recent after a delayed frame.
             if (self.filter_text is None or not state & 4 or state & ALT
-                    or (state & 1 and symbol not in ("z", "Z"))
+                    or (state & 1 and not move_word and symbol not in ("z", "Z"))
                     or code in self.held_navigation or (stamp and self.navigation_release == (code, stamp))
+                    or symbol in self.arrows or symbol in self.blurred_arrows
                     or self.closing or self.drag or self.cycle or self.window_menu
                     or (not self.opening_search and (not apps or self.busy))
                     or not self.inbox.empty() or self.root.focus_displayof() is None):
                 return True
-            if delete_word:
+            if move_word:
+                self.move_filter(symbol, bool(state & 1), word=True)
+            elif delete_word:
                 self.replace_filter_selection("", delete=symbol, word=True)
             else:
                 self.restore_filter(redo=symbol in ("y", "Y") or bool(state & 1))
@@ -1034,7 +1045,8 @@ class Viewer:
             if self.filter_redo:
                 keys.append("Ctrl+Y Redo")
             keys.extend(("Enter Apply", "Esc Cancel"))
-            self.status.config(text=f"Search {len(text)}/22  " + "  ".join(keys))
+            hint = "Ctrl+Left/Right Jump  " if re.search(r"[._+-]", text) else ""
+            self.status.config(text=f"Search {len(text)}/22  " + hint + "  ".join(keys))
             if self.status.winfo_reqwidth() > self.picture.width():
                 # Keep the window size stable with large desktop fonts.
                 self.status.config(text=f"{len(text)}/22  " + " ".join(k.split()[0] for k in keys))
@@ -1051,6 +1063,19 @@ class Viewer:
             target.append((before, after))
             self.edit_filter(*(after if redo else before))
 
+    def move_filter(self, symbol, extend, *, word=False):
+        text, cursor, anchor = self.filter_state()
+        backward = symbol == "Left"
+        if symbol in ("Home", "End"):
+            cursor = 0 if symbol == "Home" else len(text)
+        elif not extend and cursor != anchor:
+            cursor = min(cursor, anchor) if backward else max(cursor, anchor)
+        elif word:
+            cursor = filter_boundary(text, cursor, backward)
+        else:
+            cursor = max(0, cursor-1) if backward else min(len(text), cursor+1)
+        self.edit_filter(text, cursor, anchor if extend else None)
+
     def replace_filter_selection(self, value, *, delete=None, word=False):
         if len(value) > 22:
             return False
@@ -1060,14 +1085,10 @@ class Viewer:
         if delete == "Clear":
             start, end = 0, len(draft)
         elif delete and start == end:
-            backward = delete == "BackSpace"
-            side = draft[:start][::-1] if backward else draft[end:]
-            # Skip adjacent separators, then one alphanumeric run.
-            n = re.match(r"[._+-]*[A-Za-z0-9]*", side).end() if word else min(1, len(side))
-            if backward:
-                start -= n
+            if delete == "BackSpace":
+                start = filter_boundary(draft, start, True) if word else max(0, start-1)
             else:
-                end += n
+                end = filter_boundary(draft, end, False) if word else min(len(draft), end+1)
         text = draft[:start] + value + draft[end:]
         if not APP_QUERY.fullmatch(text):
             return False
@@ -1109,7 +1130,6 @@ class Viewer:
         if symbol in ("F9", "F11"):
             return False  # Preserve the launcher toggle and search dialog.
         text = self.filter_text
-        i = self.filter_cursor
         char = getattr(event, "char", symbol)
         if len(char) == 1 and APP_QUERY.fullmatch(char):
             self.replace_filter_selection(char)
@@ -1120,14 +1140,7 @@ class Viewer:
         elif symbol == "Escape":
             self.cancel_filter()
         elif symbol in ("Home", "End", "Left", "Right"):
-            anchor = self.filter_anchor if getattr(event, "state", 0) & 1 else None
-            if symbol in ("Home", "End"):
-                i = 0 if symbol == "Home" else len(text)
-            elif anchor is None and i != self.filter_anchor:
-                i = min(i, self.filter_anchor) if symbol == "Left" else max(i, self.filter_anchor)
-            else:
-                i = max(0, i-1) if symbol == "Left" else min(len(text), i+1)
-            self.edit_filter(text, i, anchor)
+            self.move_filter(symbol, bool(getattr(event, "state", 0) & 1))
         elif symbol in ("BackSpace", "Delete"):
             self.replace_filter_selection("", delete=symbol)
         elif symbol in ("Return", "KP_Enter"):
@@ -1283,6 +1296,9 @@ class Viewer:
         self.panel.configure(cursor=cursor)
 
     def double_click(self, event):
+        if self.filter_text is not None:
+            self.filter_click(event, double=True)
+            return
         # Tk routes the second press here even if Ctrl was released
         # since the first press dismissed the local task picker.
         if self.cancel_click or getattr(event, "state", 0) & ALT:
@@ -1306,20 +1322,37 @@ class Viewer:
         return (not (event.state & CTRL_SHIFT or self.controls or self.cycle) and
                 self.view.floating_at(x, y) and self.root.focus_displayof() is not None)
 
+    def filter_click(self, event, *, double=False):
+        state = getattr(event, "state", 0)
+        if (self.opening_search or self.busy or self.closing or not self.launcher_keys
+                or self.view.page != "Apps" or not self.inbox.empty() or self.drag or self.cycle
+                or self.window_menu or self.controls or state & (ALT | 4)
+                or self.root.focus_displayof() is None):
+            return
+        key = self.view.key(*self.position(event))
+        if key == "F11":
+            # Map the entire field height to the text baseline for hit testing.
+            left, y = self.panel.coords("filter-value")
+            index = self.panel.index("filter-value", f"@{event.x},{int(y)}")
+            if not double:
+                self.edit_filter(self.filter_text, index, self.filter_anchor if state & 1 else None)
+            elif not state & 1 and event.x >= left:
+                # A double click selects one run, never Clear or a result.
+                for run in re.finditer(r"[A-Za-z0-9]+|[._+-]+", self.filter_text):
+                    if run.start() <= index < run.end():
+                        self.edit_filter(self.filter_text, run.end(), run.start())
+                        break
+        elif not double:
+            if key == "FIND":
+                self.replace_filter_selection("", delete="Clear")
+            else:
+                self.cancel_filter()  # Never pick a stale result.
+
     def click(self, event):
         if self.opening_search:
             return
         if self.filter_text is not None:
-            key = self.view.key(*self.position(event))
-            if key == "FIND":
-                self.replace_filter_selection("", delete="Clear")
-            elif key == "F11":
-                # Map the entire field height to the text baseline for hit testing.
-                y = 48 * (self.picture.width() // 320)
-                anchor = self.filter_anchor if getattr(event, "state", 0) & 1 else None
-                self.edit_filter(self.filter_text, self.panel.index("filter-value", f"@{event.x},{y}"), anchor)
-            else:
-                self.cancel_filter()  # Never pick a stale result.
+            self.filter_click(event)
             return
         if self.stale_menu:
             # A new frame or focus event can arrive ahead of an already
