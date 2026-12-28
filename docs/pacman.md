@@ -146,6 +146,51 @@ compares the complete program against the archive, executes three version
 comparisons from the installed path, then removes the test package and
 its private directory. The resident executable and database stay in place.
 
+## Build cat and head
+
+The [xostext recipe](../ports/makepkg/xostext/PKGBUILD) packages
+[cat](../apps/tools/cat.c) and [head](../apps/tools/head.c) as two
+individual Linux i386 ELF executables. They are small XilianOS tools.
+The recipe needs no external source download. Both use the i386 entry
+stack and `int 0x80` directly. The [shared builder](../scripts/makepkg_xos.py)
+accepts only `vercmp` and `xostext`. It checks each executable against the
+compiler output and limits their combined size to 64 KiB. MSYS2 build
+information stays in a private build directory.
+
+```powershell
+python -B scripts/makepkg_xos.py xostext
+python -B tests/makepkg_i386.py --package xostext --check-only
+```
+
+The outputs in `build/` are `makepkg_cat.elf`, `makepkg_head.elf`,
+`xostext-1.0-1-i386.pkg.tar` and `pm_xostext.elf`. With an idle, staged
+board and a freshly built `build/pacman.elf`, test in a temporary root
+using `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package xostext`.
+The test verifies both files, checks ownership, reads the existing
+configuration and removes its own installation. To use the tools for the
+rest of a RAMFS session, transfer `pm_xostext.elf` with `-Arguments put` as
+[above](#install-in-the-current-session). The transfer requires a free
+`/ram/local.pkg.tar`. Run the following commands in the shell.
+
+```text
+pacman -Qpil /ram/local.pkg.tar
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Qkk xostext
+linux /ram/bin/cat /ram/pm.conf /ram/pm.conf
+linux /ram/bin/head -n 1 /ram/pm.conf
+pacman -R --noconfirm xostext
+```
+
+The explicit executable path avoids the shell's built-in `cat`. Both
+programs read regular files only. `cat` concatenates one or more inputs
+and continues after an input error with final status 1. `head` defaults
+to ten lines and accepts `-n` with an unsigned decimal count. Neither
+waits for standard input. For host coverage, run `tests/cat_wsl.py` and
+`tests/head_wsl.py` with Python 3 under Ubuntu, then use
+`python -B tests/makepkg_i386.py --package xostext` with the full kernel
+and Unicorn. The latter checks private and session installations, a
+duplicate transfer, file lists, error returns, execution and cleanup.
+
 ## Local transactions
 
 With the current client staged, close the terminal, then build and transfer

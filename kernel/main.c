@@ -20,11 +20,19 @@ static int equal(const char *a, const char *b) {
 static int dispatch(char *line) {
   if (!*line || ui_command(line, note)) return 0;
   if (equal(line, "help")) {
+#ifdef XOS_PC
+    con_puts("help  info  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt\r\npwd  cd [PATH|-]  mounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST\r\n");
+#else
     con_puts("help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt\r\npwd  cd [PATH|-]  mounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT\r\nscreen info|test|demo|dump  clear  cursor X Y  color FG BG\r\nfb demo|show|text|test|dump  run :fb  linux :fb\r\n");
+#endif
     ui_help();
     pkg_help();
   } else if (equal(line, "info")) {
+#ifdef XOS_PC
+    con_puts("XilianOS 0.3-dev | i386 PC | Multiboot v1 | COM1 115200\r\n");
+#else
     con_puts("XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM\r\n");
+#endif
   } else if (equal(line, "run") || (line[0] == 'r' && line[1] == 'u' &&
                                    line[2] == 'n' && line[3] == ' ')) {
     run_app(line + 3, 0, 0);
@@ -52,7 +60,11 @@ static int dispatch(char *line) {
     con_puts(note);
     con_puts("\r\n");
   } else if (equal(line, "halt")) {
+#ifdef XOS_PC
+    con_puts("CPU halted\r\n");
+#else
     con_puts("Returning to ROM\r\n");
+#endif
     return 1;
   } else if (!screen_command(line) && !fs_shell(line) && !pkg_shell(line)) {
     con_puts("Unknown command\r\n");
@@ -83,12 +95,21 @@ int main(void) {
     } else if (!overflow && (c == 8 || c == 127)) {
       if (n) {
         --n;
+#ifdef XOS_PC
+        tn20_puts("\b \b");
+#else
         if (!ui_active()) screen_puts("\b \b");
+#endif
       }
     } else if (c >= 32 && c <= 126) {
       if (n < sizeof line - 1) {
         line[n++] = (char)c;
+#ifdef XOS_PC
+        // QEMU's raw COM1 terminal does not echo the command for us.
+        tn20_putc(c);
+#else
         if (!ui_active()) screen_putc(c);
+#endif
       }
       else overflow = 1;
     }

@@ -175,52 +175,79 @@ static void app_icon(int x, int y, unsigned app) {
   }
 }
 
-// Keep all app slots fixed, including the currently focused item. The
-// launcher and task buttons share selection with the keyboard and TUI.
-enum { TASK_X = 32, TASK_Y = 152, TASK_W = 56, TASK_H = 23, TASK_STEP = 58,
+// The HD scanout expands each pixel 6x. A 6x6 glyph becomes 36x36, inside
+// a 60x54 pointer target. Rows 170 and 178-179 also identify this layout
+// and its active state to the USB viewer. Do not leave stale nibbles there.
+enum { TASK_X = 14, TASK_Y = 171, TASK_W = 10, TASK_H = 9, TASK_STEP = 12,
        ITEM_X = 12, ITEM_Y = 55, ITEM_W = 134, ITEM_H = 16, ITEM_STEP = 17 };
+
+static void tray_icon(int x, int y, unsigned app) {
+  if (!app) {
+    box(x,y,3,1,PEACH);
+    box(x,y+1,6,5,PEACH);
+    box(x+1,y+2,5,4,SUN);
+    box(x+1,y+2,4,1,SNOW);
+  } else if (app == 1) {
+    box(x,y,6,6,PAPER);
+    box(x,y,6,2,CORAL);
+    box(x+1,y+3,4,1,HILL);
+    box(x+1,y+5,3,1,HILL);
+  } else if (app == 2) {
+    box(x+1,y,4,6,SKY);
+    box(x,y+1,6,4,SKY);
+    box(x+1,y+1,4,4,JADE);
+    box(x+2,y+2,2,2,RIM);
+  } else {
+    box(x,y,6,6,LILAC);
+    box(x,y+1,6,5,DARK);
+    dot(x+1,y+2,JADE);
+    dot(x+2,y+3,JADE);
+    dot(x+1,y+4,JADE);
+    box(x+3,y+4,2,1,SNOW);
+  }
+}
 
 static void task_button(const struct desktop *d, unsigned i) {
   int x = TASK_X + i*TASK_STEP;
   int selected = d->home == i;
-  int running = selected && d->page != HOME;
-  box(x,TASK_Y,TASK_W,TASK_H,DARK);
-  panel(x,TASK_Y,TASK_W,TASK_H,selected ? HILL : PANEL);
-  app_icon(x+2,TASK_Y+5,i);
-  text(x+19,TASK_Y+8,selected ? SNOW : PAPER,ui_apps[i],6);
-  if (selected && d->hidden) box(x+21,TASK_Y+21,14,2,JADE);
-  else if (selected) box(x+6,TASK_Y+21,TASK_W-12,2,running ? JADE : PINK);
-  else if (!i && d->resume != HOME) box(x+21,TASK_Y+21,14,2,SKY);
+  box(x,TASK_Y,TASK_W,TASK_H,selected ? HILL : PANEL);
+  tray_icon(x+2,TASK_Y+1,i);
+  if (selected && d->hidden) box(x+4,179,2,1,JADE);
+  else if (selected) box(x+2,179,6,1,d->page != HOME ? JADE : PINK);
+  else if (!i && d->resume != HOME) box(x+4,179,2,1,SKY);
 }
 
 static void taskbar(const struct desktop *d) {
-  // The USB viewer recognizes this two-tone edge in the packed frame.
-  box(0,146,WIDTH,1,HILL);
-  box(6,146,20,1,PINK);
-  box(0,147,WIDTH,33,DARK);
-  panel(4,TASK_Y,24,TASK_H,d->page == HOME ? RIM : PANEL);
-  butterfly(16,158,PINK,CORAL);
+  box(0,170,WIDTH,1,HILL);
+  box(6,170,20,1,PINK);
+  box(0,171,WIDTH,9,DARK);
+  box(2,TASK_Y,10,TASK_H,d->page == HOME ? RIM : PANEL);
+  // A small butterfly for the launcher, with a contrasting spine.
+  for (int i = 0; i < 3; ++i) {
+    box(4+i,172+i,1,4-i,PINK);
+    box(10-i,172+i,1,4-i,PINK);
+  }
+  box(5,176,2,2,CORAL);
+  box(8,176,2,2,CORAL);
+  box(7,174,1,3,SUN);
   for (unsigned i = 0; i < 4; ++i) task_button(d,i);
 
-  // Home reports capacity, so a fresh launcher always has the same pixels.
-  // In an app, show the current share of RAMFS blocks in use instead.
-  box(265,153,1,21,RIM);
-  text(271,154,ICE,"RAMFS",5);
+  // A single-line tray. Keep the launcher independent of RAMFS contents.
+  text(238,172,ICE,"RAMFS",5);
   if (d->page == HOME) {
-    text(268,165,JADE,"640KiB",6);
+    text(270,172,JADE,"640KiB",6);
   } else {
     char value[11];
     unsigned percent = (ram_used_kib()*100+320)/640;
     ui_number(value,percent);
     int digits = percent == 100 ? 3 : percent >= 10 ? 2 : 1;
-    text(283-3*digits,165,JADE,value,3);
-    text(283+3*digits,165,JADE,"%",1);
+    text(294-6*digits,172,JADE,value,3);
+    text(294,172,JADE,"%",1);
   }
-  // Show desktop button at the outside edge of the panel.
-  panel(306,TASK_Y,12,TASK_H,d->hidden ? JADE : RIM);
-  box(308,160,8,6,PAPER);
-  box(309,161,6,4,VIOLET);
-  box(310,167,4,1,PAPER);
+  box(308,TASK_Y,10,TASK_H,d->hidden ? JADE : RIM);
+  box(310,172,6,5,PAPER);
+  box(311,173,4,3,VIOLET);
+  box(311,178,4,1,PAPER);
 }
 
 static void launcher_item(const struct desktop *d, unsigned i) {
@@ -232,7 +259,7 @@ static void launcher_item(const struct desktop *d, unsigned i) {
     panel(ITEM_X,y,ITEM_W,ITEM_H,HILL);
     box(ITEM_X,y+3,2,ITEM_H-6,PINK);
   }
-  app_icon(ITEM_X+6,y+1,i);
+  tray_icon(ITEM_X+10,y+5,i);
   text(ITEM_X+26,y+5,selected ? SNOW : PAPER,ui_apps[i],6);
   text(ITEM_X+115,y+5,selected ? PINK : ICE,shortcut[i],2);
 }
@@ -383,7 +410,7 @@ static void applications(const struct ui_launcher *p) {
       panel(31,y,164,17,HILL);
       box(31,y+3,2,11,PINK);
     }
-    app_icon(38,y+2,r->app);
+    tray_icon(41,y+5,r->app);
     text(57,y+5,i == p->index ? SNOW : PAPER,r->name,UI_APP_NAME);
     if (matched) box(57+6*r->match_at,y+13,6*matched-1,1,JADE);
     // The 22nd character ends at x=187. Keep the marker in the gutter.
@@ -745,7 +772,8 @@ int ui_wide_move(const struct desktop *d, unsigned old) {
 }
 
 int ui_wide(const struct desktop *d) {
-  if (d->apps.mode || d->switching || d->hidden || d->page == HOME || !maximized(d)) landscape();
+  // The last 24 landscape rows now remain visible under the window.
+  landscape();
   box(0,0,WIDTH,14,DARK);
   star(9,7,PINK);
   text(18,4,SNOW,"XilianOS",8);

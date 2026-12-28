@@ -29,8 +29,13 @@ uint32_t linux_stack(uint32_t *page, const struct elf32_info *info,
   uint32_t execfn = put_string(page, &top, executable ? executable : argv[0]);
   uint32_t platform = put_string(page, &top, "i386");
   uint32_t env[] = {
+#ifdef XOS_PC
+    put_string(page, &top, "PATH=/ram/bin:/ram"),
+    put_string(page, &top, "HOME=/ram"),
+#else
     put_string(page, &top, "PATH=/ram:/sd"),
     put_string(page, &top, "HOME=/"),
+#endif
     put_string(page, &top, "LANG=C"), 0
   };
   if (!execfn || !platform || !env[0] || !env[1] || !env[2]) return 0;

@@ -211,7 +211,11 @@ int fs_shell(char *line) {
     while (*q && *p == *q) { ++p; ++q; }
     if (*q || (*p && *p != ' ')) continue;
     while (*p == ' ') ++p;
+#ifdef XOS_PC
+    if (i == MOUNTS) con_puts("/ram RAMFS rw volatile\r\n/dev DEVFS devices\r\n");
+#else
     if (i == MOUNTS) con_puts("/ram RAMFS rw volatile\r\n/sd FAT32 ro (also /)\r\n/dev DEVFS devices\r\n");
+#endif
     else if (i == PWD) {
       if (*p) con_puts("Usage: pwd\r\n");
       else { con_puts(shell_cwd); con_puts("\r\n"); }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Install the makepkg-built vercmp with the UART pacman and run it from RAMFS."""
+"""Install the makepkg-built programs with the UART pacman and run it from RAMFS."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -7,7 +7,11 @@ from pathlib import Path
 import tarfile
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
-ARCHIVE = "vercmp-3.5.4-1-i386.pkg.tar"
+# Independent expectations for the two supported package layouts.
+RECIPES = {
+    "vercmp": ("3.5.4-1", "Compare two package versions with libalpm", ("vercmp",)),
+    "xostext": ("1.0-1", "Read regular files with cat and head", ("cat", "head")),
+}
 
 
 def artifact(name):
@@ -16,22 +20,24 @@ def artifact(name):
     return data
 
 
-def check_package():
-    package = artifact(ARCHIVE)
-    payload = artifact("makepkg_vercmp.elf")
-    carrier = artifact("pm_vercmp.elf")
+def check_package(name):
+    version, _, programs = RECIPES[name]
+    package = artifact(f"{name}-{version}-i386.pkg.tar")
+    carrier = artifact(f"pm_{name}.elf")
     if carrier.count(package) != 1:
-        raise AssertionError("Expected one byte-identical makepkg archive in pm_vercmp.elf")
+        raise AssertionError(f"Expected one byte-identical archive in pm_{name}.elf")
     with tarfile.open(fileobj=BytesIO(package), mode="r:") as tar:
-        members = [entry for entry in tar if entry.name == "bin/vercmp"]
-        if len(members) != 1 or not members[0].isfile() or not members[0].mode & 0o111:
-            raise AssertionError("Expected one executable bin/vercmp")
-        if tar.extractfile(members[0]).read() != payload:
-            raise AssertionError("bin/vercmp differs from makepkg_vercmp.elf")
+        if tar.getnames() != [".PKGINFO", *("bin/" + p for p in programs)]:
+            raise AssertionError("Unexpected board package contents")
+        for program in programs:
+            payload = artifact(f"makepkg_{program}.elf")
+            member = tar.getmember("bin/" + program)
+            if not member.isfile() or member.mode != 0o755 or tar.extractfile(member).read() != payload:
+                raise AssertionError(f"Incorrect executable: {program}")
     return carrier
 
 
-def run(kernel, carrier):
+def run(kernel, name, carrier):
     from boot_i386 import boot
     from uart_elf import cases, packets, transfer
 
@@ -45,23 +51,39 @@ def run(kernel, carrier):
 
     token = "38e1b706"
     base = "/ram/t" + token
-    tool = base + "/bin/vercmp"
+    version, description, programs = RECIPES[name]
+    label = f"{name} {version}"
+    count = "1 total file" if len(programs) == 1 else f"{len(programs)} total files"
+    integrity = f"{name}: {count}, 0 altered files"
+    listing = "".join(f"{name} {base}/bin/{p}\n" for p in programs)
     send(bootstrap, "", "pacman 3.5.4-1 staged in RAMFS\nExit 0")
     send(carrier, "init " + token, "Archive ready\nExit 0")
     send(carrier, "init " + token, "Fixture refused\nExit 1")
-    send(pm, f"-U --noconfirm -r {base} {base}/a", "installed vercmp 3.5.4-1\nExit 0")
-    send(pm, f"-Q -r {base}", "vercmp 3.5.4-1\nExit 0")
-    send(pm, f"-Ql -r {base} vercmp", f"vercmp {tool}\nExit 0")
-    send(pm, f"-Qkk -r {base} vercmp", "vercmp: 1 total file, 0 altered files\nExit 0")
+    send(pm, f"-U --noconfirm -r {base} {base}/a", f"installed {label}\nExit 0")
+    send(pm, f"-Q -r {base}", f"{label}\nExit 0")
+    send(pm, f"-Ql -r {base} {name}", listing + "Exit 0")
+    send(pm, f"-Qkk -r {base} {name}", integrity + "\nExit 0")
     send(carrier, "check " + token, "Payload verified\nExit 0")
-    # Numeric ordering, an omitted release and an epoch that outranks pkgver.
-    cases.extend([
-        (f"linux {tool} 1.9-1 1.10-1", "-1\r\nExit 0"),
-        (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
-        (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
-    ])
-    send(pm, f"-R --noconfirm -r {base} vercmp", "removed vercmp 3.5.4-1\nExit 0")
-    send(pm, f"-Q -r {base} vercmp", 'error: package "vercmp" not found\nExit 1')
+    if name == "vercmp":
+        tool = base + "/bin/vercmp"
+        cases.extend([
+            (f"linux {tool} 1.9-1 1.10-1", "-1\r\nExit 0"),
+            (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
+            (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
+        ])
+    else:
+        send(pm, f"-Qo -r {base} {base}/bin/head", f"{base}/bin/head is owned by {label}\nExit 0")
+        cases.extend([
+            (f"linux {base}/bin/cat /ram/pm.conf /ram/pm.conf", "[options]\r\n[options]\r\nExit 0"),
+            (f"linux {base}/bin/cat {base}/z /ram/pm.conf",
+             f"cat: {base}/z: cannot stat file\r\n[options]\r\nExit 1"),
+            (f"linux {base}/bin/head -n 1 /ram/pm.conf", "[options]\r\nExit 0"),
+            (f"linux {base}/bin/head -n 0 /ram/pm.conf", "Exit 0"),
+            (f"linux {base}/bin/head -n 1 {base}/bin", "head: regular file required\r\nExit 1"),
+        ])
+    send(carrier, "check " + token, "Payload verified\nExit 0")
+    send(pm, f"-R --noconfirm -r {base} {name}", f"removed {label}\nExit 0")
+    send(pm, f"-Q -r {base} {name}", f'error: package "{name}" not found\nExit 1')
     cases.extend([(f"ls {base}/bin", "(empty)"), (f"ls {base}/db/local", "(empty)"),
                   (f"ls {base}/db/db.lck", "Not found")])
     send(carrier, "clean " + token, "Fixture removed\nExit 0")
@@ -69,21 +91,27 @@ def run(kernel, carrier):
     # Exercise the documented workflow with the shell's own installed client.
     send(carrier, "put", "Saved /ram/local.pkg.tar\nExit 0")
     send(carrier, "put", "Package transfer refused\nExit 1")
-    size = (BUILD / "makepkg_vercmp.elf").stat().st_size
+    size = sum((BUILD / f"makepkg_{p}.elf").stat().st_size for p in programs)
+    files = "".join(f"{name} /ram/bin/{p}\r\n" for p in programs)
     cases.extend([
         ("pacman -Qpil /ram/local.pkg.tar",
-         "Name           : vercmp\r\nVersion        : 3.5.4-1\r\n"
+         f"Name           : {name}\r\nVersion        : {version}\r\n"
          f"Depends On     : None\r\nInstalled Size : {size} bytes\r\n"
-         "Architecture   : i386\r\nDescription    : Compare two package versions with libalpm\r\n\r\n"
-         "vercmp /ram/bin/vercmp\r\nExit 0"),
-        ("pacman -U --noconfirm /ram/local.pkg.tar", "installed vercmp 3.5.4-1\r\nExit 0"),
-        ("pacman -Qkk vercmp", "vercmp: 1 total file, 0 altered files\r\nExit 0"),
-        ("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"),
-        ("pacman -R --noconfirm vercmp", "removed vercmp 3.5.4-1\r\nExit 0"),
-        ("ls /ram/bin/vercmp", "Not found"),
-        ("rm /ram/local.pkg.tar", "OK"),
-        ("pacman -Q", "pacman 3.5.4-1\r\nExit 0"),
+         f"Architecture   : i386\r\nDescription    : {description}\r\n\r\n"
+         f"{files}Exit 0"),
+        ("pacman -U --noconfirm /ram/local.pkg.tar", f"installed {label}\r\nExit 0"),
+        (f"pacman -Qkk {name}", integrity + "\r\nExit 0"),
     ])
+    if name == "vercmp":
+        cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
+    else:
+        cases.extend([
+            ("linux /ram/bin/cat /ram/pm.conf", "[options]\r\nExit 0"),
+            ("linux /ram/bin/head -n 1 /ram/pm.conf", "[options]\r\nExit 0"),
+        ])
+    cases.append((f"pacman -R --noconfirm {name}", f"removed {label}\r\nExit 0"))
+    cases.extend((f"ls /ram/bin/{p}", "Not found") for p in programs)
+    cases.extend([("rm /ram/local.pkg.tar", "OK"), ("pacman -Q", "pacman 3.5.4-1\r\nExit 0")])
     for command, _ in cases:
         if len(command) > 63:
             raise AssertionError(f"Shell command too long: {command}")
@@ -96,8 +124,9 @@ def run(kernel, carrier):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kernel", nargs="?", type=Path, default=BUILD / "XilianOS.bin")
+    parser.add_argument("--package", choices=RECIPES, default="vercmp")
     parser.add_argument("--check-only", action="store_true", help="verify inputs without Unicorn")
     options = parser.parse_args()
-    fixture = check_package()
+    fixture = check_package(options.package)
     if not options.check_only:
-        run(options.kernel, fixture)
+        run(options.kernel, options.package, fixture)

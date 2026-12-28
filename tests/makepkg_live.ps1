@@ -1,15 +1,25 @@
 #requires -Version 7.2
 # SPDX-License-Identifier: GPL-3.0-only
 # Attach to an idle, already staged session. Use only this run's private root.
-param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port)
+param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
+      [ValidateSet('vercmp','xostext')][string]$Package = 'vercmp')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pm = "$root/build/pacman.elf"
-$carrier = "$root/build/pm_vercmp.elf"
+$Package = $Package.ToLowerInvariant()
+$carrier = "$root/build/pm_$Package.elf"
 $homeView = 'UI GUI Home Files [HD]'
 $token = [guid]::NewGuid().ToString('N').Substring(0,8)
 $base = "/ram/t$token"
-$tool = "$base/bin/vercmp"
+if ($Package -ceq 'vercmp') {
+  $label = 'vercmp 3.5.4-1'
+  $listing = "vercmp $base/bin/vercmp"
+  $integrity = 'vercmp: 1 total file, 0 altered files'
+} else {
+  $label = 'xostext 1.0-1'
+  $listing = "xostext $base/bin/cat`r`nxostext $base/bin/head"
+  $integrity = 'xostext: 2 total files, 0 altered files'
+}
 
 function Invoke-XosShell([string]$Command) {
   if ($Command.Length -gt 63) { throw "Shell command too long: $Command" }
@@ -43,7 +53,7 @@ foreach ($file in $pm, $carrier) {
   $hashes[$file] = (Get-FileHash -LiteralPath $file).Hash
   Write-Output "$file SHA256 $($hashes[$file])"
 }
-& python -B "$PSScriptRoot/makepkg_i386.py" --check-only
+& python -B "$PSScriptRoot/makepkg_i386.py" --package $Package --check-only
 if ($LASTEXITCODE) { throw 'makepkg archive verification failed' }
 $view = Invoke-XosShell 'ui status'
 if ($view -cnotin @('UI Shell', $homeView)) { throw 'Expected idle shell or HD Files home' }
@@ -53,22 +63,31 @@ try {
   Test-XosShell "ls $base" 'Not found'
   Test-XosGuest $carrier "init $token" "Archive ready`r`nExit 0"
   $created = $true
-  Test-XosGuest $pm "-U --noconfirm -r $base $base/a" "installed vercmp 3.5.4-1`r`nExit 0"
+  Test-XosGuest $pm "-U --noconfirm -r $base $base/a" "installed $label`r`nExit 0"
   $installed = $true
-  Test-XosGuest $pm "-Q -r $base" "vercmp 3.5.4-1`r`nExit 0"
-  Test-XosGuest $pm "-Ql -r $base vercmp" "vercmp $tool`r`nExit 0"
-  Test-XosGuest $pm "-Qkk -r $base vercmp" "vercmp: 1 total file, 0 altered files`r`nExit 0"
+  Test-XosGuest $pm "-Q -r $base" "$label`r`nExit 0"
+  Test-XosGuest $pm "-Ql -r $base $Package" "$listing`r`nExit 0"
+  Test-XosGuest $pm "-Qkk -r $base $Package" "$integrity`r`nExit 0"
   Test-XosGuest $carrier "check $token" "Payload verified`r`nExit 0"
-  Test-XosShell "linux $tool 1.9-1 1.10-1" "-1`nExit 0"
-  Test-XosShell "linux $tool 3.5.4 3.5.4-1" "0`nExit 0"
-  Test-XosShell "linux $tool 1:1.0-1 9.9-9" "1`nExit 0"
+  if ($Package -ceq 'vercmp') {
+    Test-XosShell "linux $base/bin/vercmp 1.9-1 1.10-1" "-1`nExit 0"
+    Test-XosShell "linux $base/bin/vercmp 3.5.4 3.5.4-1" "0`nExit 0"
+    Test-XosShell "linux $base/bin/vercmp 1:1.0-1 9.9-9" "1`nExit 0"
+  } else {
+    Test-XosGuest $pm "-Qo -r $base $base/bin/head" "$base/bin/head is owned by $label`r`nExit 0"
+    Test-XosShell "linux $base/bin/cat /ram/pm.conf /ram/pm.conf" "[options]`n[options]`nExit 0"
+    Test-XosShell "linux $base/bin/cat $base/z /ram/pm.conf" "cat: $base/z: cannot stat file`n[options]`nExit 1"
+    Test-XosShell "linux $base/bin/head -n 1 /ram/pm.conf" "[options]`nExit 0"
+    Test-XosShell "linux $base/bin/head -n 0 /ram/pm.conf" "Exit 0"
+    Test-XosShell "linux $base/bin/head -n 1 $base/bin" "head: regular file required`nExit 1"
+  }
 } finally {
   try {
     # Only remove positively acknowledged installations and unchanged payloads.
     if ($installed) {
       Test-XosGuest $carrier "check $token" "Payload verified`r`nExit 0"
-      Test-XosGuest $pm "-R --noconfirm -r $base vercmp" "removed vercmp 3.5.4-1`r`nExit 0"
-      Test-XosGuest $pm "-Q -r $base vercmp" "error: package `"vercmp`" not found`r`nExit 1"
+      Test-XosGuest $pm "-R --noconfirm -r $base $Package" "removed $label`r`nExit 0"
+      Test-XosGuest $pm "-Q -r $base $Package" "error: package `"$Package`" not found`r`nExit 1"
     }
     if ($created) {
       Test-XosShell "ls $base/bin" '(empty)'

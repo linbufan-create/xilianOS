@@ -51,10 +51,18 @@ static int input(char *buf, unsigned count) {
       if (c == '\r' || c == '\n') break;
       if (used < sizeof line - 1) {
         line[used++] = (char)c;
+#ifdef XOS_PC
+        if (c >= 32 && c < 127) tn20_putc(c);
+#else
         if (c >= 32 && c < 127) screen_putc(c);
+#endif
       }
     }
+#ifdef XOS_PC
+    tn20_puts("\r\n");
+#else
     screen_putc('\n');
+#endif
     line[used++] = '\n';
   }
   if (count > used - pos) count = used - pos;

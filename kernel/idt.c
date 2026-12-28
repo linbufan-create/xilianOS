@@ -9,7 +9,11 @@ static volatile struct gate table[256] __attribute__((aligned(8)));
 _Static_assert(sizeof(struct idtr) == 6 && sizeof(table) == 2048, "IA-32 IDT layout");
 
 int idt_available(void) {
+#ifdef XOS_PC
+  return 1; // Flat protected mode with a local GDT, native LIDT.
+#else
   return tn20_in(0x99) == 0x80 && tn20_in(0x9a) == 1;
+#endif
 }
 
 static void load_table(void) {

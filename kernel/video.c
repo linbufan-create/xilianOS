@@ -32,6 +32,9 @@ static void fill(unsigned command) {
 int video_init(void) {
   type = VIDEO_NONE;
   initialized = 0;
+#ifdef XOS_PC
+  return type; // COM1 only. Do not probe VGA ports as Xilian video hardware.
+#endif
   if ((tn20_in(MODE) & 0xfc) != 0xb0) return type;
   type = VIDEO_MIRROR;
   tn20_out(MODE, TEXT);

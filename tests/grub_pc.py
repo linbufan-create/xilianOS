@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Boot the CD with BIOS and GRUB, then check the real XilianOS COM1 shell."""
+import argparse
+from hashlib import sha256
+import os
+from pathlib import Path
+import select
+import subprocess
+import time
+from zlib import crc32
+
+BUILD = Path(__file__).resolve().parents[1] / "build"
+PROMPT = b"\x1exos> "
+
+
+class Serial:
+    def __init__(self, vm):
+        self.vm = vm
+        self.pending = b""
+
+    def until(self, marker, timeout=10):
+        end = time.monotonic() + timeout
+        while marker not in self.pending:
+            delay = end - time.monotonic()
+            if delay <= 0 or not select.select([self.vm.stdout], [], [], delay)[0]:
+                raise TimeoutError(f"Expected {marker!r}, serial tail: {self.pending[-500:]!r}")
+            chunk = os.read(self.vm.stdout.fileno(), 4096)
+            if not chunk or len(self.pending) > 262144:
+                raise RuntimeError(f"Unexpected serial stream: {self.pending[-500:]!r}")
+            self.pending += chunk
+        response, _, self.pending = self.pending.partition(marker)
+        return response
+
+    def send(self, data):
+        self.vm.stdin.write(data)
+        self.vm.stdin.flush()
+
+    def expect(self, marker, expected):
+        received = self.until(marker)
+        if received != expected:
+            raise AssertionError(f"Expected {expected!r}, got {received!r}")
+
+    def command(self, command, expected):
+        self.send(command.encode("ascii") + b"\r")
+        self.expect(PROMPT, command.encode("ascii") + b"\r\n" + expected.encode("ascii") + b"\r\n")
+        print("ok", command, repr(expected), flush=True)
+
+    def upload(self, filename, args, expected):
+        data = (BUILD / filename).read_bytes()
+        cmd = "linux :uart" + args
+        print(cmd, filename, "SHA256", sha256(data).hexdigest(), flush=True)
+        self.send(cmd.encode("ascii") + b"\r")
+        self.expect(b"XOS ELF1\r\n", cmd.encode("ascii") + b"\r\n")
+        self.send(f"{len(data):08X}{crc32(data):08X}".encode("ascii"))
+        for offset in range(0, len(data), 512):
+            self.expect(b"NEXT\r\n", b"")
+            if offset == 512:
+                time.sleep(0.10)  # Emulate a sender paused between two blocks.
+            self.send(data[offset:offset+512].hex().upper().encode("ascii"))
+        self.expect(PROMPT, b"ELF OK\r\n" + expected.encode("ascii") + b"\r\nExit 0\r\n")
+        print("ok", expected, flush=True)
+
+
+def test(serial, packages):
+    banner = serial.until(PROMPT, timeout=35)
+    if b"XilianOS (i386" not in banner or not banner.endswith(
+            b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
+        raise AssertionError(f"Unexpected GRUB or OS banner: {banner[-900:]!r}")
+    print("GRUB COM1", repr(banner[-320:]), flush=True)
+    serial.command("info", "XilianOS 0.3-dev | i386 PC | Multiboot v1 | COM1 115200")
+    serial.send(b"pwx\x08d\r")
+    serial.expect(PROMPT, b"pwx\b \bd\r\n/ram\r\n")
+    serial.command("pwd", "/ram")
+    serial.command("mounts", "/ram RAMFS rw volatile\r\n/dev DEVFS devices")
+    serial.command("write /ram/pc hello", "OK")
+    serial.command("cat /ram/pc", "hello")
+    serial.command("run :idt", "IDT OK: INT3 INTO 80 81 FF\r\nExit 0")
+    serial.command("run :int80", "INT 80h OK\r\nstderr\r\nbrk OK\r\nExit 42")
+    serial.send(b"run :sys -\r")
+    serial.expect(b"\x1eread> ", b"run :sys -\r\n")
+    serial.send(b"serial echo\r")
+    serial.expect(PROMPT, b"serial echo\r\nserial echo\r\nExit 0\r\n")
+    serial.command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
+    serial.command("linux :files /ram", "i386 files OK\r\nExit 0")
+    serial.command("linux :memory /ram", "i386 memory OK\r\nExit 0")
+    if packages:
+        serial.upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
+        serial.upload("pm_xostext.elf", " put", "Saved /ram/local.pkg.tar")
+        serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed xostext 1.0-1\r\nExit 0")
+        serial.command("pacman -Qkk xostext", "xostext: 2 total files, 0 altered files\r\nExit 0")
+        serial.command("linux /ram/bin/cat /ram/pc", "hello\r\nExit 0")
+        serial.command("linux /ram/bin/head -n 1 /ram/pm.conf", "[options]\r\nExit 0")
+        serial.command("pacman -R --noconfirm xostext", "removed xostext 1.0-1\r\nExit 0")
+        serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
+    serial.command("cat /ram/pc", "hello")
+    serial.send(b"halt\r")
+    serial.expect(b"CPU halted\r\n", b"halt\r\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--packages", action="store_true", help="also send pacman and xostext")
+    args = parser.parse_args()
+    iso = BUILD / "pc/XilianOS.iso"
+    print("BIOS CD", iso, "SHA256", sha256(iso.read_bytes()).hexdigest(), flush=True)
+    # No direct kernel injection, network, host block device or board serial port.
+    cmd = ["qemu-system-i386", "-machine", "pc,accel=tcg", "-m", "32M", "-display", "none",
+           "-nic", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
+           "-boot", "order=d", "-cdrom", iso]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
+        try:
+            test(Serial(vm), args.packages)
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+                try:
+                    vm.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+                    vm.wait()
+    print("XILIANOS GRUB MULTIBOOT PC PASS")
+
+
+if __name__ == "__main__":
+    main()

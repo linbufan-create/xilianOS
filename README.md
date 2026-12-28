@@ -9,6 +9,10 @@
 A single-task, 32-bit operating environment with serial and optional screen output for Xilian-32 on the Tang Nano 20K.
 Inspired by Cyrene.
 
+You can also [boot the i386 PC kernel from a GNU GRUB CD](docs/grub_pc.md)
+in QEMU. This target uses Multiboot v1, COM1 and a volatile RAMFS. It keeps
+the Tang Nano 20K boot path separate.
+
 The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kernel/fs.c)
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
 The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. There is no multitasking or memory isolation.
@@ -47,6 +51,11 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 [vercmp recipe](ports/makepkg/vercmp/PKGBUILD) to compile Arch's version
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC. There is no AUR client.
+
+Build the [xostext package](docs/pacman.md#build-cat-and-head) with
+`python -B scripts/makepkg_xos.py xostext`. The same adapter checks both
+i386 executables. After installation, use `linux /ram/bin/cat /ram/pm.conf`
+or `linux /ram/bin/head -n 1 /ram/pm.conf` to run the installed files.
 
 Before installation, [inspect the archive](docs/pacman.md#inspecting-an-archive)
 with `pacman -Qpil /ram/local.pkg.tar`. This shows the package name,
@@ -204,6 +213,9 @@ press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.
 Only one app accepts input at a time. The other shows its last view.
 In the HD USB viewer, **Alt+Left** and **Alt+Right** focus the corresponding
 tiled window. Use **Ctrl+D** to show the desktop and again to restore it.
+The [compact panel](docs/desktop.md#compact-hd-panel) uses 36 by 36 pixel
+task icons at 1080p with larger hit areas. In Files, **Alt+Up** goes back
+from a preview or up a directory. **Ctrl+R** refreshes the folder.
 
 In the HD USB viewer, press **Alt+F2** and start typing an application
 name. Press **Enter** when Apps appears to filter the list. **Esc** drops

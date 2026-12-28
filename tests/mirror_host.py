@@ -154,6 +154,92 @@ def panel(status, slot, hidden=False, tag="W", torn=False, reorder=False):
     return f"{tag} " + b64encode(ram).decode("ascii") + f" UI GUI {status} [HD]"
 
 
+def check_compact_panel(viewer):
+    edge = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    ram = bytearray(28800)
+    ram[170*160:171*160] = edge
+    # Even a full old signature cannot activate a second set of targets.
+    ram[146*160:147*160] = edge
+    home = "UI GUI Home Files [HD]"
+    folder = "UI GUI Folder 1/3 @left+Notes [HD]"
+    for status in (home, folder):
+        for y in (171, 179):
+            for x in (2, 11):
+                assert wide_key(status, x, y, ram) == ("M" if status == home else "Home")
+            for x in (308, 317):
+                assert wide_key(status, x, y, ram) == ("Home" if status == home else "SHOW")
+            for start, action in zip((14, 26, 38, 50), ("F1", "F2", "F3", "Q")):
+                for x in (start, start+9):
+                    assert wide_key(status, x, y, ram) == action
+            for x in (238, 280, 305):
+                assert wide_key(status, x, y, ram) == "F3"
+            for x in (1, 12, 13, 24, 25, 36, 37, 48, 49, 60, 237, 306, 307, 318):
+                assert wide_key(status, x, y, ram) is None
+        for x in (5, 18, 30, 41, 55, 165, 310):
+            for y in (160, 170, 180):
+                assert wide_key(status, x, y, ram) is None
+    ram[171*160-1] ^= 1
+    assert wide_key(home, 50, 160, ram) == "F1"
+    assert wide_key(home, 18, 179, ram) is None
+    ram[170*160:171*160] = edge
+    ram[146*160:147*160] = bytes(160)
+    ram[147*160+44:147*160+116] = b"\x11"*72
+
+    def draw(page, slot, mark="bbbbbb", base="333333"):
+        buf = ram.copy()
+        at = 179*160 + (8, 14, 20)[slot]
+        buf[at-160:at-157] = bytes.fromhex(base)
+        buf[at:at+3] = bytes.fromhex(mark)
+        viewer.draw("W " + b64encode(buf).decode("ascii") + f" UI GUI {page} [HD]")
+        assert viewer.view.compact and viewer.view.panel and not viewer.view.dock
+
+    def expect(key=None):
+        assert out.getvalue() == (key+"\n" if key else ""), out.getvalue()
+        assert viewer.busy == bool(key)
+        out.seek(0)
+        out.truncate()
+
+    out = StringIO()
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof", return_value=viewer.root):
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            for slot, task in enumerate(("Files", "Notes", "System")):
+                page = "Folder 1/3 @left+Notes" if not slot else task
+                point = SimpleNamespace(x=(18+12*slot)*3*scale, y=179*3*scale)
+                for title, mark in ((page, "bbbbbb"), ("Desktop "+task, "33bb33")):
+                    draw(title, slot, mark)
+                    assert viewer.toggle_slot == slot
+                    viewer.click(point)
+                    viewer.click(point)
+                    expect("F4")
+                for mark, base in (("bbbbb3", "333333"), ("bbbbbb", "333332"), ("33bb33", "333333")):
+                    draw(page, slot, mark, base)
+                    assert viewer.toggle_slot is None
+                    viewer.click(point)
+                    expect(f"F{slot+1}")
+            for page in ("Apps 1/2", "Confirm cat", "Clear Recent", "Output cat 1/1", "Switcher Notes"):
+                draw(page, 0)
+                viewer.click(SimpleNamespace(x=18*3*scale, y=175*3*scale))
+                wheel_at(viewer, 18, 175, -120)
+                expect()
+            for symbol, state, result in (("Up", 8, "Backspace"), ("r", 4, "R"), ("d", 4, "F4"),
+                                          ("Right", 8, "F2"), ("1", 4, "F4")):
+                draw("Folder 1/3 @left+Notes", 0)
+                event = SimpleNamespace(keysym=symbol, state=state)
+                viewer.key(event)
+                viewer.key_release(event)
+                expect(result)
+            draw("Folder 1/3", 0)
+            for x, y in ((55, 175), (25, 175), (18, 170), (50, 160), (310, 176)):
+                wheel_at(viewer, x, y, 120)
+                expect()
+            wheel_at(viewer, 23, 171, 120)
+            expect("F3")
+            draw("Desktop Files", 0, "33bb33")
+            wheel_at(viewer, 38, 179, -120)
+            expect("F2")
+
+
 def check_task_clicks(viewer):
     def point(x, y=160):
         unit = viewer.picture.width() // 320
@@ -1435,6 +1521,58 @@ def check_workspace_keys(viewer, desktop, legacy):
             release(symbol)
             expect(target)
 
+        # Parent from a preview reselects its file. Another press goes
+        # up one directory. Ctrl+R only refreshes a focused directory.
+        listing = panel("Folder 2/9 @left+Notes", 0)
+        viewer.draw(pair)
+        assert "Alt+Up Parent" in viewer.last and "Ctrl+R Refresh" not in viewer.last
+        tap("r", 4)
+        press("Up", 8)
+        viewer.draw(listing)
+        assert "Ctrl+R Refresh" in viewer.last
+        press("Up", 0)
+        release("Up", 103)
+        press("Up", 0x20000, 103)
+        release("Up", 104)
+        expect("Backspace")
+        press("R", 6)
+        viewer.draw(listing)
+        tap("r", 0)
+        expect("R")
+        tap("Up", 0x20000)
+        expect("Backspace")
+        viewer.draw(panel("Folder 0/0 - Empty folder @max", 0))
+        tap("r", 4)
+        expect("R")
+        for frame in (legacy, desktop, panel("Volumes /ram", 0), hidden, panel("Notes @right+Files", 1),
+                      panel("Folder 2/9", 0, tag="W0"), panel("Folder 2/9", 0, torn=True),
+                      panel("Switcher Files", 0), panel("Confirm id", 0), panel("Output wc 1/1", 0)):
+            viewer.draw(frame)
+            assert "Alt+Up Parent" not in viewer.last
+            press("Up", 8)
+            press("r", 4)
+            viewer.draw(listing)
+            tap("Up", 0)
+            tap("r", 0)
+            expect()
+        for state in (9, 12):
+            tap("Up", state)
+        for state in (5, 12):
+            tap("r", state)
+        viewer.inbox.put(pair)
+        tap("Up", 8)
+        tap("r", 4)
+        viewer.inbox.get_nowait()
+        focus.return_value = None
+        tap("Up", 8)
+        tap("r", 4)
+        focus.return_value = viewer.root
+        viewer.busy = True
+        tap("Up", 8)
+        tap("r", 4)
+        viewer.draw(listing)
+        expect()
+
         # No command into a missing half or a duplicate, unmarked or
         # legacy frame. Never fall back to a plain D or Left/Right.
         for page in ("Notes", "Notes @right", "Notes @max"):
@@ -1507,7 +1645,8 @@ def check_workspace_keys(viewer, desktop, legacy):
 
         # Modifier changes midway through ordinary navigation cannot
         # trigger a workspace shortcut. Plain navigation still repeats.
-        for key, modifier, token in (("d", 4, "D"), ("Right", 8, "RightArrow")):
+        for key, modifier, token in (("d", 4, "D"), ("Right", 8, "RightArrow"),
+                                     ("Up", 8, "UpArrow"), ("r", 4, "R")):
             press(key, 0)
             viewer.draw(pair)
             press(key, 0)
@@ -2270,6 +2409,7 @@ def run(root, hardware):
     desktop = "W " + b64encode(wide).decode("ascii") + " UI GUI Home Files [HD]"
     check_actions(viewer, desktop, frame)
     check_panel(viewer)
+    check_compact_panel(viewer)
     check_task_clicks(viewer)
     check_task_keys(viewer, desktop, frame)
     check_task_wheel(viewer, desktop, frame)

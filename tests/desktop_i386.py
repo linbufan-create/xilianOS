@@ -58,7 +58,7 @@ class Wide:
         self.count = 0
 
 
-def save_frames(items, hardware):
+def save_frames(items, hardware, hd=()):
     # Use the same palette and pixel scaling as the USB mirror. Keep Tk
     # optional so headless runs can always perform the frame comparisons.
     import tkinter as tk
@@ -72,6 +72,11 @@ def save_frames(items, hardware):
         for name, filename, pixels in items:
             path = directory / filename
             photo = tk.PhotoImage(master=window, data=scan.render("W", pixels), format="PPM")
+            if filename in hd:
+                # The USB mirror expands 3x. HDMI uses 6x nearest-neighbor.
+                photo = photo.zoom(2, 2)
+                if (photo.width(), photo.height()) != (1920, 1080):
+                    raise AssertionError(f"Unexpected output size for {filename}")
             photo.write(str(path), format="png")
             print(name, "preview", path)
     finally:
@@ -79,7 +84,9 @@ def save_frames(items, hardware):
     return directory
 
 
-def save_previews(switcher, files, split, apps, review, output, ranked, favorites, pinned, recent, clear, hardware):
+def save_previews(switcher, files, split, apps, review, output, ranked, favorites, pinned, recent, clear,
+                  home, desktop, hardware):
+    hd = ("cyrene-home-hd.png", "cyrene-desktop-hd.png")
     return save_frames([("Task switcher", "task-switcher.png", switcher),
                         ("Maximized Files", "maximized-files.png", files),
                         ("Snapped windows", "snapped-windows.png", split),
@@ -90,10 +97,12 @@ def save_previews(switcher, files, split, apps, review, output, ranked, favorite
                         ("Launcher favorites", "launcher-favorites.png", favorites),
                         ("Favorites view", "launcher-pinned.png", pinned),
                         ("Recent apps", "launcher-recent.png", recent),
-                        ("Clear recent", "launcher-recent-clear.png", clear)], hardware)
+                        ("Clear recent", "launcher-recent-clear.png", clear),
+                        ("Home", hd[0], home), ("Show desktop", hd[1], desktop)], hardware, hd)
 
 
-def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus, focus):
+def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus, focus,
+                        legacy_panel):
     # Replay the checked i386 responses and the packed frame read at each
     # prompt. No synthetic panel bytes or hard-coded window positions.
     from base64 import b64encode
@@ -466,6 +475,8 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
         # The guest has already exercised each following command. The wheel
         # must select it from the preceding frame, even on a split desktop.
         tasks = {"ui files": "F1", "ui notes": "F2", "ui system": "F3"}
+        task_x = (50, 108, 166) if legacy_panel else (19, 31, 43)
+        task_y = 160 if legacy_panel else 175
         with patch.object(window, "focus_displayof", return_value=window):
             for index, delta in scrolls:
                 expected = tasks[cases[index][0]]
@@ -473,8 +484,8 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
                 draw(index)
                 output = StringIO()
                 with redirect_stdout(output):
-                    wheel_at(viewer, 50, 160, delta)
-                    wheel_at(viewer, 50, 160, delta)
+                    wheel_at(viewer, task_x[0], task_y, delta)
+                    wheel_at(viewer, task_x[0], task_y, delta)
                     if not viewer.busy or output.getvalue() != expected + "\n":
                         raise AssertionError((index, delta, expected, output.getvalue()))
                     draw(index + 1)
@@ -486,16 +497,33 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
         for index, side in focus:
             check_task_chord(index, side, tasks[cases[index][0]], 0x20000)
 
+        # Bind the Files shortcuts to actual guest transitions. Storage,
+        # the hidden desktop and the launcher's Ctrl+R are separate modes.
+        file_actions = 0
+        for index, (line, status) in enumerate(cases):
+            if not index or not cases[index-1][1].startswith(("UI GUI Folder ", "UI GUI Preview ")):
+                continue
+            if line == "ui back":
+                check_task_chord(index, "Up", "Backspace", 0x20000)
+            elif line == "ui refresh":
+                check_task_chord(index, "r", "R")
+            else:
+                continue
+            file_actions += 1
+        if file_actions < 6:
+            raise AssertionError("Expected folder and preview navigation with refresh")
+
         # Verify the active/hidden task stripe against actual kernel pixels.
         # A double-click after the reply must not undo the first click.
-        for index, x in clicks:
+        for index, slot in clicks:
+            x = task_x[slot]
             if cases[index][0] != "ui desktop":
                 raise AssertionError(f"Expected a desktop toggle after prompt {index}")
-            check_task_chord(index, {50: "1", 108: "2", 166: "3"}[x], "F4")
+            check_task_chord(index, str(slot+1), "F4")
             check_task_chord(index, "d", "F4")
             draw(index)
             unit = viewer.picture.width() // 320
-            event = SimpleNamespace(x=x*unit, y=160*unit)
+            event = SimpleNamespace(x=x*unit, y=task_y*unit)
             output = StringIO()
             with redirect_stdout(output):
                 viewer.click(event)
@@ -519,11 +547,58 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
     print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
     print(f"XILIANOS I386 TASK WHEEL REPLAY PASS ({len(scrolls)} transitions)")
     print(f"XILIANOS I386 WORKSPACE REPLAY PASS ({len(clicks)} toggles, {len(focus)} focus changes)")
+    print(f"XILIANOS I386 FILES NAVIGATION REPLAY PASS ({file_actions} transitions)")
     print(f"XILIANOS I386 TASK CLICK REPLAY PASS ({len(clicks)} transitions)")
     print(f"XILIANOS I386 TASK SHORTCUT REPLAY PASS ({len(scrolls)+len(clicks)} transitions)")
 
 
-def test(kernel, hardware=None):
+def check_taskbar(frames, visible, home, cycle, note, hidden, legacy):
+    edge = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    y = 146 if legacy else 170
+    if any(frames[i][0][y*160:(y+1)*160] != edge for i in visible):
+        raise AssertionError(f"Missing panel edge at y={y}")
+    # Two 134x16 menu rows and two complete task slots at two pixels per byte.
+    expected = 2 * (67*16 + (28*23 if legacy else 5*9))
+    if any(frames[i][1] != expected for i in cycle) or frames[cycle[-1]][0] != frames[home][0]:
+        raise AssertionError("Launcher round trip did not repaint exactly two rows and two slots")
+    if legacy:
+        if frames[hidden][0][153*160+155] != 0xbb or frames[note][0][173*160+30] & 15 != 12:
+            raise AssertionError("Missing legacy tray highlight or Files resume marker")
+        return
+
+    def row(index, y):
+        return frames[index][0][y*160:(y+1)*160].hex()
+
+    if row(hidden, 172)[309] != "b" or row(note, 172)[309] != "2":
+        raise AssertionError("Wrong Show Desktop tray highlight")
+    if row(note, 179)[18:20] != "cc":
+        raise AssertionError("Missing Files resume marker")
+    for index, mark in ((note, "bbbbbb"), (hidden, "33bb33")):
+        if row(index, 178)[28:34] != "333333" or row(index, 179)[28:34] != mark:
+            raise AssertionError("Wrong Notes active or hidden indicator")
+
+    # Every task has a distinct 6x6 glyph inside a 10x9 target. Check the
+    # surrounding margins to catch old 13-pixel artwork spilling between slots.
+    glyphs = set()
+    for slot, index in enumerate([home, *cycle[:-1]]):
+        x = 16 + slot*12
+        if row(index, 179)[x:x+6] != "777777":
+            raise AssertionError(f"Missing launcher highlight in slot {slot}")
+        glyph = []
+        for y in range(172, 178):
+            line = row(index, y)
+            glyph.append(line[x:x+6])
+            if set(line[x-2:x] + line[x+6:x+8]) - set("013"):
+                raise AssertionError(f"Icon outside slot {slot} at y={y}")
+        if not set("".join(glyph)) - set("013"):
+            raise AssertionError(f"Empty icon in slot {slot}")
+        glyphs.add(tuple(glyph))
+    if len(glyphs) != 4:
+        raise AssertionError("Expected four distinct compact glyphs")
+    print(f"XILIANOS I386 COMPACT PANEL PASS (36x36 icons, 60x54 targets, {expected} update bytes)")
+
+
+def test(kernel, hardware=None, legacy_panel=False):
     video = Wide()
     cases = []
     visible = {}
@@ -548,6 +623,7 @@ def test(kernel, hardware=None):
     for letter in "BCD":
         step("append /ram/book " + letter*44, "OK")
     home = gui("gui", "Home Files")
+    home_cycle = [gui("ui next", "Home " + name) for name in ("Notes", "System", "Shell", "Files")]
     no_window = gui("ui desktop", "Home Files")
     home_cards = gui("ui switch", "Switcher Files")
     wrap_left = gui("ui prev", "Switcher System")
@@ -627,7 +703,11 @@ def test(kernel, hardware=None):
     drag_many = gui("ui open", "Folder 1/9")
     gui("ui move 61 15", "Folder 1/9 @61,15")
     gui("ui maximize", "Folder 1/9 @max")
+    gui("ui open", "Folder 0/0 - Empty folder @max")
+    gui("ui refresh", "Folder 0/0 - Empty folder @max")
+    gui("ui back", "Folder 1/9 @max")
     gui("ui next", "Folder 2/9 @max")
+    gui("ui refresh", "Folder 2/9 @max")
     max_files = gui("ui next", "Folder 3/9 @max")
     max_full = gui("gui", "Folder 3/9 @max")
     gui("ui notes", "Notes")
@@ -1027,13 +1107,11 @@ def test(kernel, hardware=None):
     if len({frames[i][0] for i in (home, first, second, note, folder, hide_folder, hide_note)}) != 7:
         raise AssertionError("Expected distinct content across windows and pages")
     # Hidden apps must leave only the same landscape between the two panels.
-    sky = slice(14*160, 146*160)
+    check_taskbar(frames, visible, home, home_cycle, note, hide_note, legacy_panel)
+    sky = slice(14*160, (146 if legacy_panel else 170)*160)
     if (frames[hide_note][0][sky] != frames[hide_folder][0][sky] or
-            frames[hide_note][0][sky] in (frames[home][0][sky], frames[note][0][sky]) or
-            frames[hide_note][0][153*160+155] != 0xbb):
-        raise AssertionError("Show Desktop retained window pixels or lost the tray highlight")
-    if frames[note][0][173*160+30] & 15 != 12:
-        raise AssertionError("Missing Files resume marker")
+            frames[hide_note][0][sky] in (frames[home][0][sky], frames[note][0][sky])):
+        raise AssertionError("Show Desktop retained window pixels")
     print("Home SHA256", sha256(frames[home][0]).hexdigest())
     print("Show Desktop SHA256", sha256(frames[hide_preview][0]).hexdigest())
     print("Task switcher SHA256", sha256(frames[cards][0]).hexdigest())
@@ -1056,9 +1134,9 @@ def test(kernel, hardware=None):
             (max_full, -120), (notes_max, -120), (system, -120),
             (max_resumed-1, 120), (split, -120), (refocus-1, 120),
         ], [
-            (folder, 50), (show_folder-1, 50), (after_show-3, 50),
-            (after_show-1, 50), (restore_moved, 50), (recall_note, 108),
-            (restored-2, 166), (show_pair-3, 50), (show_pair-1, 50),
+            (folder, 0), (show_folder-1, 0), (after_show-3, 0),
+            (after_show-1, 0), (restore_moved, 0), (recall_note, 1),
+            (restored-2, 2), (show_pair-3, 0), (show_pair-1, 0),
         ], [
             drag_folder, drag_many, drag_volumes, second, notes_max-1, floating, displaced,
         ], [
@@ -1070,17 +1148,21 @@ def test(kernel, hardware=None):
         ], [
             (left-1, "Left"), (split, "Right"), (refocus-1, "Left"),
             (last, "Right"), (resumed_page-1, "Left"), (pair-1, "Left"),
-        ])
+        ], legacy_panel)
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], frames[ranked][0],
-                      pinned, only, frames[recent][0], frames[clear][0], hardware)
+                      pinned, only, frames[recent][0], frames[clear][0],
+                      frames[home][0], frames[hide_preview][0], hardware)
+        print("XILIANOS I386 HD PREVIEWS PASS (1920x1080)")
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kernel", type=Path, nargs="?", default=IMAGE)
+    parser.add_argument("--legacy-panel", action="store_true",
+                        help="require the preceding fixed 34-row taskbar instead of the compact one")
     parser.add_argument("--preview", type=Path, metavar="XILIAN32",
                         help="use this hardware checkout and Tk to save desktop previews")
     args = parser.parse_args()
-    test(args.kernel.read_bytes(), args.preview)
+    test(args.kernel.read_bytes(), args.preview, args.legacy_panel)

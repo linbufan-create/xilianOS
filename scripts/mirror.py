@@ -132,15 +132,19 @@ class WideView(NamedTuple):
     recent: bool = False
     pin_up: bool = False
     pin_down: bool = False
+    compact: bool = False
 
     @classmethod
     def parse(cls, status, ram=None):
+        # The compact panel's full scanline takes priority over any
+        # old dock-like pixels in the wallpaper.
+        compact = ram is not None and ram[170*160:171*160] == PANEL_EDGE
         output = re.fullmatch(r"UI GUI Output [A-Za-z0-9._+-]{1,22} ([1-6])/([1-6]) \[HD\]", status)
         if output:
             i, count = int(output[1]), int(output[2])
             if i > count:
                 return None
-            return cls("Output", "", 0, 0, 0, True, output_page=i, output_pages=count)
+            return cls("Output", "", 0, 0, 0, True, output_page=i, output_pages=count, compact=compact)
         apps = re.fullmatch(r"UI GUI Apps ([0-9]{1,2})/([0-9]{1,2})( Pinned| Recent)? \[HD\]", status)
         if apps:
             i, count = int(apps[1]), int(apps[2])
@@ -158,14 +162,15 @@ class WideView(NamedTuple):
             reorder = (apps[3] == " Pinned" and count > 1 and ram is not None
                        and ram[start:start+12] == b"\x33"*6 + b"\x11" + b"\x33"*5)
             return cls("Apps", "", 0, 0, rows, True, favorites_button=apps[3] == " Pinned" or label,
-                       recent=apps[3] == " Recent", pin_up=reorder and i > 1, pin_down=reorder and i < count)
+                       recent=apps[3] == " Recent", pin_up=reorder and i > 1, pin_down=reorder and i < count,
+                       compact=compact)
         if status == "UI GUI Clear Recent [HD]":
-            return cls("Forget", "", 0, 0, 0, True)
+            return cls("Forget", "", 0, 0, 0, True, compact=compact)
         if re.fullmatch(r"UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]", status):
-            return cls("Confirm", "", 0, 0, 0, True)
+            return cls("Confirm", "", 0, 0, 0, True, compact=compact)
         overlay = re.fullmatch(r"UI GUI (Desktop|Switcher) (Files|Notes|System) \[HD\]", status)
         if overlay:
-            return cls(overlay[1], overlay[2], 0, 0, 0, True)
+            return cls(overlay[1], overlay[2], 0, 0, 0, True, compact=compact)
         match = re.fullmatch(
             r"UI GUI (Home (Files|Notes|System|Shell)|Volumes /(?:ram|sd|dev)|"
             r"(?:Folder|Preview) ([0-9]{1,3})/([0-9]{1,3})|Notes|System)"
@@ -194,16 +199,16 @@ class WideView(NamedTuple):
             return None
         target = {"Files": "F1", "Notes": "F2", "System": "F3"}.get(companion, "")
         # Legacy HD kernels report the same status but draw an expanding dock.
-        fixed = bool(layout) or (ram is not None and ram[146*160:147*160] == PANEL_EDGE)
+        fixed = compact or bool(layout) or (ram is not None and ram[146*160:147*160] == PANEL_EDGE)
         # The expanding dock has two solid inset rows from x=88 to 231.
         # Unknown wide frames must not enable keyboard task selection.
-        dock = (ram is not None and
+        dock = (not compact and ram is not None and
                 ram[146*160+44:146*160+116] == bytes(72) and
                 ram[147*160+44:147*160+116] == b"\x11"*72)
         if dock and layout:
             return None  # A legacy dock cannot report a tiled or maximized window.
         return cls(page, selected, x, y, rows, fixed, layout == "max",
-                   layout in ("left", "right"), target, dock=dock)
+                   layout in ("left", "right"), target, dock=dock, compact=compact)
 
     @property
     def can_cycle(self):
@@ -248,7 +253,12 @@ class WideView(NamedTuple):
     def task_slot(self, x, y):
         # A W0 fixed panel still uses fixed coordinates. Only the original
         # dock expands the selected button and moves its neighbors.
-        if self.panel:
+        if self.compact:
+            if 171 <= y < 180:
+                slot, dx = divmod(x-14, 12)
+                if 0 <= slot < len(APP_KEYS) and dx < 10:
+                    return slot
+        elif self.panel:
             if 152 <= y < 175:
                 slot, dx = divmod(x-32, 58)
                 if 0 <= slot < len(APP_KEYS) and dx < 56:
@@ -264,11 +274,19 @@ class WideView(NamedTuple):
 
     def toggle_slot(self, ram):
         # Require the selected task's mint underline in the same snapshot.
-        # task_button() draws 44 active pixels, or 14 centered when hidden.
+        # The compact mark spans 6 pixels below a guard row. Older fixed
+        # panels draw 44 active pixels, or 14 centered when hidden.
         # Unknown panels retain the ordinary F1/F2/F3 action.
         if not (self.can_place or self.page == "Desktop"):
             return None
         slot = TASKS.index(self.selected)
+        if self.compact:
+            guard = 178*160 + (16 + 12*slot)//2
+            start = guard + 160
+            mark = b"\x33\xbb\x33" if self.page == "Desktop" else b"\xbb"*3
+            if ram[guard:guard+3] == b"\x33"*3 and ram[start:start+3] == mark:
+                return slot
+            return None
         start = 173*160 + (32 + 58*slot + 6)//2
         mark = "3"*15 + "b"*14 + "3"*15 if self.page == "Desktop" else "b"*44
         if all(ram[i:i+22].hex() == mark for i in (start, start+160)):
@@ -369,7 +387,15 @@ class WideView(NamedTuple):
                 item, dy = divmod(y-55, 17)
                 if 0 <= item < 4 and dy < 16:
                     return APP_KEYS[item]
-            if 152 <= y < 175:
+            if self.compact:
+                if 171 <= y < 180:
+                    if 2 <= x < 12:
+                        return "M" if self.page == "Home" else "Home"
+                    if 238 <= x < 306:
+                        return "F3"
+                    if 308 <= x < 318:
+                        return "Home" if self.page == "Home" else "SHOW"
+            elif 152 <= y < 175:
                 if 4 <= x < 28:
                     return "M" if self.page == "Home" else "Home"
                 if 266 <= x < 304:
@@ -714,6 +740,8 @@ class Viewer:
         recent = ctrl and symbol in ("r", "R")
         desktop = ctrl and symbol in ("d", "D")
         side = state & ALT and symbol in ("Left", "Right")
+        parent = state & ALT and symbol == "Up"
+        refresh = recent and self.view and self.view.page == "Folder"
         move_pin = (ctrl and symbol in ("Up", "Down") and self.view
                     and self.view.page in ("Apps", "Confirm", "Forget", "Output"))
         # Reserve editing and activation keys through release, including
@@ -725,12 +753,13 @@ class Viewer:
         forget = self.view and self.view.page == "Forget"
         search_chord = symbol == "F2" and state & ALT
         menu_chord = symbol == "F3" and state & ALT
-        if (not repeat and not self.opening_search and not search_chord and not desktop and not side
-                and not apps and not forget and not list_key and not self.window_menu and not menu_chord
+        if (not repeat and not self.opening_search and not search_chord and not desktop
+                and not side and not parent and not apps and not forget and not list_key
+                and not self.window_menu and not menu_chord
                 and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent and not move_pin):
             # A modifier added while a movement key repeats must not hide
             # the desktop or focus the other pane. Keep plain repeats intact.
-            if symbol in ("d", "D", "Left", "Right"):
+            if symbol in ("d", "D", "Left", "Right", "Up", "r", "R"):
                 self.held_navigation.add(code)
             return False
         self.shortcut_release = None
@@ -756,15 +785,21 @@ class Viewer:
                     and self.root.focus_displayof() is not None):
                 self.filter_key(event)
             return True
-        if desktop or side:
+        if desktop or side or parent or refresh:
             # Require the same two-row task stripe as the panel toggle.
             # Unlike SHOW, a rejected F4 falls back to reading ui status.
             if (code in self.held_navigation or (stamp and self.navigation_release == (code, stamp))
                     or self.toggle_slot is None or self.window_menu
                     or self.closing or not self.inbox.empty() or self.root.focus_displayof() is None
-                    or state & 1 or (desktop and state & ALT) or (side and ctrl)):
+                    or state & 1 or ((desktop or refresh) and state & ALT)
+                    or ((side or parent) and ctrl)):
                 return True
-            if desktop:
+            if parent or refresh:
+                # A second Back at Storage would leave Files. Only use
+                # Back on the confirmed folder or preview and R on a folder.
+                if self.toggle_slot == 0 and self.view.page in ("Folder", "Preview"):
+                    self.send("Backspace" if parent else "R")
+            elif desktop:
                 self.send("F4")
             elif self.view.companion_key and symbol == ("Left" if self.view.x else "Right"):
                 # Never send F1 to an already focused Files window: that
@@ -1302,6 +1337,8 @@ class Viewer:
         self.panel.configure(width=self.picture.width(), height=self.picture.height(), cursor="")
         self.panel.itemconfigure(self.image, image=self.picture)
         self.view = WideView.parse(status, ram) if tag == "W" else None
+        if self.view and self.view.compact:
+            local_tasks = False
         if local_tasks and self.view and self.view.page == "Forget":
             self.view = None
         if local_tasks and self.view and self.view.page == "Apps":
@@ -1346,10 +1383,19 @@ class Viewer:
                 self.last = f"{status[3:]} / Alt+F2 Search / Alt+Left/Right"
             else:
                 self.last = f"{status[3:]} / USB serial / Alt+F2 Search"
+        files = self.toggle_slot == 0 and self.view.page in ("Folder", "Preview")
+        if files:
+            self.last = f"{status[3:]}  Alt+Up Parent"
+            if self.view.page == "Folder":
+                self.last += "  Ctrl+R Refresh"
+            if " - " not in status:
+                self.last += "  Alt+F2 Search"
+            if self.view.companion_key:
+                self.last += "  Alt+Left/Right"
         if self.view and self.view.can_place and not (self.view.maximized or self.view.tile):
             self.last += " / Alt+Drag"
         if self.view and self.view.can_place:
-            self.last += " / Right-click title or Alt+F3"
+            self.last += "  Right-click title" if files else " / Right-click title or Alt+F3"
         self.status.configure(text=self.last)
         self.busy = False
         # Only transfer a draft to the expected, unfiltered first page.

@@ -11,7 +11,8 @@
 #define BLOCKS (CAPACITY / BLOCK)
 #define NODES 64
 _Static_assert(BLOCKS <= 256 && BLOCKS * BLOCK == CAPACITY, "RAM block indices");
-#ifdef XOS_HOST_TEST
+// On a PC, the original low-memory range crosses the VGA/firmware hole.
+#if defined(XOS_HOST_TEST) || defined(XOS_PC)
 static uint8_t pool[CAPACITY];
 #else
 #define pool ((uint8_t *)BASE)

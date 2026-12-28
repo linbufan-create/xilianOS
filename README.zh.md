@@ -4,6 +4,14 @@
 
 星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的单任务 32 位操作环境，支持串口和可选的屏幕输出。灵感来自昔涟。
 
+另有独立的 [GNU GRUB 启动版](docs/grub_pc.md)。在 QEMU 中从光盘镜像启动 i386 PC 内核，通过 Multiboot v1 进入 XilianOS。PC 版使用 COM1 串口和临时 RAMFS，保留 Tang Nano 20K 原有启动方式。
+
+```powershell
+pwsh -NoProfile -File scripts/build_pc.ps1
+wsl -d Ubuntu --exec python3 -B scripts/grub_iso.py
+wsl -d Ubuntu --exec python3 -B tests/grub_pc.py
+```
+
 [内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
 
 [离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。XPM 使用独立的内置目录。
@@ -22,6 +30,8 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 可以在电脑上[用 Git 和 makepkg 构建软件包](docs/pacman.md#build-vercmp-with-git-and-makepkg)。运行 `python -B scripts/makepkg_vercmp.py`，由 [PKGBUILD](ports/makepkg/vercmp/PKGBUILD) 调用交叉编译工具，生成 Arch 的 `vercmp` 版本比较工具及板端适配包。用 `python -B scripts/check_elf.py build/makepkg_vercmp.elf` 可先[检查 ELF 布局与初始栈](docs/uart_elf.md#offline-layout-check)，不会运行程序。指令集与系统调用还需实测。
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
+
+在仓库根目录运行 `python -B scripts/makepkg_xos.py xostext` 可将 [cat 和 head](docs/pacman.md#build-cat-and-head) 打包。安装后，`linux /ram/bin/cat /ram/pm.conf` 会执行软件包里的程序。`linux /ram/bin/head -n 1 /ram/pm.conf` 只读取第一行。`cat` 这个 Shell 内置命令仍然保留。
 
 [本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 64 KiB。支持检查已安装的直接依赖，暂不支持联网下载、签名验证或远程软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
 
@@ -100,6 +110,8 @@ pacman -R --noconfirm machine
 新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。拖动浮窗标题栏，或按住 **Alt** 用鼠标左键从浮窗内部拖动。靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
 
 在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。在宽屏 USB 镜像中，用 **Alt+左方向键** 和 **Alt+右方向键** 聚焦对应的分屏窗口。按 **Ctrl+D** 显示桌面，再按一次恢复原布局。
+
+[紧凑任务栏](docs/desktop.md#compact-hd-panel) 在 1080p 输出下高 60 像素，应用图标为 36×36，点击区域为 60×54。USB 镜像下在文件管理器中按 **Alt+Up** 退出预览或返回上级目录，按 **Ctrl+R** 刷新目录。
 
 在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。应用列表出现后按 **Enter** 筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
 

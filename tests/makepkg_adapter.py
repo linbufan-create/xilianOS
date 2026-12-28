@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from makepkg_vercmp import convert
+from makepkg_xos import TEXT, VERCMP, convert
 
 PROGRAM = b"unchanged compiler output"
 META = b"""pkgname = vercmp
@@ -22,10 +22,11 @@ xdata = pkgtype=pkg
 """
 
 
-def archive(path, meta=META, program=PROGRAM, extra=None, link=False):
+def archive(path, meta=META, program=PROGRAM, extra=None, link=False, files=None):
     with tarfile.open(path, "w") as tar:
         parts = [(".BUILDINFO", b"host info"), (".MTREE", b"host hashes"),
-                 (".PKGINFO", meta), ("bin", b""), ("bin/vercmp", program)]
+                 (".PKGINFO", meta), ("bin", b"")]
+        parts.extend(files if files is not None else [("bin/vercmp", program)])
         if extra:
             parts.append((extra, b"extra"))
         for name, data in parts:
@@ -42,7 +43,7 @@ def archive(path, meta=META, program=PROGRAM, extra=None, link=False):
 
 def test(path):
     archive(path)
-    blob, offsets = convert(path, PROGRAM)
+    blob, offsets = convert(path, VERCMP, {"bin/vercmp": PROGRAM})
     with tarfile.open(fileobj=BytesIO(blob), mode="r:") as output:
         assert output.getnames() == [".PKGINFO", "bin/vercmp"]
         entry = output.getmember("bin/vercmp")
@@ -58,13 +59,46 @@ def test(path):
     ]:
         archive(path, **case)
         try:
-            convert(path, PROGRAM)
+            convert(path, VERCMP, {"bin/vercmp": PROGRAM})
         except ValueError:
             continue
         raise AssertionError(f"Accepted unexpected package with {list(case)}")
 
 
+def test_text(path):
+    meta = (META.replace(b"vercmp", b"xostext").replace(b"3.5.4-1", b"1.0-1")
+            .replace(b"Compare two package versions with libalpm", b"Read regular files with cat and head")
+            .replace(b"size = 25", b"size = 8"))
+    cat = ("bin/cat", b"CAT1")
+    head = ("bin/head", b"HEAD")
+    built = dict([cat, head])
+    archive(path, meta, files=[head, cat])
+    blob, offsets = convert(path, TEXT, built)
+    assert [name for name, _, _ in offsets] == ["bin/cat", "bin/head"]
+    for name, pos, size in offsets:
+        assert blob[pos:pos+size] == built[name]
+    for files, inputs in [
+        ([cat], built), ([cat, head, head], built), ([cat, ("bin/head", b"CAT1")], built),
+        ([head, ("bin/other", b"CAT1")], built), ([cat, head], dict([cat])),
+        ([head, cat], {"bin/head": b"", "bin/cat": b"CAT1"}),
+    ]:
+        archive(path, meta, files=files)
+        try:
+            convert(path, TEXT, inputs)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted missing, duplicate or invalid program")
+    oversized = {"bin/cat": b"c" * 32768, "bin/head": b"h" * 32769}
+    archive(path, meta.replace(b"size = 8", b"size = 65537"), files=oversized.items())
+    try:
+        convert(path, TEXT, oversized)
+    except ValueError:
+        return
+    raise AssertionError("Accepted more than 64 KiB across two files")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="adapter_", dir=ROOT / "build") as work:
         test(Path(work) / "makepkg.tar")
+        test_text(Path(work) / "text.tar")
     print("XILIANOS MAKEPKG ADAPTER PASS")

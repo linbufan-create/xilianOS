@@ -199,6 +199,14 @@ static int split(char *p, const char **argv) {
   return argc;
 }
 
+static int int80_available(void) {
+#ifdef XOS_PC
+  return idt_available();
+#else
+  return tn20_in(0x99) == 0x80;
+#endif
+}
+
 static int named(const char *a, const char *b) {
   while (*a && *a == *b) { ++a; ++b; }
   return *a == *b;
@@ -222,14 +230,16 @@ int run_app(char *args, int linux_abi, const char *executable) {
               "Usage: run PATH [ARG ...] (max 8 words)\r\n");
     return 0;
   }
+#ifndef XOS_PC
   if ((uintptr_t)__bss_end > FILE_BASE) {
     con_puts("Kernel too large for ELF staging\r\n");
     return 0;
   }
+#endif
   int probe = !linux_abi && named(argv[0], ":idt");
   const uint8_t *image = demo;
   uint32_t size = sizeof demo;
-  if (linux_abi && tn20_in(0x99) != 0x80) {
+  if (linux_abi && !int80_available()) {
     con_puts("INT 80h unavailable on this bitstream\r\n");
     return 0;
   }
@@ -258,7 +268,7 @@ int run_app(char *args, int linux_abi, const char *executable) {
     image = idtcheck;
     size = sizeof idtcheck;
   } else if (!linux_abi && named(argv[0], ":int80")) {
-    if (tn20_in(0x99) != 0x80) {
+    if (!int80_available()) {
       con_puts("INT 80h unavailable on this bitstream\r\n");
       return 0;
     }

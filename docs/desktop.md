@@ -47,6 +47,8 @@ and accepts the shell commands below.
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
 | Ctrl+D | HD USB mirror only | Show the desktop or restore the hidden layout |
 | Alt+Left / Right | HD USB mirror only | Focus the left or right window of a split pair |
+| Alt+Up (HD Files) | `ui back` | Leave a preview or go up one folder in the USB viewer |
+| Ctrl+R (HD folder) | `ui refresh` | Reload the listing in the USB viewer |
 | F5 | `ui switch` | Open the wide task switcher or advance to the next card |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | HD USB mirror only | Select Files, Notes or System. Toggle the active task on a fixed panel |
 | Ctrl+Tab / Ctrl+Shift+Tab | HD USB mirror only | Hold Ctrl to preview tasks, release to switch, Esc to cancel |
@@ -83,6 +85,14 @@ bytes of a regular file. It replaces control and non-ASCII bytes with dots.
 The browser only reads metadata for devices. It closes files before the next
 key. It does not write to any volume. Open a new listing after changing media.
 
+In the HD USB viewer, press **Alt+Up** in a preview to return to its
+folder with the file selected. Press again to go to the parent directory.
+At a volume root this returns to Storage, where the shortcut stops.
+**Ctrl+R** reloads a folder and keeps the same row if it still exists.
+It leaves a preview open. In Apps the same chord still opens Recent.
+Both Files shortcuts require the active Files stripe on the fixed panel
+and ignore held keys while the next frame arrives.
+
 To take a note while reading, open a file and press E. Save the note with
 Enter, then press F1 to return to the same preview page. F2 and F3 also
 keep the active folder, selected row and preview page when switching directly
@@ -104,6 +114,25 @@ that kernel with `boot.ps1 -Attach -Test`. Its existing console and framebuffer
 commands work independently of the desktop.
 
 ## Wide desktop
+
+### Compact HD panel
+
+| Home | Show desktop |
+| --- | --- |
+| ![HD launcher and compact panel](display/cyrene-home-hd.png) | ![HD wallpaper with the window hidden](display/cyrene-desktop-hd.png) |
+
+These 1920x1080 previews come from [i386 kernel replay](../tests/desktop_i386.py)
+using the wide scanout palette and integer scaling. They show the new
+kernel, independently of any firmware installed on the board. Earlier
+captures below show the wider labeled buttons.
+
+The taskbar occupies 10 logical rows instead of 34. At 6x scanout its
+height is 60 pixels. Each task glyph has a 36x36 pixel canvas with a
+60x54 click target. Files, Notes, System and Shell stay in that order.
+The Home list and Apps results use the same small icons. Task switcher
+cards retain the larger artwork. The USB viewer also recognizes the
+earlier fixed panel and expanding dock. Switching Home selection
+updates two menu rows and two button areas, transferring 2,234 bytes.
 
 Select GUI as usual. If [Xilian-32](https://github.com/linbufan-create/xilian32/blob/feat/hd-scanout/docs/video.md)
 reports both 1080p30 and the optional wide plane, the
@@ -140,7 +169,7 @@ button with the short mint line to restore the previous layout. Other
 buttons still switch tasks. A double-click sends only the first action,
 even if a new frame arrives between presses.
 
-The viewer requires the active or hidden stripe in both rows of the
+The viewer verifies the indicator and the row above it in the same
 captured frame. The expanding dock and known legacy fixed panels keep
 their direct F1 to F3 shortcuts. Before an early fixed panel is recognized,
 it can look like a current desktop. The viewer sends F4 for a matching
@@ -591,7 +620,7 @@ kernel. An older HD kernel keeps its original keyboard and dock behavior.
 The FPGA does not need a mouse controller. There is no window compositor,
 concurrent application execution or Linux kernel.
 
-| Welcome | Files with host test entries |
+| Earlier welcome screen | Earlier Files screen with host test entries |
 | --- | --- |
 | ![Welcome screen](display/cyrene-wide.png) | ![Files](display/cyrene-wide-files.png) |
 
@@ -697,6 +726,8 @@ The same nine transitions check Ctrl+D, including the hide and restore
 of a split pair. Six more verify Alt+Left and Alt+Right against the
 guest's task keys on split windows, including a round trip from the
 second preview page to Notes and back.
+Files replay checks Alt+Up and Ctrl+R against guest frames from an
+empty subdirectory, a maximized listing, a volume root and split previews.
 The launcher replay checks all four navigation keys against the i386
 guest. It covers an empty search, a six-item list and five ranked
 matches. A held key must not skip another page when the next frame arrives.

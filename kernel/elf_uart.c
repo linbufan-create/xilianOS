@@ -11,7 +11,13 @@ static uint8_t packet[2 * BLOCK];
 static int receive(unsigned n) {
   unsigned errors = 0;
   for (unsigned i = 0; i < n; ++i) {
+#ifdef XOS_PC
+    // TCG can poll COM1 much faster than the board. Allow the host
+    // sender to be descheduled between packets without losing sync.
+    unsigned tries = 16777216;
+#else
     unsigned tries = 262144;
+#endif
     uint8_t status;
     do {
       if (!--tries) {

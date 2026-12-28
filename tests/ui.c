@@ -238,10 +238,15 @@ static unsigned color_at(const uint8_t *frame, unsigned x, unsigned y) {
 // taskbar from older HD kernels. Pink marks focus, mint the foreground app.
 static void check_panel(unsigned selected, int home) {
   for (unsigned x = 0; x < 320; ++x)
-    assert(color_at(wide_frame,x,146) == (x >= 6 && x < 26 ? 7 : 3));
+    assert(color_at(wide_frame,x,170) == (x >= 6 && x < 26 ? 7 : 3));
   for (unsigned i = 0; i < 4; ++i) {
     unsigned ink = selected == i ? (home ? 7 : 11) : 1;
-    assert(color_at(wide_frame,38+58*i,173) == ink);
+    for (unsigned x = 16+12*i; x < 22+12*i; ++x) {
+      assert(color_at(wide_frame,x,178) == (selected == i ? 3 : 1));
+      if (i || selected == i || x < 18 || x >= 20)
+        assert(color_at(wide_frame,x,179) == ink);
+      else assert(color_at(wide_frame,x,179) == ink || color_at(wide_frame,x,179) == 12);
+    }
     if (home) assert(color_at(wide_frame,12,58+17*i) == (selected == i ? 7 : 1));
   }
 }
@@ -356,9 +361,9 @@ static void show_desktop(unsigned app, const char *restore) {
   key("ui desktop");
   assert(video_wide_showing() && !cursor_on);
   assert(memcmp(saved+14*160,wide_frame+14*160,(146-14)*160));
-  assert(color_at(wide_frame,311,153) == 11);
-  assert(color_at(wide_frame,38+58*app,173) == 3);
-  assert(color_at(wide_frame,60+58*app,173) == 11);
+  assert(color_at(wide_frame,309,172) == 11);
+  assert(color_at(wide_frame,16+12*app,179) == 3);
+  assert(color_at(wide_frame,18+12*app,179) == 11);
   ignored("ui maximize");
   ignored("ui move 7 21");
   ignored("ui row 1");
@@ -456,14 +461,14 @@ static void switch_tasks(void) {
   picker(0,1);
   check_panel(1,0);
   show_desktop(1,"ui open");
-  assert(color_at(wide_frame,60,173) == 12);
+  assert(color_at(wide_frame,18,179) == 12);
   key("ui desktop");
   key("ui system");
   expanded();
   picker(1,2);
   check_panel(2,0);
   show_desktop(2,"ui system");
-  assert(color_at(wide_frame,60,173) == 12);
+  assert(color_at(wide_frame,18,179) == 12);
   key("ui notes");
   key("ui files");
   assert(!memcmp(saved,wide_frame,sizeof saved));
@@ -506,7 +511,7 @@ static void switch_tasks(void) {
   const char *reset[] = {"ui home","ui menu","ui exit"};
   for (unsigned i = 0; i < sizeof reset / sizeof *reset; ++i) {
     key("ui notes");
-    assert(color_at(wide_frame,60,173) == 12);
+    assert(color_at(wide_frame,18,179) == 12);
     key("ui desktop");
     key("ui switch");
     key(reset[i]);
@@ -1218,7 +1223,7 @@ static void wide_graphics(const char *dir) {
   wide_save(dir,"home");
   // The Home reference includes capacity. Only app views show usage.
   uint8_t home_tray[7*160], app_tray[7*160];
-  memcpy(home_tray,wide_frame+165*160,sizeof home_tray);
+  memcpy(home_tray,wide_frame+172*160,sizeof home_tray);
   unsigned before = serial_bytes;
   key("ui dump");
   assert(serial_bytes - before == strlen("XOSRAM1 W\r\n") + 180*(320+2) +
@@ -1233,7 +1238,7 @@ static void wide_graphics(const char *dir) {
   }
   key("ui open");
   check_panel(0,0);
-  memcpy(app_tray,wide_frame+165*160,sizeof app_tray);
+  memcpy(app_tray,wide_frame+172*160,sizeof app_tray);
   for (unsigned i = 0; i < 3; ++i) wide_move("ui prev",1);
 
   // Use a fresh subfolder. The earlier tests left ten entries at /ram.
@@ -1251,7 +1256,7 @@ static void wide_graphics(const char *dir) {
   // Look only inside the usage field after adding five data blocks.
   int changed = 0;
   for (unsigned y = 0; y < 7; ++y)
-    changed |= memcmp(app_tray+y*160+133,wide_frame+(165+y)*160+133,19);
+    changed |= memcmp(app_tray+y*160+138,wide_frame+(172+y)*160+138,12);
   assert(changed);
   key("ui toggle");
   check(30,6,"/ram/Desktop");
@@ -1264,7 +1269,7 @@ static void wide_graphics(const char *dir) {
   check(30,9,"Hello, Cyrene!");
   key("ui toggle");
   key("ui home");
-  assert(!memcmp(home_tray,wide_frame+165*160,sizeof home_tray));
+  assert(!memcmp(home_tray,wide_frame+172*160,sizeof home_tray));
   wide_move("ui next",1);
   key("ui open");
   key("ui note Meet me by the lake at sunset.");
