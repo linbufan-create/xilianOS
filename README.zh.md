@@ -14,6 +14,15 @@ wsl -d Ubuntu --exec python3 -B tests/grub_pc.py
 
 [内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。同一时刻只运行一个任务。父进程可以启动一个子进程并取得退出状态。进程之间没有硬件内存隔离。
 
+用 [xos-cc 编译驱动](docs/compiler.md) 可以把普通 C 程序编译成适合星璃核紧凑版的 i386 ELF。它自动设置目标架构、链接精简 C 运行库，并将部分不支持的指令转换成紧凑核能执行的指令。以下示例需要运行完整版内核，串口号按实际情况选择。
+
+```powershell
+python -B scripts/xos_cc.py -o build/CC.ELF tests/cc/main.c tests/cc/stats.c
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/CC.ELF -Arguments XilianOS
+```
+
+示例统计字符串长度和元音数量，输出 `XilianOS: 8 bytes, 4 vowels`。驱动可处理多份源文件，暂时不能自动补齐缺失的系统调用、库和构建工具。
+
 [离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。XPM 使用独立的内置目录。
 
 [上游 pacman 移植](docs/pacman.md)将 Arch 的 pacman 3.5.4 前端和 libalpm 本地事务、数据库代码编译为同一个 Linux i386 ELF。完整版内核启动后，在空闲串口上运行以下命令，向 RAMFS 写入程序、配置和自身的软件包记录。
@@ -31,7 +40,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-目前有十个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
+目前有十一个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
 
 ```text
 pacman -S --noconfirm csvquote ddate grepcidr hello
@@ -40,7 +49,7 @@ linux /ram/bin/hexd -p -w4 /ram/pm.conf
 linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
 ```
 
-在电脑端构建命令末尾加 `--inbox qprint fex` 可同时构建另外两个软件包。按[单包传输步骤](docs/aur.md#one-extra-package)逐个发送 `pm_qprint.elf` 和 `pm_fex.elf`。每次用 `pacman -U` 安装并核对成功，再移除自己的传输文件，给下一个包腾出位置。输入文件 `/ram/qp` 中若有 `X=69lian=21`，运行 `linux /ram/bin/qprint -d /ram/qp` 会输出 `Xilian!`。要从 `red:green:blue` 提取第二列，将这段文字存入 `/ram/fields`，再运行 `linux /ram/bin/fex -f /ram/fields :2`，输出为 `green`。`fex` 也能从管道读入，支持负索引、范围和组合选择，单行最多 4096 字节，暂不支持正则表达式。离线仓库仍限八个包，AUR 配方审查和编译在电脑上完成。
+在电脑端构建命令末尾加 `--inbox qprint fex bgrep` 可同时构建另外三个软件包。按[单包传输步骤](docs/aur.md#one-extra-package)逐个发送 `pm_qprint.elf`、`pm_fex.elf` 和 `pm_bgrep.elf`。每次用 `pacman -U` 安装并核对成功，再移除自己的传输文件，给下一个包腾出位置。输入文件 `/ram/qp` 中若有 `X=69lian=21`，运行 `linux /ram/bin/qprint -d /ram/qp` 会输出 `Xilian!`。要从 `red:green:blue` 提取第二列，将这段文字存入 `/ram/fields`，再运行 `linux /ram/bin/fex -f /ram/fields :2`，输出为 `green`。`fex` 也能从管道读入，支持负索引、范围和组合选择，单行最多 4096 字节，暂不支持正则表达式。要在包含 `XOS-XOS` 的文件中搜索二进制模式，运行 `linux /ram/bin/bgrep -b 58??53 /ram/bytes`，匹配偏移为 0 和 4。离线仓库仍限八个包，AUR 配方审查和编译在电脑上完成。
 
 电脑端指定 `csvquote-git`，板端的包名和命令名都是 `csvquote`。用 `linux /ram/bin/csvquote -q Q /ram/csv` 可以保护 Q 引号内的分隔符，对输出流使用 `-u` 可还原。只移植了 C 程序，未包含 `csvheader` 脚本。
 
@@ -128,7 +137,7 @@ pacman -R --noconfirm machine
 
 [紧凑任务栏](docs/desktop.md#compact-hd-panel) 在 1080p 输出下高 60 像素，应用图标为 36×36，点击区域为 60×54。USB 镜像下在文件管理器中按 **Alt+Up** 退出预览或返回上级目录，按 **Ctrl+R** 刷新目录。
 
-在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。用左右键、Home、End 或鼠标点击定位光标，按 Backspace 或 Delete 删除光标两边的字符。等待应用列表时会保留光标位置。按 **Ctrl+A** 全选，按住 Shift 移动光标或单击可选中部分文字。应用列表打开后可用 **Ctrl+V** 在草稿中插入或替换文字。遇到非法字符或总长超过 22 个字符时，粘贴整段取消。按 **Ctrl+Z** 撤销，按 **Ctrl+Shift+Z** 或 **Ctrl+Y** 重做。用 **Ctrl+左/右方向键** 按片段移动，按住 **Shift** 可扩展选区。在搜索框里拖动可选取文字，按住 Shift 拖动可以从原来的起点扩选，双击后拖动可选中整段字母数字或分隔符。用 **Ctrl+Backspace** 或 **Ctrl+Delete** 按名称片段删除。当前草稿最多保留 32 步编辑记录。按 **Enter** 提交筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
+在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。用左右键、Home、End 或鼠标点击定位光标，按 Backspace 或 Delete 删除光标两边的字符。等待应用列表时会保留光标位置。按 **Ctrl+A** 全选，按住 Shift 移动光标或单击可选中部分文字。应用列表打开后，按 **Ctrl+C** 复制选中文字到电脑剪贴板，按 **Ctrl+X** 剪切，剪切可一步撤销。用 **Ctrl+V** 在草稿中插入或替换文字。遇到非法字符或总长超过 22 个字符时，粘贴整段取消。按 **Ctrl+Z** 撤销，按 **Ctrl+Shift+Z** 或 **Ctrl+Y** 重做。用 **Ctrl+左/右方向键** 按片段移动，按住 **Shift** 可扩展选区。在搜索框里拖动可选取文字，按住 Shift 拖动可以从原来的起点扩选，双击后拖动可选中整段字母数字或分隔符。用 **Ctrl+Backspace** 或 **Ctrl+Delete** 按名称片段删除。当前草稿最多保留 32 步编辑记录。按 **Enter** 提交筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
 
 按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。搜索忽略英文字母大小写，依次显示名称完全匹配、开头匹配和其他包含关键词的结果，同组保留原顺序，绿色下划线标出匹配位置。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。宽屏列表中，Home 和 End 选中首项和末项，Page Up 和 Page Down 每次移动四项，到头即停。跳转保留筛选条件，不会启动程序。按 **Insert** 可[收藏或取消收藏](docs/desktop.md#launcher-favorites)选中项，最多收藏 8 个应用。搜索框为空时，带金色星标的收藏排在前面。收藏保存在本次系统会话中，重启后清除。
 
@@ -381,7 +390,9 @@ linux /sd/ABI.ELF alpha "two words"
 
 [管道程序](docs/pipes.md)用 `pipe2`、`fork`、`dup2` 和 `execve` 连接两个程序。默认先检查生产者是否正常结束，输出上限为 4096 字节。在 `/ram/bin` 下可以给它传入 `-s cat /ram/rows | minised -n 600p`，用同一个 4 KiB 缓冲区反复传输，读取长文件的第 600 行。流式模式返回消费者的退出码。两个进程的映像、堆和私有映射按页计，合计最多 1144 KiB 才能切换。没有可唤醒的对端时，阻塞请求返回 `-EAGAIN`。
 
-程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。父子进程同时存在期间，任一方装入的新映像不能越过 `0x400000`。当前没有地址重映射、动态链接或进程隔离。默认紧凑核拒绝 PT_TLS。可选 `-GsTls` 配置为每个进程保存一个 GS 基址，使用 `set_thread_area` 和 `get_thread_area` 管理。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+[实验性动态链接](docs/dynamic.md)支持一个同目录共享库。安装 `xosdyn` 后，运行 `linux /ram/bin/ld-xos /ram/bin/dyn 7`，用户态解释器会加载 `libsum.so`，程序输出 `dynamic 42`。内核仍拒绝直接启动要求 `PT_INTERP` 的程序，普通 glibc 动态程序暂不支持。
+
+直接加载的程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。父子进程同时存在期间，任一方装入的新映像不能越过 `0x400000`。所有进程仍共用物理地址空间。默认紧凑核拒绝 PT_TLS。可选 `-GsTls` 配置为每个进程保存一个 GS 基址，使用 `set_thread_area` 和 `get_thread_area` 管理。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
 
 ### Linux i386 内存、向量 I/O 与进程信息
 

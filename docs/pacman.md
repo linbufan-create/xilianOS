@@ -65,10 +65,24 @@ commands. These are digital checks, independent of a physical display.
 
 ## Build GNU Hello and test larger packages
 
-The [AUR host adapter](aur.md) builds GNU Hello, urlencode, xdump, grepcidr,
-ddate, fex, hexd, csvquote, minised and qprint. The [offline repository](aur.md#install-by-name)
-holds eight packages. Install these in two groups to fit the shell's argument
-limit and [use the inbox](aur.md#ten-programs-in-one-session) for qprint and fex.
+The [AUR host adapter](aur.md) builds eleven reviewed i386 ports. The
+[offline repository](aur.md#install-by-name) holds csvquote, ddate, grepcidr,
+GNU Hello, hexd, minised, urlencode and xdump in this example. Install them
+in two groups to fit the shell's argument limit. For the other three packages
+use a separate `put` and `pacman -U` transaction for each archive.
+
+```powershell
+python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo --inbox qprint fex bgrep
+```
+
+The [eleven-program walkthrough](aur.md#eleven-programs-in-one-session)
+covers inbox reuse, RAMFS space and verification. The combined installation
+and desktop test passed in Unicorn. A separate Tang Nano 20K test installed
+`bgrep 1.0-1`, checked counts and byte offsets, then removed the test package.
+The port reads regular files or stdin, with up to 4096 bytes per expanded
+pattern. Keep the [upstream BSD notice](../ports/aur/bgrep/LICENSE) with
+the GPL-3.0-only executable.
+
 The [pipeline example](pipes.md) filters pacman query output with minised.
 To exercise the payload limit with a real executable, use a freshly built
 client in a separate test package called `pmclient`. It contains a second

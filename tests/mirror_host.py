@@ -2250,6 +2250,164 @@ def check_filter_selection(viewer):
         ask.assert_not_called()
 
 
+def check_filter_copy_cut(viewer, legacy):
+    home, apps = panel("Home Files", 0), panel("Apps 1/3", 0)
+    out = StringIO()
+
+    def tap(key, state=0):
+        event = SimpleNamespace(keysym=key, state=state)
+        viewer.key(event)
+        viewer.key_release(event)
+
+    def snapshot():
+        return viewer.filter_state(), tuple(viewer.filter_undo), tuple(viewer.filter_redo)
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof", return_value=viewer.root) as focus, \
+            patch.object(viewer.root, "clipboard_get") as read, \
+            patch.object(viewer.root, "clipboard_clear") as clear, \
+            patch.object(viewer.root, "clipboard_append") as write, \
+            patch.object(simpledialog, "askstring") as ask:
+        # No draft, no clipboard. In particular, a confirmation card must
+        # never mistake Ctrl+C/X for Ctrl+V or Ctrl+Up in the argument editor.
+        for line in (home, legacy, panel("Apps 1/3", 0, tag="W0"), apps,
+                     panel("Clear Recent", 0), panel("Confirm id Args", 0)):
+            viewer.draw(line)
+            tap("c", 4)
+            tap("x", 4)
+            assert viewer.filter_text is None and not viewer.busy
+        ask.assert_not_called()
+        assert not out.getvalue()
+
+        # Adding Ctrl to a key held before the draft is not a fresh copy.
+        viewer.draw(home)
+        viewer.key(SimpleNamespace(keysym="c", state=0))
+        viewer.draw(apps)
+        tap("q")
+        tap("a", 4)
+        tap("c", 4)
+        clear.assert_not_called()
+        write.assert_not_called()
+
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            viewer.draw(home)
+            tap("F2", 8)
+            for c in "mini-sed":
+                tap(c)
+            tap("Left", 5)
+            tap("c", 4)
+            held = SimpleNamespace(keysym="x", state=4, time=77)
+            viewer.key(held)
+            viewer.draw(apps)
+            viewer.key(held)
+            viewer.key_release(held)
+            viewer.key(held)  # X11 auto-repeat at the same timestamp.
+            viewer.key_release(held)
+            assert viewer.filter_state() == ("mini-sed", 5, 8)
+            assert out.getvalue() == "F9\n"
+            out.seek(0)
+            out.truncate()
+            assert all(k in viewer.status.cget("text") for k in ("Ctrl+C", "Ctrl+X", "Ctrl+V"))
+            assert viewer.status.winfo_reqwidth() <= viewer.picture.width()
+            for state in (5, 12, 0x20004):
+                tap("c", state)
+                tap("x", state)
+            focus.return_value = None
+            tap("x", 4)
+            focus.return_value = viewer.root
+            viewer.inbox.put(home)
+            tap("c", 4)
+            viewer.inbox.get_nowait()
+            viewer.busy = True
+            tap("x", 4)
+            viewer.busy = False
+            clear.assert_not_called()
+            write.assert_not_called()
+
+            # A reversed selection is copied in text order. Redo remains
+            # available and repeating the key is not a second clipboard write.
+            tap("q")
+            tap("z", 4)
+            before = snapshot()
+            copy = SimpleNamespace(keysym="C", state=6)  # Caps Lock
+            viewer.key(copy)
+            viewer.key(copy)
+            viewer.key_release(copy)
+            clear.assert_called_once_with()
+            write.assert_called_once_with("sed")
+            assert snapshot() == before
+            tap("y", 4)
+            assert viewer.filter_state() == ("mini-q", 6, 6)
+            tap("z", 4)
+            assert snapshot() == before
+            clear.reset_mock()
+            write.reset_mock()
+
+            # A failed clear or write leaves the same text, selection and
+            # history. Only a successful cut becomes one undoable edit.
+            clear.side_effect = tk.TclError("clipboard unavailable")
+            tap("x", 4)
+            assert "failed" in viewer.status.cget("text") and snapshot() == before
+            write.assert_not_called()
+            clear.side_effect = None
+            write.side_effect = tk.TclError("write denied")
+            tap("x", 4)
+            assert snapshot() == before and not viewer.busy
+            write.side_effect = None
+            clear.reset_mock()
+            write.reset_mock()
+            tap("x", 4)
+            assert viewer.filter_state() == ("mini-", 5, 5) and not viewer.filter_redo
+            tap("x", 4)  # Empty selection must not clear the clipboard.
+            tap("c", 4)
+            tap("z", 4)
+            assert viewer.filter_state() == ("mini-sed", 5, 8)
+            tap("Z", 5)
+            assert viewer.filter_state() == ("mini-", 5, 5)
+            clear.assert_called_once_with()
+            write.assert_called_once_with("sed")
+            clear.reset_mock()
+            write.reset_mock()
+            assert not out.getvalue()
+
+        # Cutting the whole search leaves a blank draft. It must not send
+        # FIND, and undo must restore the forward selection.
+        tap("a", 4)
+        tap("X", 6)
+        assert viewer.filter_text == "" and not out.getvalue()
+        tap("z", 4)
+        assert viewer.filter_state() == ("mini-", 5, 0)
+        write.assert_called_once_with("mini-")
+        write.reset_mock()
+
+        # Tk can dispatch events between clearing and appending and while
+        # writing. Never apply a pending cut to a newer, identical field.
+        before = snapshot()
+        clear.side_effect = lambda: viewer.inbox.put(home)
+        tap("x", 4)
+        viewer.inbox.get_nowait()
+        write.assert_not_called()
+        assert snapshot() == before
+        clear.side_effect = None
+
+        def replace_frame(text):
+            tap("Return")
+            viewer.draw(apps)
+            for c in text:
+                tap(c)
+            tap("a", 4)
+
+        write.side_effect = replace_frame
+        tap("x", 4)
+        write.assert_called_once_with("mini-")
+        assert viewer.filter_state() == ("mini-", 5, 0) and not viewer.busy
+        write.side_effect = lambda text: viewer.focus_out(None)
+        tap("x", 4)
+        assert viewer.filter_text is None and not viewer.busy and not out.getvalue()
+        read.assert_not_called()
+        ask.assert_not_called()
+
+
 def check_filter_history(viewer):
     home, apps = panel("Home Files", 0), panel("Apps 1/3", 0)
     out = StringIO()
@@ -3128,6 +3286,7 @@ def run(root, hardware):
     check_quick_search(viewer, frame)
     check_inline_filter(viewer, frame)
     check_filter_selection(viewer)
+    check_filter_copy_cut(viewer, frame)
     check_filter_history(viewer)
     check_app_list_keys(viewer, frame)
     check_apps(viewer, desktop)
@@ -3297,6 +3456,11 @@ if __name__ == "__main__":
         if sys.argv[2:] == ["--dock-key"]:
             dock_key(window, sys.argv[1])
         else:
-            run(window, sys.argv[1])
+            # Only explicit, nested clipboard mocks may service a test.
+            unexpected = AssertionError("Unexpected clipboard access")
+            with patch.object(window, "clipboard_get", side_effect=unexpected), \
+                    patch.object(window, "clipboard_clear", side_effect=unexpected), \
+                    patch.object(window, "clipboard_append", side_effect=unexpected):
+                run(window, sys.argv[1])
     finally:
         window.destroy()

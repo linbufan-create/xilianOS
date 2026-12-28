@@ -29,7 +29,7 @@ def linux():
     print("XILIANOS LINUX PIPE REFERENCE PASS")
 
 
-def guest(kernel, legacy, packages, csvquote, fex):
+def guest(kernel, legacy, packages, csvquote, fex, bgrep):
     from boot_i386 import boot
     from uart_elf import cases, packets, transfer
     calls, runs = [], []
@@ -61,6 +61,16 @@ def guest(kernel, legacy, packages, csvquote, fex):
                                 ("pacman -Q minised | minised s/minised/XOS/", "XOS 1.16-2")]:
                 runs.append(len(cases))
                 send(runner, " " + cmd, output)
+            if bgrep:
+                send(artifact("pm_bgrep.elf"), " put", "Saved /ram/local.pkg.tar")
+                cases.extend([("pacman -U --noconfirm /ram/local.pkg.tar",
+                               "installed bgrep 1.0-1\r\nExit 0"),
+                              ("rm /ram/local.pkg.tar", "OK")])
+                for cmd, result in [("pacman -Q bgrep | bgrep -b 312e30", "00000006"),
+                                    ("pacman -Q bgrep | bgrep -c 6267726570", "1")]:
+                    runs.append(len(cases))
+                    send(runner, " " + cmd, result)
+                cases.append(("pacman -R --noconfirm bgrep", "removed bgrep 1.0-1\r\nExit 0"))
             if fex:
                 send(artifact("pm_fex.elf"), " put", "Saved /ram/local.pkg.tar")
                 cases.extend([("pacman -U --noconfirm /ram/local.pkg.tar",
@@ -109,8 +119,11 @@ if __name__ == "__main__":
     mode.add_argument("--legacy", action="store_true")
     mode.add_argument("--packages", action="store_true")
     parser.add_argument("--csvquote", action="store_true", help="include a CSV pipeline with --packages")
+    parser.add_argument("--bgrep", action="store_true", help="scan pacman output for bytes")
     parser.add_argument("--fex", action="store_true", help="pipe pacman and ddate into the field extractor")
     opts = parser.parse_args()
+    if opts.bgrep and not opts.packages:
+        parser.error("--bgrep requires --packages")
     if opts.fex and not opts.packages:
         parser.error("--fex requires --packages")
     if opts.csvquote and not opts.packages:
@@ -118,4 +131,4 @@ if __name__ == "__main__":
     if opts.linux:
         linux()
     else:
-        guest(opts.kernel, opts.legacy, opts.packages, opts.csvquote, opts.fex)
+        guest(opts.kernel, opts.legacy, opts.packages, opts.csvquote, opts.fex, opts.bgrep)

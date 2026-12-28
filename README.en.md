@@ -13,6 +13,15 @@ The [kernel](kernel/main.c) runs in SDRAM on the FPGA. The [FAT32 backend](kerne
 uses the onboard microSD slot. PowerShell handles terminal input and serial transport.
 The shell loads trusted static ELF32 applications. RAMFS supports writes in SDRAM. SD file creation requires a separate, explicit operation. One task runs at a time. A parent can start a child and collect its exit status. Programs share physical memory without isolation.
 
+Build an ordinary C program with the [xos-cc compiler driver](docs/compiler.md).
+It targets the compact i386 CPU and links the Linux startup code and small C
+runtime. To try the example on an idle full kernel, select your serial port.
+
+```powershell
+python -B scripts/xos_cc.py -o build/CC.ELF tests/cc/main.c tests/cc/stats.c
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/CC.ELF -Arguments XilianOS
+```
+
 The [offline package manager](docs/packages.md) installs standalone i386
 programs into RAMFS. Try `xpm -Ss`, `xpm -S uname` and `uname -a`.
 Installed commands last for the current kernel session.
@@ -48,7 +57,7 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-The [AUR source adapter](docs/aur.md) cross-builds ten reviewed programs.
+The [AUR source adapter](docs/aur.md) cross-builds eleven reviewed programs.
 Run `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.
 It verifies the pinned recipes and sources, then uses local build scripts.
 [Transfer the bundle](docs/aur.md#install-by-name) to populate the offline
@@ -61,11 +70,13 @@ linux /ram/bin/hexd -p -w4 /ram/pm.conf
 linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
 ```
 
-Append `--inbox qprint fex` to the PC command to build both additional
+Append `--inbox qprint fex bgrep` to the PC command to build three more
 packages. [Transfer and install each archive](docs/aur.md#one-extra-package)
 separately with `pacman -U`. Use `linux /ram/bin/qprint -d /ram/qp`
 to decode quoted-printable text. If `/ram/fields` contains `red:green:blue`,
-`linux /ram/bin/fex -f /ram/fields :2` prints `green`.
+`linux /ram/bin/fex -f /ram/fields :2` prints `green`. To find the bytes
+`58 ?? 53` in `XOS-XOS`, run `linux /ram/bin/bgrep -b 58??53 /ram/bytes`
+with that input in `/ram/bytes`. The offsets are zero and four.
 
 Build `csvquote-git` on the PC and install it as `csvquote`. For example,
 `linux /ram/bin/csvquote -q Q /ram/csv` protects delimiters inside
@@ -248,8 +259,9 @@ name. Press **Enter** when Apps appears to filter the list. **Esc** drops
 the draft. Use Left/Right, Home/End or a click to move the caret, and
 Backspace or Delete to edit either side. The viewer keeps the caret while
 waiting for Apps. Select all with **Ctrl+A** or hold **Shift** while moving
-the caret or clicking. Once Apps opens, **Ctrl+V** inserts text or replaces
-a selection. Invalid pastes or queries over 22 characters leave the draft
+the caret or clicking. Once Apps opens, **Ctrl+C** copies the selection
+to the host clipboard and **Ctrl+X** cuts it as one undoable edit.
+**Ctrl+V** inserts text or replaces a selection. Invalid pastes or queries over 22 characters leave the draft
 unchanged. **Ctrl+Z** undoes a draft edit and **Ctrl+Shift+Z** redoes it.
 Use **Ctrl+Left/Right** to move by name segment. Hold **Shift** to extend
 the selection. Drag inside the search field to select text. Double-click
@@ -685,12 +697,16 @@ same 4 KiB pipe and return the consumer's status. Switching requires the
 two images, heaps and private mappings to fit in 1144 KiB combined.
 A stalled request without a runnable peer returns -EAGAIN.
 
-Use a little-endian i386 static ET_EXEC or a supported static PIE.
+For [experimental dynamic linking](docs/dynamic.md), install `xosdyn` and
+run `linux /ram/bin/ld-xos /ram/bin/dyn 7`. The explicit interpreter loads
+one sibling shared library. This example prints `dynamic 42`. The kernel
+still rejects direct launches of programs requiring `PT_INTERP`.
+
+For direct loading use a little-endian i386 static ET_EXEC or a supported static PIE.
 After applying any fixed load bias, PT_LOAD segments must fit
 `[0x100000, 0x780000)` and one must include the entire file-backed program
 header table. While both tasks are live, a replacement image must end
-at or below `0x400000`. There is no address remapping, dynamic linker or process
-isolation. The default compact build rejects PT_TLS. The GS-enabled build
+at or below `0x400000`. Applications share the same physical address space. The default compact build rejects PT_TLS. The GS-enabled build
 offers one thread pointer. Linux mode uses six INT 80h argument registers and
 raw negative errno returns, with raw brk semantics. Unsupported calls
 return -ENOSYS. Native file records and

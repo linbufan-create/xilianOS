@@ -111,6 +111,24 @@ Use `--filemap --qprint` with [FILEMAP.ELF](filemap.md) and
 With `--packages --aur` and pm_qprint.elf this also maps the installed
 ELF, executes it through the regular loader and checks the package.
 
+Use `--bgrep` for the [bgrep port](aur.md) and `--dyn` for the
+[experimental i386 interpreter](dynamic.md). Either option also runs
+the pacman and xostext checks above. After building those fixtures and
+the ISO, the two checks can share a single CD boot.
+
+```powershell
+python -B scripts/xaur.py -S bgrep
+python -B scripts/package_dyn.py
+wsl -d Ubuntu --exec python3 -B tests/grub_pc.py --bgrep --dyn
+```
+
+The guest installs `xosdyn` from `pm_xosdyn.elf`, runs the trusted PIE
+through `ld-xos`, checks two sums and a rejected argument, then verifies
+and removes the package. The bgrep check uses `pm_bgrep.elf` to install
+the binary search tool. It checks the two wildcard matches in `XOS-XOS`
+at offsets 0 and 4 and a no-match exit status of 1 before checking and
+removing bgrep.
+
 With [FORK.ELF and SPAWN.ELF](fork.md), add `--fork` to check the child
 and restored parent. Use `--ddate` with the xostext and ddate carriers to
 test installation of the calendar port. Together these options launch
@@ -147,8 +165,10 @@ The [PC implementation](../boot/pc/tls.c) uses GDT slots 6 through 8 for
 PT_TLS template in an i386 Linux ET_EXEC. Its size is at most 64 KiB,
 its alignment is a power of two up to 4096, and its initialized bytes
 must match a file-backed PT_LOAD. Musl finds the template via AT_PHDR
-and sets up its own thread pointer. This does not provide pthreads,
-process isolation, shared libraries or a dynamic interpreter.
+and sets up its own thread pointer. This static TLS path does not provide
+pthreads, process isolation or dynamic musl loading. The separate
+[ld-xos experiment](dynamic.md) supports one freestanding library and
+does not implement TLS.
 The optional [compact GS profile](uart_elf.md#compact-static-tls) implements
 one slot and a smaller instruction set. Keep the PC-specific probes on PC.
 Use `--gs-tls` with the QEMU test to run the separate `GS.ELF` and

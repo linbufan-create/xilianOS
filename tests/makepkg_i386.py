@@ -9,6 +9,8 @@ import tarfile
 BUILD = Path(__file__).resolve().parents[1] / "build"
 # Independent expectations for makepkg ports and one locally packed size probe.
 RECIPES = {
+    "xosdyn": ("1.0-1", "i386 dynamic linking demo", ("dyn", "ld-xos", "libsum.so")),
+    "bgrep": ("1.0-1", "Binary grep", ("bgrep",)),
     "fex": ("2.0.0-1", "Flexible field/token extraction", ("fex",)),
     "qprint": ("1.1-1", "Quoted-Printable format (RFC1521) encode / decode.", ("qprint",)),
     "csvquote": ("0.r52.baf37fa-1", "smart and simple CSV processing on the command line", ("csvquote",)),
@@ -38,7 +40,29 @@ def artifact(name):
 
 
 def filename(program):
+    if program in RECIPES["xosdyn"][2]:
+        return program
     return "pacman.elf" if program == "pmclient" else f"makepkg_{program}.elf"
+
+
+def dynamic_cases(base):
+    cmd = f"linux {base}/bin/ld-xos {base}/bin/dyn"
+    return [(cmd + " 7", "dynamic 42\r\nExit 0"), (cmd + " 4", "dynamic 39\r\nExit 0"),
+            (cmd + " x", "Exit 2"),
+            (f"linux {base}/bin/ld-xos {base}/bin/libsum.so", "ld-xos: invalid PIE\r\nExit 126")]
+
+
+def bgrep_cases(base, path):
+    return [
+        (f"ls {path}", "Not found"),
+        (f"write {path} XOS-XOS", "OK"),
+        (f"linux {base}/bin/bgrep -c 584f53 {path}", "2\r\nExit 0"),
+        (f"linux {base}/bin/bgrep -b 58??53 {path}", "00000000\r\n00000004\r\nExit 0"),
+        (f"linux {base}/bin/bgrep -c 00 {path}", "0\r\nExit 1"),
+        (f"cat {path}", "XOS-XOS"),
+        (f"rm {path}", "OK"),
+        (f"ls {path}", "Not found"),
+    ]
 
 
 def fex_cases(base, path):
@@ -127,6 +151,10 @@ def run(kernel, name, carrier):
         ])
     elif name == "qprint":
         cases.extend(qprint_cases(base, base + "/i"))
+    elif name == "bgrep":
+        cases.extend(bgrep_cases(base, base + "/i"))
+    elif name == "xosdyn":
+        cases.extend(dynamic_cases(base))
     elif name == "fex":
         cases.extend(fex_cases(base, base + "/i"))
     elif name == "csvquote":
@@ -214,6 +242,10 @@ def run(kernel, name, carrier):
         cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
     elif name == "qprint":
         cases.extend(qprint_cases("/ram", "/ram/qp"))
+    elif name == "bgrep":
+        cases.extend(bgrep_cases("/ram", "/ram/bytes"))
+    elif name == "xosdyn":
+        cases.extend(dynamic_cases("/ram"))
     elif name == "fex":
         cases.extend(fex_cases("/ram", "/ram/fields"))
     elif name == "csvquote":

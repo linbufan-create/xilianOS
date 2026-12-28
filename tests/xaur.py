@@ -220,6 +220,28 @@ class Aur(unittest.TestCase):
             with contextlib.redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "VCS"):
                 xaur.prepare(moving, cache, True)
 
+    def test_bgrep_source(self):
+        # Check upstream's legacy checksum for parity. The archive and its
+        # members have independent SHA256 pins in the reviewed adapter.
+        from hashlib import md5
+        port = xaur.PORTS["bgrep"]
+        self.assertEqual(port.recipe, xaur.xos.BGREP)
+        self.assertEqual(port.recipe.version, "1.0-1")
+        self.assertEqual(port.recipe.programs, ("bgrep",))
+        self.assertEqual(port.members, ("src/bgrep.c", "src/bgrep.h", "src/byte_pattern.c",
+                                        "src/print_output.c", "README.md"))
+        self.assertTrue(port.build_archive)
+        self.assertEqual(port.archive, "bgrep-1.0.tar.gz")
+        self.assertEqual(port.archive_root, "bgrep-bgrep-1.0")
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+            cache = Path(temp) / "copy"
+            shutil.copytree(ROOT / "build/aur" / port.revision, cache)
+            fields = xaur.metadata(port.base, (cache / ".SRCINFO").read_bytes())
+            payload = (cache / port.archive).read_bytes()
+            self.assertEqual(fields["md5sums"], [md5(payload, usedforsecurity=False).hexdigest()])
+            with contextlib.redirect_stdout(StringIO()), self.assertRaises(KeyError):
+                xaur.prepare(replace(port, release_tag=""), cache, True)
+
     def test_fex_source(self):
         port = xaur.PORTS["fex"]
         self.assertEqual(port.recipe, xaur.xos.FEX)
@@ -276,7 +298,7 @@ class Aur(unittest.TestCase):
                     patch.object(xaur, "inspect", side_effect=AssertionError("git")), \
                     contextlib.redirect_stdout(StringIO()):
                 src = xaur.prepare(port, cache, True)
-                expected = port.archive if port.recipe == xaur.xos.MINISED else port.recipe.name + ".c"
+                expected = port.archive if port.build_archive else port.recipe.name + ".c"
                 self.assertEqual(src.name, expected)
                 self.assertEqual(src.read_bytes(), (original_cache / expected).read_bytes())
                 for name in ("commit", *port.digests):

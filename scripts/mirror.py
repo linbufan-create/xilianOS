@@ -767,6 +767,7 @@ class Viewer:
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
         paste = state & 4 and symbol in ("v", "V")
+        copy_or_cut = ctrl and symbol in ("c", "C", "x", "X")
         select = state & 4 and symbol in ("a", "A") and self.filter_text is not None
         history = ctrl and symbol in ("z", "Z", "y", "Y")
         delete_word = ctrl and symbol in ("BackSpace", "Delete") and self.filter_text is not None
@@ -791,12 +792,12 @@ class Viewer:
         menu_chord = symbol == "F3" and state & ALT
         if (not repeat and not self.opening_search and not search_chord and not desktop
                 and not side and not parent and not apps and not forget and not review and not list_key
-                and not self.window_menu and not menu_chord and not paste and not history
+                and not self.window_menu and not menu_chord and not paste and not copy_or_cut and not history
                 and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent and not move_pin):
             # A modifier added while a movement key repeats must not hide
             # the desktop or focus the other pane. Keep plain repeats intact.
             if symbol in ("d", "D", "Left", "Right", "Up", "r", "R", "v", "V",
-                          "z", "Z", "y", "Y", "BackSpace", "Delete"):
+                          "c", "C", "x", "X", "z", "Z", "y", "Y", "BackSpace", "Delete"):
                 self.held_navigation.add(code)
             return False
         self.shortcut_release = None
@@ -823,21 +824,22 @@ class Viewer:
             else:
                 self.restore_filter(redo=symbol in ("y", "Y") or bool(state & 1))
             return True
-        if paste or recall or select:
-            # Only a fresh, focused chord can read the host clipboard.
-            # Never paste while waiting for Alt+F2 to open Apps.
-            if (self.view and not state & (ALT | 1)
+        if paste or recall or select or copy_or_cut:
+            # Reserve rejected clipboard chords too. A held key crossing
+            # a frame boundary cannot overwrite the host clipboard.
+            if (self.view and state & 4 and not state & (ALT | 1)
                     and code not in self.held_navigation and not self.closing
                     and symbol not in self.arrows and symbol not in self.blurred_arrows
                     and not (stamp and self.navigation_release == (code, stamp))
                     and self.inbox.empty() and self.root.focus_displayof() is not None):
                 if select:
-                    self.edit_filter(self.filter_text, len(self.filter_text), 0)
-                elif self.view.editable:
+                    if self.opening_search or (apps and not self.busy):
+                        self.edit_filter(self.filter_text, len(self.filter_text), 0)
+                elif self.view.editable and (paste or recall):
                     self.send("F11", args_source="paste" if paste else "recall")
-                elif (paste and apps and self.filter_text is not None and not self.busy
-                      and not self.drag and not self.cycle and not self.window_menu):
-                    self.paste_filter()
+                elif (apps and self.filter_text is not None and not self.opening_search
+                      and not self.busy and not self.drag and not self.cycle and not self.window_menu):
+                    self.filter_clipboard(symbol.lower())
             return True
         if review:
             if not ctrl and not state & (ALT | 1) and not self.closing and self.inbox.empty():
@@ -1043,7 +1045,8 @@ class Viewer:
         if self.opening_search:
             self.status.config(text="Opening Apps   /   Type to search, Esc to cancel")
         else:
-            keys = ["Ctrl+A All", "Ctrl+V Paste"]
+            keys = ["Ctrl+A All"] if self.filter_anchor == cursor else ["Ctrl+C Copy", "Ctrl+X Cut"]
+            keys.append("Ctrl+V Paste")
             if self.filter_undo:
                 keys.append("Ctrl+Z Undo")
             if self.filter_redo:
@@ -1110,24 +1113,54 @@ class Viewer:
         except (tk.TclError, UnicodeError):
             return ""
 
-    def paste_filter(self):
-        # Clipboard retrieval can dispatch Tk events. Do not submit the old
-        # draft during the read or apply the result to a replacement field.
+    def filter_clipboard(self, key):
+        start, end = sorted((self.filter_anchor, self.filter_cursor))
+        selection = self.filter_text[start:end]
+        if key != "v" and (key not in ("c", "x") or not selection):
+            return  # Never clear the clipboard on an empty selection.
         view = self.view
         label = self.panel.find_withtag("filter-value")
+
+        # Tk can dispatch events during clipboard access. Even a replacement
+        # draft with identical text must not receive the old cut or paste.
+        def current():
+            return (self.view is view and not self.closing and self.inbox.empty()
+                    and self.root.focus_displayof() is not None
+                    and self.panel.find_withtag("filter-value") == label)
+
+        if not label or not current():
+            return
+        value = ""
         self.busy = True
-        value = self.clipboard_text()
+        try:
+            if key == "v":
+                value = self.clipboard_text()
+            else:
+                self.root.clipboard_clear()
+                if current():
+                    self.root.clipboard_append(selection)
+                    value = selection
+        except (tk.TclError, UnicodeError):
+            pass  # No successful write. Leave the draft and history intact.
+        finally:
+            if self.view is view:
+                self.busy = False
         if self.view is not view:
             return
-        self.busy = False
         if self.closing:
             self.send("Q")
             return
-        if (not self.inbox.empty() or self.root.focus_displayof() is None
-                or self.panel.find_withtag("filter-value") != label):
+        if not current():
             return
-        if not value or not self.replace_filter_selection(value):
-            self.status.config(text="Paste rejected. Search unchanged. Use 1-22 letters, digits or . _ + -")
+        if key == "v":
+            if not value or not self.replace_filter_selection(value):
+                self.status.config(text="Paste rejected. Search unchanged. Use 1-22 letters, digits or . _ + -")
+        elif not value:
+            self.status.config(text="Clipboard write failed. Selection unchanged.")
+        elif key == "x":
+            self.replace_filter_selection("")
+        else:
+            self.status.config(text="Selection copied   /   Ctrl+V Paste")
 
     def filter_key(self, event):
         symbol = event.keysym

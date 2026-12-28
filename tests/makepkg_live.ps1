@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Attach to an idle, already staged session. Use only this run's private root.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
-      [ValidateSet('vercmp','xostext','hello','xdump','urlencode','grepcidr','ddate','minised','hexd','csvquote','qprint','fex','pmclient','aur')][string]$Package = 'vercmp')
+      [ValidateSet('vercmp','xosdyn','xostext','hello','xdump','urlencode','grepcidr','ddate','minised','hexd','csvquote','qprint','fex','bgrep','pmclient','aur')][string]$Package = 'vercmp')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pm = "$root/build/pacman.elf"
@@ -18,11 +18,15 @@ if ($batch) {
   $labels = 'hello 2.12.3-1','urlencode 1.6.0-1','xdump 1.0.0-1'
   $listing = ($labels | ForEach-Object { "offline $_" }) -join "`r`n"
   $integrity = ($names.Split(' ') | ForEach-Object { "$($_): 1 total file, 0 altered files" }) -join "`r`n"
+} elseif ($Package -ceq 'xosdyn') {
+  $label = 'xosdyn 1.0-1'
+  $listing = "xosdyn $base/bin/dyn`r`nxosdyn $base/bin/ld-xos`r`nxosdyn $base/bin/libsum.so"
+  $integrity = 'xosdyn: 3 total files, 0 altered files'
 } elseif ($Package -ceq 'vercmp') {
   $label = 'vercmp 3.5.4-1'
   $listing = "vercmp $base/bin/vercmp"
   $integrity = 'vercmp: 1 total file, 0 altered files'
-} elseif ($Package -cin @('pmclient','hello','xdump','urlencode','grepcidr','ddate','minised','hexd','csvquote','qprint','fex')) {
+} elseif ($Package -cin @('pmclient','hello','xdump','urlencode','grepcidr','ddate','minised','hexd','csvquote','qprint','fex','bgrep')) {
   $label = switch ($Package) {
     'hello' { 'hello 2.12.3-1' }
     'xdump' { 'xdump 1.0.0-1' }
@@ -32,6 +36,7 @@ if ($batch) {
     'hexd' { 'hexd 1.1.0-1' }
     'csvquote' { 'csvquote 0.r52.baf37fa-1' }
     'qprint' { 'qprint 1.1-1' }
+    'bgrep' { 'bgrep 1.0-1' }
     'fex' { 'fex 2.0.0-1' }
     'grepcidr' { 'grepcidr 2.0-1' }
     'pmclient' { 'pmclient 3.5.4-1' }
@@ -115,6 +120,22 @@ try {
     Test-XosShell "linux $base/bin/vercmp 1:1.0-1 9.9-9" "1`nExit 0"
   } elseif ($Package -ceq 'pmclient') {
     Test-XosShell "linux $base/bin/pmclient -Q pacman" "pacman 3.5.4-1`nExit 0"
+  } elseif ($Package -ceq 'xosdyn') {
+    Test-XosShell "linux $base/bin/ld-xos $base/bin/dyn 7" "dynamic 42`nExit 0"
+    Test-XosShell "linux $base/bin/ld-xos $base/bin/dyn 4" "dynamic 39`nExit 0"
+    Test-XosShell "linux $base/bin/ld-xos $base/bin/dyn x" "Exit 2"
+  } elseif ($Package -ceq 'bgrep') {
+    Test-XosShell "ls $base/i" 'Not found'
+    Test-XosShell "write $base/i XOS-XOS" 'OK'
+    try {
+      Test-XosShell "linux $base/bin/bgrep -c 584f53 $base/i" "2`nExit 0"
+      Test-XosShell "linux $base/bin/bgrep -b 58??53 $base/i" "00000000`n00000004`nExit 0"
+      Test-XosShell "linux $base/bin/bgrep -c 00 $base/i" "0`nExit 1"
+    } finally {
+      Test-XosShell "cat $base/i" 'XOS-XOS'
+      Test-XosShell "rm $base/i" 'OK'
+      Test-XosShell "ls $base/i" 'Not found'
+    }
   } elseif ($Package -ceq 'fex') {
     Test-XosShell "ls $base/i" 'Not found'
     Test-XosShell "write $base/i red:green:blue" 'OK'

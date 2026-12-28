@@ -41,6 +41,13 @@ TEXT = Recipe(
     "xostext", "1.0-1", "Read regular files with cat and head", ("cat", "head"),
     ("scripts/build_app.ps1", "apps/tools/tool.h", "apps/tools/cat.c", "apps/tools/head.c"))
 # xaur supplies verified C sources or a pinned tarball, never a remote shell recipe.
+BGREP = Recipe(
+    "bgrep", "1.0-1", "Binary grep", ("bgrep",),
+    ("scripts/build_bgrep.ps1", "scripts/xos_cc.py", "scripts/check_elf.py", "scripts/check_elf.c",
+     "kernel/elf32.c", "kernel/elf32.h", "kernel/linux_stack.c", "kernel/linux_stack.h",
+     "kernel/linux_abi.h", "third_party/xv6/elf.h", "ports/aur/bgrep", "ports/pacman/entry.s",
+     "ports/pacman/getopt.c", "ports/pacman/posix.c", "ports/pacman/strings.c",
+     "ports/pacman/include", "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
 CSVQUOTE = Recipe(
     "csvquote", "0.r52.baf37fa-1", "smart and simple CSV processing on the command line", ("csvquote",),
     ("scripts/build_csvquote.ps1", "ports/aur/csvquote", "ports/pacman/entry.s",
@@ -124,7 +131,8 @@ def makepkg(work, msys, recipe, archive):
             raise ValueError(f"Uncommitted makepkg input in {rel}")
         (work / path.name).write_bytes(pinned)
     if archive is not None:
-        inputs = {VERCMP: prepare_pacman.ARCHIVE, MINISED: "minised-1.16.tar.gz"}
+        inputs = {VERCMP: prepare_pacman.ARCHIVE, MINISED: "minised-1.16.tar.gz",
+                  BGREP: "bgrep-1.0.tar.gz"}
         shutil.copyfile(archive, work / inputs.get(recipe, recipe.name + ".c"))
     epoch = subprocess.check_output([*git, "show", "-s", "--format=%ct", commit], text=True).strip()
     env = dict(os.environ, XOS_PORT_SHA256=digest, SOURCE_DATE_EPOCH=epoch,

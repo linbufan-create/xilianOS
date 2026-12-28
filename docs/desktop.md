@@ -65,6 +65,7 @@ and accepts the shell commands below.
 | Ctrl+Left / Ctrl+Right (search draft) | HD USB mirror only | Move by part of a name. Hold Shift to select. |
 | Double-click text in the search draft | HD USB mirror only | Select a run of letters and digits or a run of separators |
 | Ctrl+A / Ctrl+V (search draft) | HD USB mirror only | Select all / paste a name into the open Apps search |
+| Ctrl+C / Ctrl+X (search selection) | HD USB mirror only | Copy / cut the highlighted text to the host clipboard |
 | Backspace / Delete (search draft) | HD USB mirror only | Remove the character before or after the caret |
 | Ctrl+Backspace / Ctrl+Delete (search draft) | HD USB mirror only | Delete the previous or next part of a name |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y (search draft) | HD USB mirror only | Undo / redo the last edit |
@@ -263,14 +264,21 @@ the draft.
 cross, or just the highlighted text if selected. With the caret before
 the hyphen in `tool-v2`, press Ctrl+Delete to keep `tool`.
 
-Once Apps opens, **Ctrl+V** pastes from the host clipboard into the
-active draft. It replaces a selection or inserts at the caret. For example,
+Once Apps opens, select part of the name and press **Ctrl+C** to copy
+it to the host clipboard or **Ctrl+X** to cut it. Neither shortcut does
+anything without a selection. Copy keeps the selection and edit history.
+Cut removes the selection only after the clipboard accepts the text.
+If writing fails, the draft stays intact. The host clipboard may already
+have been cleared. Undo and redo affect only the draft.
+
+**Ctrl+V** pastes from the host clipboard into the active draft. It
+replaces a selection or inserts at the caret. For example,
 select `xx` in `xxsed` and paste `mini` to get `minised`. The complete
 query must fit in 22 characters and contain only ASCII letters, digits,
 periods, underscores, plus signs or hyphens. An empty clipboard, bad
 character or oversized paste leaves the draft and selection unchanged.
-The viewer ignores paste while Apps is opening and in a list with no
-draft. Pasting does not submit the search. Press **Enter** to apply it.
+The viewer ignores clipboard shortcuts while Apps is opening and in
+a list with no draft. Press **Enter** to submit the search.
 
 Use **Ctrl+Z** to undo an edit, including Clear or an entire paste.
 **Ctrl+Shift+Z** and **Ctrl+Y** redo it. Both restore the caret and
@@ -829,8 +837,8 @@ arrives. It checks that only `F9` and the submitted `FIND` reach the
 bridge. A held Enter must never open a result.
 Separate host tests edit a draft before and after a delayed Apps frame,
 click inside the search field at both viewer scales and hold Delete
-across an update to the Recent list. They also check selection and
-replacement with a mock clipboard, including rejected and stale pastes.
+across an update to the Recent list. Clipboard tests use mocks to check
+copy, cut, paste, failed writes, stale selections and repeated keys.
 Drag tests cover reverse selection, Shift, whole name parts, release
 outside the field and cancellation on a queued frame or focus loss.
 Undo tests cover both selection directions, both redo shortcuts,

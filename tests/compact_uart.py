@@ -150,6 +150,27 @@ def run(directory, opts):
         command("rm /ram/child", "OK")
         command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
     setup = []
+    if opts.cc:
+        upload("CC.ELF", " XilianOS", "XilianOS: 8 bytes, 4 vowels")
+        upload("CC.ELF", ' "Tang Nano"', "Tang Nano: 9 bytes, 3 vowels")
+        upload("CC.ELF", "", "usage: words TEXT\r\nExit 2", success=False)
+    if opts.bgrep:
+        command("write /ram/bytes XOS-XOS", "OK")
+        upload("makepkg_bgrep.elf", " -c 584f53 /ram/bytes", "2")
+        upload("makepkg_bgrep.elf", " -b 58??53 /ram/bytes", "00000000\r\n00000004")
+        upload("makepkg_bgrep.elf", " -c 00 /ram/bytes", "0\r\nExit 1", success=False)
+    if opts.dyn_packages:
+        upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
+        upload("pm_xosdyn.elf", " put", "Saved /ram/local.pkg.tar")
+        command("pacman -U --noconfirm /ram/local.pkg.tar", "installed xosdyn 1.0-1\r\nExit 0")
+        command("rm /ram/local.pkg.tar", "OK")
+        setup = [str(len(tx))]
+        command("linux /ram/bin/ld-xos /ram/bin/dyn 7", "dynamic 42\r\nExit 0")
+        command("linux /ram/bin/ld-xos /ram/bin/dyn 4", "dynamic 39\r\nExit 0")
+        command("linux /ram/bin/ld-xos /ram/bin/dyn x", "Exit 2")
+        command("pacman -Qkk xosdyn", "xosdyn: 3 total files, 0 altered files\r\nExit 0")
+        command("pacman -R --noconfirm xosdyn", "removed xosdyn 1.0-1\r\nExit 0")
+        command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     if opts.fex_packages:
         upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
         upload("pm_fex.elf", " put", "Saved /ram/local.pkg.tar")
@@ -259,6 +280,10 @@ if __name__ == "__main__":
     parser.add_argument("--execve", action="store_true", help="replace a running guest via int 80h")
     package_mode = parser.add_mutually_exclusive_group()
     package_mode.add_argument("--repo", action="store_true", help="stage and remove the reviewed repository")
+    parser.add_argument("--cc", action="store_true", help="run the C compiler compatibility sample")
+    parser.add_argument("--bgrep", action="store_true", help="search binary data for hex patterns")
+    package_mode.add_argument("--dyn-packages", action="store_true",
+                              help="install and run a dynamic PIE, interpreter and library")
     package_mode.add_argument("--fex-packages", action="store_true",
                               help="install fex, pipe a pacman query through it and remove it")
     package_mode.add_argument("--filemap-packages", action="store_true",
@@ -278,7 +303,7 @@ if __name__ == "__main__":
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     opts = parser.parse_args()
     if opts.embedded and (opts.reg_bitops or opts.poll or opts.csvquote or opts.coop or opts.hexd or opts.pipe
-                          or opts.remap or opts.fex or opts.fex_packages
+                          or opts.remap or opts.fex or opts.fex_packages or opts.bgrep or opts.dyn_packages or opts.cc
                           or opts.filemap or opts.qprint or opts.filemap_packages
                           or opts.stream_packages or opts.pipe_packages
                           or opts.minised or opts.fork_packages or opts.fork

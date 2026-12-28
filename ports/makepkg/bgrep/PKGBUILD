@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Build the audited sources only. Avoid the upstream Makefile and test scripts.
+pkgname=bgrep
+pkgver=1.0
+pkgrel=1
+pkgdesc='Binary grep'
+arch=('i386')
+url='https://github.com/rsharo/bgrep'
+# Original license and attribution in ports/aur/bgrep. The runtime is GPL.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'bgrep-1.0.tar.gz')
+noextract=('bgrep-1.0.tar.gz')
+sha256sums=("$XOS_PORT_SHA256"
+            'ba5ddae672e84bf2d8ce91429a4ce8a5e3a154ee7e64d1016420f7dc7481ec0a')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_bgrep.ps1 -Source bgrep-1.0.tar.gz
+}
+
+package() {
+  install -Dm755 xos/build/bgrep.elf "$pkgdir/bin/bgrep"
+}

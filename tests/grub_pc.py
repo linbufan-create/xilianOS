@@ -61,7 +61,7 @@ class Serial:
         print("ok", expected, flush=True)
 
 
-def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe, coop, hexd, poll, csvquote, filemap, qprint, remap, fex):
+def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe, coop, hexd, poll, csvquote, filemap, qprint, remap, fex, bgrep, dyn, cc):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -121,6 +121,10 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
         serial.command("cd /ram", "OK")
         serial.upload("REMAP.ELF", "", "i386 remap OK")
         serial.command("ls /ram/.remap", "Not found")
+    if cc:
+        serial.upload("CC.ELF", " XilianOS", "XilianOS: 8 bytes, 4 vowels")
+        serial.upload("CC.ELF", ' "Tang Nano"', "Tang Nano: 9 bytes, 3 vowels")
+        serial.upload("CC.ELF", "", "usage: words TEXT", 2)
     if fex:
         serial.command("write /ram/fields red:green:blue", "OK")
         serial.upload("makepkg_fex.elf", " -f /ram/fields :2", "green")
@@ -146,7 +150,7 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
         serial.upload("COOP.ELF", "", "i386 coop OK")
         serial.upload("COOP.ELF", " -e", "i386 coop retry OK")
         serial.upload("COOP.ELF", " -t", "i386 coop TLS OK")
-    if packages or aur or grepcidr or ddate or coop:
+    if packages or aur or grepcidr or ddate or coop or dyn or bgrep:
         serial.upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
         serial.upload("pm_xostext.elf", " put", "Saved /ram/local.pkg.tar")
         serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed xostext 1.0-1\r\nExit 0")
@@ -166,6 +170,24 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
             serial.command("pacman -R --noconfirm minised", "removed minised 1.16-2\r\nExit 0")
         serial.command("pacman -R --noconfirm xostext", "removed xostext 1.0-1\r\nExit 0")
         serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
+    if dyn:
+        serial.command("rm /ram/local.pkg.tar", "OK")
+        serial.upload("pm_xosdyn.elf", " put", "Saved /ram/local.pkg.tar")
+        serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed xosdyn 1.0-1\r\nExit 0")
+        serial.command("linux /ram/bin/ld-xos /ram/bin/dyn 7", "dynamic 42\r\nExit 0")
+        serial.command("linux /ram/bin/ld-xos /ram/bin/dyn 4", "dynamic 39\r\nExit 0")
+        serial.command("linux /ram/bin/ld-xos /ram/bin/dyn x", "Exit 2")
+        serial.command("pacman -Qkk xosdyn", "xosdyn: 3 total files, 0 altered files\r\nExit 0")
+        serial.command("pacman -R --noconfirm xosdyn", "removed xosdyn 1.0-1\r\nExit 0")
+    if bgrep:
+        serial.command("rm /ram/local.pkg.tar", "OK")
+        serial.upload("pm_bgrep.elf", " put", "Saved /ram/local.pkg.tar")
+        serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed bgrep 1.0-1\r\nExit 0")
+        serial.command("write /ram/bytes XOS-XOS", "OK")
+        serial.command("linux /ram/bin/bgrep -b 58??53 /ram/bytes", "00000000\r\n00000004\r\nExit 0")
+        serial.command("linux /ram/bin/bgrep -c 00 /ram/bytes", "0\r\nExit 1")
+        serial.command("pacman -Qkk bgrep", "bgrep: 1 total file, 0 altered files\r\nExit 0")
+        serial.command("pacman -R --noconfirm bgrep", "removed bgrep 1.0-1\r\nExit 0")
     if aur and fex:
         serial.command("rm /ram/local.pkg.tar", "OK")
         serial.upload("pm_fex.elf", " put", "Saved /ram/local.pkg.tar")
@@ -273,6 +295,9 @@ def main():
     parser.add_argument("--execve", action="store_true", help="test Linux process replacement")
     parser.add_argument("--poll", action="store_true", help="check poll, select and time64 layouts")
     parser.add_argument("--remap", action="store_true", help="resize and move private anonymous pages")
+    parser.add_argument("--cc", action="store_true", help="exercise xos-cc output on PC")
+    parser.add_argument("--dyn", action="store_true", help="install a dynamic PIE and link it explicitly")
+    parser.add_argument("--bgrep", action="store_true", help="install bgrep and exercise wildcard matches")
     parser.add_argument("--fex", action="store_true", help="check field extraction and optionally --aur --pipe")
     parser.add_argument("--filemap", action="store_true", help="check private file mappings and fork")
     parser.add_argument("--qprint", action="store_true", help="test qprint directly and optionally with --aur")
@@ -295,7 +320,7 @@ def main():
         try:
             test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls, args.relative,
                  args.execve, args.grepcidr, args.fork, args.ddate, args.pipe, args.coop, args.hexd,
-                 args.poll, args.csvquote, args.filemap, args.qprint, args.remap, args.fex)
+                 args.poll, args.csvquote, args.filemap, args.qprint, args.remap, args.fex, args.bgrep, args.dyn, args.cc)
         finally:
             if vm.poll() is None:
                 vm.terminate()

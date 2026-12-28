@@ -68,7 +68,8 @@ SEPTET = sorted([*SEXTET, "hexd"])
 OCTET = ["csvquote-git", *SEPTET]
 TEXT_PORTS = sorted([p for p in OCTET if p != "ddate"] + ["qprint"])
 FIELD_PORTS = sorted([p for p in OCTET if p != "ddate"] + ["fex"])
-VERSIONS = {"fex": "2.0.0-1", "csvquote": "0.r52.baf37fa-1", "ddate": "0.2.2-3", "grepcidr": "2.0-1", "hello": "2.12.3-1",
+VERSIONS = {"bgrep": "1.0-1", "fex": "2.0.0-1", "csvquote": "0.r52.baf37fa-1",
+            "ddate": "0.2.2-3", "grepcidr": "2.0-1", "hello": "2.12.3-1",
             "hexd": "1.1.0-1", "minised": "1.16-2", "qprint": "1.1-1",
             "urlencode": "1.6.0-1", "xdump": "1.0.0-1"}
 
@@ -107,10 +108,22 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
         command("pacman -Sl", expect("offline", catalog, " [installed]"))
         groups.append([name])
         ports = [*ports, name]
-    # Keep the six-target integrity check. Larger sets need two calls.
+    # Keep the six-target integrity check. Larger sets need multiple calls.
     for group in (groups if len(ports) > 6 else [ports]):
         command("pacman -Qkk " + " ".join(group), "".join(
             f"{n}: 1 total file, 0 altered files\n" for n in group) + "Exit 0")
+    # Eleven programs, pacman and the eight archives occupy 62 RAMFS nodes.
+    # Keep /ram/ip and rotate one other input while every program is installed.
+    rotate = len(ports) == 11
+
+    def rotate_input(old, text, new, value):
+        if rotate:
+            command("ui exit", "UI Shell")
+            command(f"cat /ram/{old}", text)
+            command(f"rm /ram/{old}", "OK")
+            command(f"write /ram/{new} {value}", "OK")
+            command("gui", "UI GUI Home Files [HD]")
+
     if "csvquote" in ports:
         command("write /ram/csv 1,Qa,bQ", "OK")
         command("linux /ram/bin/csvquote -q Q /ram/csv", "1,Qa\x1fbQ\nExit 0")
@@ -126,6 +139,9 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
         command("write /ram/qp X=69lian=21", "OK")
         command("linux /ram/bin/qprint -d /ram/qp", "Xilian!\nExit 0")
         command("linux /ram/bin/qprint -e /ram/qp", "X=3D69lian=3D21=\nExit 0")
+        if rotate:
+            command("cat /ram/qp", "X=69lian=21")
+            command("rm /ram/qp", "OK")
     if "ddate" in ports:
         command("linux /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\nExit 0")
     if "hexd" in ports:
@@ -133,12 +149,19 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
         command("write /ram/hex XOS!", "OK")
         command("linux /ram/bin/hexd -p -w4 /ram/hex", dump)
         command("cat /ram/hex", "XOS!")
+        if rotate:
+            command("rm /ram/hex", "OK")
     if "minised" in ports:
         command("write /ram/msg red-red", "OK")
         command("linux /ram/bin/minised s/red/blue/g /ram/msg", "blue-blue\nExit 0")
         command("cat /ram/msg", "red-red")
+        if rotate:
+            command("rm /ram/msg", "OK")
     command("write /ram/ip 192.0.2.7", "OK")
     command("linux /ram/bin/grepcidr -c 192.0.2.8 /ram/ip", "0\nExit 1")
+    if "bgrep" in ports:
+        command("linux /ram/bin/bgrep -c 2e /ram/ip", "3\nExit 0")
+        command("linux /ram/bin/bgrep -c 00 /ram/ip", "0\nExit 1")
     video = None
     if desktop:
         from desktop_i386 import Wide
@@ -163,6 +186,7 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
             fx_out = command("ui launch", "0\nExit 0\nUI GUI Output fex 1/1 [HD]")
             command("ui back", "UI GUI Home Files [HD]")
         if "qprint" in ports:
+            rotate_input("csv", "1,Qa,bQ", "qp", "X=69lian=21")
             command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
             command("ui find qprint", "UI GUI Apps 1/1 [HD]")
             command("ui open", "UI GUI Confirm qprint Args [HD]")
@@ -176,6 +200,7 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
             date_review = command("ui args 1 1 2026", "UI GUI Confirm ddate Args 1 1 2026 [HD]")
             date_out = command("ui launch", "Sweetmorn, Chaos 1, 3192 YOLD\nExit 0\nUI GUI Output ddate 1/1 [HD]")
             command("ui back", "UI GUI Home Files [HD]")
+        rotate_input("qp", "X=69lian=21", "hex", "XOS!")
         command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
         if "hexd" in ports:
             command("ui find hexd", "UI GUI Apps 1/1 [HD]")
@@ -183,6 +208,7 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
             hex_review = command("ui args -p -w4 /ram/hex", "UI GUI Confirm hexd Args -p -w4 /ram/hex [HD]")
             hex_out = command("ui launch", dump + "\nUI GUI Output hexd 1/1 [HD]")
             command("ui back", "UI GUI Home Files [HD]")
+            rotate_input("hex", "XOS!", "msg", "red-red")
             command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
         if "minised" in ports:
             command("ui find minised", "UI GUI Apps 1/1 [HD]")
@@ -191,22 +217,37 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
             edited = command("ui launch", "blue-blue\nExit 0\nUI GUI Output minised 1/1 [HD]")
             command("ui back", "UI GUI Home Files [HD]")
             command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
-        command("ui find grep", "UI GUI Apps 1/1 [HD]")
+        if "bgrep" in ports:
+            grep_list = command("ui find grep", "UI GUI Apps 1/2 [HD]")
+            command("ui find bgrep", "UI GUI Apps 1/1 [HD]")
+            command("ui open", "UI GUI Confirm bgrep Args [HD]")
+            bg_review = command("ui args -c 2e /ram/ip", "UI GUI Confirm bgrep Args -c 2e /ram/ip [HD]")
+            bg_out = command("ui launch", "3\nExit 0\nUI GUI Output bgrep 1/1 [HD]")
+            command("ui back", "UI GUI Home Files [HD]")
+            command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
+            command("ui find grepcidr", "UI GUI Apps 1/1 [HD]")
+        else:
+            command("ui find grep", "UI GUI Apps 1/1 [HD]")
         command("ui open", "UI GUI Confirm grepcidr Args [HD]")
         review = command("ui args -c 192.0.2.7 /ram/ip",
                          "UI GUI Confirm grepcidr Args -c 192.0.2.7 /ram/ip [HD]")
         result = command("ui launch", "1\nExit 0\nUI GUI Output grepcidr 1/1 [HD]")
         command("ui back", "UI GUI Home Files [HD]")
         command("ui exit", "UI Shell")
-    if "fex" in ports:
+    if "fex" in ports or "bgrep" in ports:
         command("cat /ram/ip", "192.0.2.7")
-    if "qprint" in ports:
+    if "bgrep" in ports:
+        command("rm /ram/ip", "OK")
+    if rotate and desktop:
+        command("cat /ram/msg", "red-red")
+        command("rm /ram/msg", "OK")
+    if "qprint" in ports and not rotate:
         command("cat /ram/qp", "X=69lian=21")
         command("rm /ram/qp", "OK")
-    if "csvquote" in ports:
+    if "csvquote" in ports and not (rotate and desktop):
         command("cat /ram/csv", "1,Qa,bQ")
         command("rm /ram/csv", "OK")
-    if "hexd" in ports:
+    if "hexd" in ports and not rotate:
         command("cat /ram/hex", "XOS!")
         command("rm /ram/hex", "OK")
     for group in groups:
@@ -220,6 +261,8 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
     if video:
         if video.frames[review][0] == video.frames[result][0]:
             raise AssertionError("Expected distinct review and output frames")
+        if "bgrep" in ports and len({video.frames[i][0] for i in (grep_list, bg_review, bg_out)}) != 3:
+            raise AssertionError("Expected distinct bgrep search, review and output frames")
         if "csvquote" in ports and video.frames[csv_review][0] == video.frames[csv_out][0]:
             raise AssertionError("Expected distinct csvquote review and output frames")
         if "fex" in ports and video.frames[fx_review][0] == video.frames[fx_out][0]:
@@ -232,6 +275,9 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
             from desktop_i386 import save_frames
             items = [(tag, tag + ".png", video.frames[i][0]) for tag, i in (
                 ("grepcidr-review", review), ("grepcidr-output", result))]
+            if "bgrep" in ports:
+                items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
+                    ("grep-list", grep_list), ("bgrep-review", bg_review), ("bgrep-output", bg_out)))
             if "csvquote" in ports:
                 items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
                     ("csvquote-review", csv_review), ("csvquote-output", csv_out)))
@@ -252,7 +298,8 @@ def exercise_bundle(kernel, guest, desktop, preview, ports, inbox=None):
                     ("ddate-review", date_review), ("ddate-output", date_out)))
             save_frames(items, preview, hd={item[1] for item in items})
             save_frames(items, preview)
-    size = {4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT", 9: "NINE", 10: "TEN"}[len(ports)]
+    size = {4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT", 9: "NINE",
+            10: "TEN", 11: "ELEVEN"}[len(ports)]
     print(f"XILIANOS {size} AUR PORTS PASS")
 
 
@@ -403,7 +450,7 @@ if __name__ == "__main__":
     mode.add_argument("--check-only", action="store_true")
     mode.add_argument("--desktop", action="store_true")
     parser.add_argument("--preview", type=Path, metavar="XILIAN32")
-    parser.add_argument("--inbox", choices=["qprint", "fex"], nargs="+",
+    parser.add_argument("--inbox", choices=["qprint", "fex", "bgrep"], nargs="+",
                         help="install separate archives alongside the original eight")
     parser.add_argument("--ports", nargs="+", choices=xaur.PORTS, default=TRIO)
     args = parser.parse_args()

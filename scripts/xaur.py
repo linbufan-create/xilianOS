@@ -29,6 +29,8 @@ class Port:
     # A reviewed VCS package uses its published -git base but installs
     # the name in provides. Never resolve a moving Git branch at build time.
     git_commit: str = ""
+    # Some release tags include the package name, e.g. bgrep-1.0.
+    release_tag: str = ""
 
     @property
     def base(self):
@@ -36,7 +38,8 @@ class Port:
 
     @property
     def archive_root(self):
-        return self.recipe.name + "-" + (self.git_commit or self.recipe.version.rsplit("-", 1)[0])
+        ref = self.git_commit or self.release_tag or self.recipe.version.rsplit("-", 1)[0]
+        return self.recipe.name + "-" + ref
 
     @property
     def archive(self):
@@ -49,6 +52,20 @@ class Port:
 GNU = "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
 CSVQUOTE_COMMIT = "baf37fa4cccc656282551db4ea7ce4ec6b9c318e"
 PORTS = {
+    "bgrep": Port(xos.BGREP, "e3737d62670751b5b3d87131514f6b3eeb8dec9e",
+                  "https://github.com/rsharo/bgrep/archive/bgrep-1.0.tar.gz",
+                  "https://codeload.github.com/rsharo/bgrep/tar.gz/refs/tags/bgrep-1.0",
+                  "i686", ("src/bgrep.c", "src/bgrep.h", "src/byte_pattern.c",
+                           "src/print_output.c", "README.md"), {
+        ".SRCINFO": "e648296f2c7ce27118e657c35f04d68cacd55f72a97a2516370c17c9cd436c0e",
+        "PKGBUILD": "de34196fea1083d82c4715fd8b7f4e37c53a5ba34afc446658be6664146dc132",
+        "bgrep-1.0.tar.gz": "ba5ddae672e84bf2d8ce91429a4ce8a5e3a154ee7e64d1016420f7dc7481ec0a",
+        "bgrep.c": "32ff50d623de630d6db606b1deedba8c7b7980e70ea2ea86c1432f7ab3ba42fe",
+        "bgrep.h": "b53d7f996f772cd65fdf26ef82692c11c13beeeabb950c9abdda94fba01a3da0",
+        "byte_pattern.c": "d52a6d598dc93328cd4653f7291604eeed4d3ca453d31eaddb630ee24f538595",
+        "print_output.c": "04b5f0e4597bf68c73c86ac6f01aa93a16e879f7852d5e01184d241f3523914d",
+        "README.md": "8a3b1a8722a60ab726c0ac1d7b204f16476e5869f5236e2ad6ad640d7ae1b82e",
+    }, build_archive=True, release_tag="bgrep-1.0"),
     "csvquote-git": Port(xos.CSVQUOTE, "91e4cc229cc1b2350cd5688012a634533c538533",
                          "csvquote-git::git+https://github.com/dbro/csvquote.git",
                          f"https://codeload.github.com/dbro/csvquote/tar.gz/{CSVQUOTE_COMMIT}",

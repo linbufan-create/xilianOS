@@ -1,11 +1,12 @@
 # Build an AUR source port for XilianOS
 
 The host can inspect [AUR](https://wiki.archlinux.org/title/Arch_User_Repository)
-package bases. It cross-builds ten reviewed source snapshots for
+package bases. It cross-builds eleven reviewed source snapshots for
 the XilianOS i386 ABI. The on-board pacman performs local transactions.
 
 | AUR base | Source release | Guest program |
 | --- | --- | --- |
+| [bgrep](https://aur.archlinux.org/packages/bgrep) | [bgrep](https://github.com/rsharo/bgrep/tree/bgrep-1.0) 1.0-1 | Find byte patterns in files or stdin and print matches, offsets or counts |
 | [csvquote-git](https://aur.archlinux.org/packages/csvquote-git) | [csvquote](https://github.com/dbro/csvquote/tree/baf37fa4cccc656282551db4ea7ce4ec6b9c318e) 0.r52.baf37fa-1 | Protect delimiters in quoted CSV fields and undo escaping |
 | [ddate](https://aur.archlinux.org/packages/ddate) | [ddate](https://github.com/bo0ts/ddate/tree/v0.2.2) 0.2.2-3 | Convert Gregorian dates to the Discordian calendar |
 | [fex](https://aur.archlinux.org/packages/fex) | [fex](https://github.com/jordansissel/fex/tree/v2.0.0) 2.0.0-1 | Extract fields by number, group, range or nested selector |
@@ -25,6 +26,8 @@ in a clean checkout with Python 3.10 or newer. Run from the repository root.
 ```powershell
 python -B scripts/xaur.py -Si hello
 python -B scripts/xaur.py -Si yay
+python -B scripts/xaur.py -S bgrep
+python -B tests/makepkg_i386.py --package bgrep --check-only
 python -B scripts/xaur.py -S fex
 python -B tests/makepkg_i386.py --package fex --check-only
 python -B scripts/xaur.py -S qprint
@@ -188,13 +191,37 @@ position across paired line endings. Use `-d` to decode, `-e` to encode
 and `-eb` for binary input. Input comes from one file or stdin. Output
 goes only to stdout. A second filename is rejected.
 
-For all ten ports the local PKGBUILD and makepkg configuration must match
+`-S bgrep` pins AUR revision `e3737d62670751b5b3d87131514f6b3eeb8dec9e`.
+The [source archive](https://github.com/rsharo/bgrep/archive/bgrep-1.0.tar.gz)
+has SHA-256 `ba5ddae672e84bf2d8ce91429a4ce8a5e3a154ee7e64d1016420f7dc7481ec0a`.
+The [cache tests](../tests/xaur.py) also compare the AUR recipe's legacy
+MD5 checksum. The [local recipe](../ports/makepkg/bgrep/PKGBUILD) passes
+the intact archive to the [builder](../scripts/build_bgrep.ps1). The
+[compiler driver](compiler.md) compiles the prepared units and keeps
+the license notice in the linked ELF. The
+[preparation step](../ports/aur/bgrep/prepare.py) checks three C files and
+one header under `bgrep-bgrep-1.0/src/`. It retains the upstream pattern
+parser, overlapping search and hex display. The [i386 adapter](../ports/aur/bgrep/compat.c)
+uses local option and integer parsing without bootstrapping gnulib.
+The GPL-3.0-only executable includes the original
+[two-clause BSD notice](../ports/aur/bgrep/LICENSE). Keep it with redistributions.
+
+Search regular files or stdin using hex pairs, `??` for any byte, quoted
+text or repeated groups. Put the options before the pattern. The expanded
+pattern and each context length are limited to 4096 bytes. After-context
+with `-A` or `-C` needs seekable input. Recursive directory search is
+unavailable. Use a named file on an unattended UART. A match returns 0,
+no match returns 1 and an error returns 2.
+
+For all eleven ports the local PKGBUILD and makepkg configuration must match
 the selected XilianOS commit. The builds never source the downloaded
 PKGBUILD. Use `--fetch-only` to populate the revision-specific cache under `build/aur`.
 If upstream changes, review the new version before changing the pins.
 A previously populated cache can be checked and reused without network access.
 
 ```powershell
+python -B scripts/xaur.py -S bgrep --offline
+wsl -d Ubuntu --exec python3 -B tests/bgrep_wsl.py build/makepkg_bgrep.elf -v
 python -B scripts/xaur.py -S fex --offline
 wsl -d Ubuntu --exec python3 -B tests/fex_wsl.py build/makepkg_fex.elf -v
 python -B scripts/xaur.py -S qprint --offline
@@ -234,7 +261,7 @@ redistributing. Do not publish the raw host archive with its build metadata.
 `--repo` creates `build/pm_aur.elf` with the normalized archives from the
 selected builds. The host verifies every source before starting makepkg.
 The bundle accepts one to eight distinct single-program ports and at most
-256 KiB of archives. Only the ten names above have reviewed recipes.
+256 KiB of archives. Only the eleven names above have reviewed recipes.
 The host never runs the external AUR shell scripts.
 
 For the eight-program bundle, use the following commands instead of the
@@ -314,7 +341,7 @@ and leaves the repository available for later use. For all eight, use
 Use `--inbox BASE` with `--repo` to build one more distinct program
 alongside the catalog. All sources must pass verification before any
 build begins. The separate archive consumes no catalog slot and does
-not appear in `pacman -Sl`. The local database can track all ten programs.
+not appear in `pacman -Sl`. The local database can track all eleven programs.
 
 ```powershell
 python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo --inbox qprint
@@ -379,6 +406,58 @@ linux /ram/bin/fex -f /ram/fields :{1,-1}
 To include fex in the name catalog instead, use a fresh repository,
 replace `ddate` with `fex` in the eight-port commands and omit `--inbox`.
 
+### Eleven programs in one session
+
+Build the original eight catalog entries and three separate packages.
+The second command verifies the artifacts. The third installs all eleven
+in a disposable Unicorn guest with the HD kernel and pacman bootstrap.
+
+```powershell
+python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo --inbox qprint fex bgrep
+python -B tests/aur_repo.py --check-only --inbox qprint fex bgrep --ports csvquote-git ddate grepcidr hello hexd minised urlencode xdump
+python -B tests/aur_repo.py --desktop --inbox qprint fex bgrep --ports csvquote-git ddate grepcidr hello hexd minised urlencode xdump
+```
+
+The [guest regression](../tests/aur_repo.py) passed with all eleven
+installed. It checks that `pacman -Sl` still lists eight entries after
+each local transaction, verifies every package with `-Qkk` and removes the
+test installations. In the HD launcher, searching for `grep` finds bgrep
+and grepcidr. Selecting bgrep and entering `-c 2e /ram/ip` counts the three
+dots in `192.0.2.7`. The test compares the search, confirmation and output
+frames. The Tang Nano 20K test below exercised bgrep separately over UART.
+
+For manual installation use a fresh session. The eleven programs, resident
+pacman, database and eight repository archives occupy 62 of the 64 RAMFS
+entries in this setup. After the qprint and fex checks above, leave them
+installed and remove your own test inputs and transfer file. Transfer
+`build/pm_bgrep.elf` with `-Arguments put` as in the
+[single package example](#one-extra-package). Check for
+`Saved /ram/local.pkg.tar` and `Exit 0`. Inspect the archive first, then
+install only if it reports `bgrep` version `1.0-1` for i386.
+
+```text
+pacman -Qpil /ram/local.pkg.tar
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Qkk bgrep
+```
+
+After successful verification, remove your transfer file. Use an unused
+path for the sample. The count is `2`, the offsets are `00000000` and
+`00000004`, and the final search prints `0` with exit status 1.
+
+```text
+rm /ram/local.pkg.tar
+write /ram/bytes XOS-XOS
+linux /ram/bin/bgrep -c 584f53 /ram/bytes
+linux /ram/bin/bgrep -b 58??53 /ram/bytes
+linux /ram/bin/bgrep -c 00 /ram/bytes
+cat /ram/bytes
+```
+
+The [live test](../tests/makepkg_live.ps1) passed these three searches on
+the Tang Nano 20K in a private RAMFS directory. It checked the input was
+unchanged, verified the installed ELF and removed its own files.
+
 ## Try it on a running board
 
 Use an idle shell with the [resident client](pacman.md) already staged.
@@ -405,6 +484,7 @@ pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package hexd
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package minised
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package qprint
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package fex
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package bgrep
 ```
 
 To keep the program in RAMFS for the current session, use the transfer

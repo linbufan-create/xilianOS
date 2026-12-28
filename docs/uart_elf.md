@@ -104,9 +104,10 @@ The loader accepts DT_REL, DT_RELSZ, DT_RELENT of 8 and an optional
 matching DT_RELCOUNT. The table must be backed by a read-only segment.
 Only 1 to 1024 symbol-zero `R_386_RELATIVE` entries are supported.
 Destinations must be increasing, aligned, writable, non-executable
-words outside the header segment and dynamic table. Shared libraries,
-PLT, RELA, RELR, PT_INTERP and PIE with PT_TLS are unsupported. The host
-checker cannot prove that a program contains working startup code. Use
+words outside the header segment and dynamic table. The kernel's static
+PIE path rejects shared library imports, PLT relocations, RELA, RELR,
+PT_INTERP and PIE with PT_TLS. The host checker cannot prove that a
+program contains working startup code. Use
 `-SelfReloc` with `scripts/run_elf.ps1` only on a compatible kernel and
 with reviewed binaries. Older kernels may share the same banner.
 
@@ -115,10 +116,16 @@ with reviewed binaries. Older kernels may share the same banner.
 The same [loader](../kernel/elf32.c) validates filesystem and UART images.
 Use little-endian ELF32 ET_EXEC or the static PIE subset above, at most
 16 program headers, the complete program table in a PT_LOAD, and an entry backed by executable file bytes.
-Use the compact instruction subset. Dynamic linking, high Linux link
-addresses and memory isolation are unavailable. The default FPGA build
-rejects PT_TLS. See [compact static TLS](#compact-static-tls) for the
-optional Linux ET_EXEC profile.
+Use the compact instruction subset. The kernel does not follow PT_INTERP
+automatically or support high Linux link addresses or memory isolation.
+
+For the trusted [ld-xos experiment](dynamic.md), send the static package
+carrier and install its contents in RAMFS. Start `ld-xos` explicitly
+with the PIE path as its first argument. Keep the shared library beside
+the PIE. Sending the PIE itself to `linux :uart` still fails.
+
+The default FPGA build rejects PT_TLS. See [compact static TLS](#compact-static-tls)
+for the optional Linux ET_EXEC profile.
 
 - Up to 128 KiB uses the original low staging area at 0x40000. RAMFS still
   starts at 0x60000 and ends at 0x100000.
@@ -167,6 +174,24 @@ Use `--filemap --qprint` with [FILEMAP.ELF](filemap.md) and
 makepkg_qprint.elf for private mappings and quoted-printable conversions.
 Run `--filemap-packages` separately to install, map, execute, check and
 remove the qprint package in compact RTL simulation.
+
+Use `--bgrep` with [makepkg_bgrep.elf](aur.md) to check exact and wildcard
+byte matches and a no-match exit status. Add `--dyn-packages` for the
+[explicit i386 interpreter](dynamic.md). With the full kernel and the
+two probes above, run both checks together.
+
+```powershell
+pwsh -NoProfile -File scripts/stage_pacman.ps1 -BuildOnly
+python -B scripts/xaur.py -S bgrep
+python -B scripts/package_dyn.py
+python -B tests/compact_uart.py --bgrep --dyn-packages
+```
+
+This replay uploads bgrep directly. It uses `pacman_bootstrap.elf` and
+`pm_xosdyn.elf` to install, run, verify and remove `xosdyn` in the
+simulated guest. Run `--dyn-packages` separately from `--repo` and
+other package modes. Both checks require a full kernel without `--embedded`.
+
 Use `--poll --csvquote` with POLL.ELF and makepkg_csvquote.elf to
 test descriptor readiness and CSV escaping. Use `--reg-bitops` with
 POLL_BITS.ELF to exercise compiler-generated BTS on enhanced compact RTL.
