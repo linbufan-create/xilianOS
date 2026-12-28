@@ -167,6 +167,7 @@ static void move(int forward) {
 static void leave(void) {
   if (!active) return;
   d.apps.mode = APPS_CLOSED;
+  d.apps.args[0] = d.apps.invalid_args = 0;
   d.switching = 0;
   active = 0;
   console_overlay(0);
@@ -270,6 +271,11 @@ static void status(void) {
     } else if (d.apps.mode == APPS_CONFIRM) {
       con_puts("UI GUI Confirm ");
       con_puts(d.apps.items[d.apps.index].name);
+      con_puts(d.apps.invalid_args ? " Invalid" : " Args");
+      if (d.apps.args[0]) {
+        con_putc(' ');
+        con_puts(d.apps.args);
+      }
     } else {
       char number[11];
       con_puts("UI GUI Apps ");
@@ -402,15 +408,39 @@ static int wide_desktop(void) {
 
 // The query and launch target are independent. No arguments, path separators
 // or shell syntax are accepted from either filenames or search text.
+static int word_char(unsigned ch) {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+         (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.' || ch == '+';
+}
+
 static unsigned word_length(const char *s) {
   unsigned n = 0;
-  while (*s) {
-    unsigned ch = *s++;
-    if (++n > UI_APP_NAME || !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.' || ch == '+'))
-      return 0;
-  }
+  while (*s) if (++n > UI_APP_NAME || !word_char(*s++)) return 0;
   return n;
+}
+
+// run_app splits up to eight words including argv[0]. Require an exact
+// one-line preview and disarm the old command even if the edit is rejected.
+static void edit_args(const char *line) {
+  struct ui_launcher *p = &d.apps;
+  p->args[0] = 0;
+  p->invalid_args = 1;
+  if (*line == ' ') return;
+  const char *s = line+4;
+  if (*s) {
+    ++s;
+    if (!*s) return;
+  }
+  unsigned n = 0, words = 1;
+  while (s[n]) {
+    if (n == UI_APP_ARGS) return;
+    if (s[n] == ' ') {
+      if (!n || !s[n+1] || s[n+1] == ' ' || ++words > 7) return;
+    } else if (!word_char(s[n]) && s[n] != '/') return;
+    ++n;
+  }
+  memcpy(p->args,s,n+1);
+  p->invalid_args = 0;
 }
 
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? c+32 : c; }
@@ -477,6 +507,8 @@ static void add_result(struct app_order *order, const char *name, unsigned app) 
 }
 
 #define PROGRAMS "/ram/bin"
+_Static_assert(sizeof PROGRAMS + UI_APP_NAME + 1 + UI_APP_ARGS + 1 <= 64,
+               "reviewed command must fit run_app");
 static int executable(char *path, const char *name) {
   unsigned n = word_length(name);
   if (!n) return 0;
@@ -681,26 +713,40 @@ static int app_action(const char *a) {
     if (p->mode || !d.output.pages || !wide_desktop() || d.switching) return 0;
     p->mode = APPS_OUTPUT;
   } else if (same(a,"apps")) {
-    if (p->mode) p->mode = APPS_CLOSED;
+    if (p->mode) {
+      p->args[0] = p->invalid_args = 0;
+      p->mode = APPS_CLOSED;
+    }
     else if (wide_desktop() && !d.switching) {
       p->catalog = APPS_ALL;
       p->query[0] = 0;
       search_apps();
     } else return 0;
   } else if (!p->mode) return 0;
-  else if (same(a,"back")) p->mode = p->mode == APPS_LIST ? APPS_CLOSED : APPS_LIST;
-  else if (p->mode == APPS_FORGET) {
+  else if (same(a,"back")) {
+    p->args[0] = p->invalid_args = 0;
+    p->mode = p->mode == APPS_LIST ? APPS_CLOSED : APPS_LIST;
+  } else if (p->mode == APPS_FORGET) {
     // A separate acknowledgement cannot open an app or confirm a launch.
     if (!same(a,"forget all")) return 0;
     memset(p->recent,0,sizeof p->recent);
     p->recent_count = p->count = p->index = 0;
     p->mode = APPS_LIST;
   } else if (p->mode == APPS_CONFIRM) {
-    if (!same(a,"launch")) return 0;
+    if (!same(a,"launch") || p->invalid_args) return 0;
     const struct ui_result *r = &p->items[p->index];
-    char path[sizeof PROGRAMS + UI_APP_NAME+1];
-    if (r->app != UI_TASKS || !executable(path,r->name)) search_apps();
-    else run_program(path,r);
+    char command[64];
+    if (r->app != UI_TASKS || !executable(command,r->name)) {
+      p->args[0] = 0;
+      search_apps();
+    } else {
+      if (p->args[0]) {
+        unsigned n = sizeof PROGRAMS + word_length(r->name);
+        command[n] = ' ';
+        memcpy(command+n+1,p->args,sizeof p->args);
+      }
+      run_program(command,r);
+    }
   } else if (same(a,"favorites")) {
     toggle_catalog(APPS_PINNED);
   } else if (same(a,"recent")) {
@@ -832,6 +878,14 @@ int ui_command(const char *line, char *note) {
     return 1;
   }
   if (same(a, "exit")) { leave(); status(); return 1; }
+  if (verb(a,"args")) {
+    if (d.apps.mode == APPS_CONFIRM) {
+      edit_args(line+3);
+      draw();
+    }
+    status();
+    return 1;
+  }
   if (same(a,"first") || same(a,"last") || same(a,"pageup") || same(a,"pagedown")) {
     if (a == line+3 && jump_app(a)) draw();
     status();

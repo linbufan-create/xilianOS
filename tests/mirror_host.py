@@ -2281,6 +2281,17 @@ def check_apps(viewer, desktop):
     assert wide_key(forget, 201, 99) == wide_key(forget, 277, 116) == "APP FORGET ALL"
     for x, y in ((200, 99), (278, 99), (201, 98), (201, 117), (220, 70), (95, 165)):
         assert wide_key(forget, x, y) is None
+    invalid = "UI GUI Confirm test-app Invalid [HD]"
+    args = "UI GUI Confirm test-app Args"
+    assert wide_key(confirm, 145, 104) is None
+    assert wide_key(invalid, 220, 104) is None
+    for frame in (invalid, args+" [HD]", args+" -f /ram/pm.conf [HD]"):
+        assert wide_key(frame, 136, 99) == wide_key(frame, 196, 116) == "F11"
+        for x, y in ((135, 99), (197, 99), (136, 98), (136, 117)):
+            assert wide_key(frame, x, y) is None
+    for bad in (" ", " a  b", " a b c d e f g h", " "+30*"a"+"x", " -u;id", " a\nb"):
+        assert wide_key(args+bad+" [HD]", 220, 104) is None
+    assert wide_key(args+" "+"a"*30+" [HD]", 220, 104) == "F10"
     assert wide_key(confirm, 201, 99) == wide_key(confirm, 271, 116) == "F10"
     for x, y in ((200, 99), (272, 99), (201, 98), (201, 117), (310, 165), (65, 65)):
         assert wide_key(confirm, x, y) is None
@@ -2324,6 +2335,37 @@ def check_apps(viewer, desktop):
                 viewer.click(point(250, 105))
                 viewer.click(point(250, 105))
             assert out.getvalue() == "F9\nFIND test-app\nDownArrow\nPICK 4\nF10\n"
+            text = "-f /ram/pm.conf"
+            editable = review.replace(" [HD]", " Args [HD]")
+            edited = review.replace(" [HD]", " Args "+text+" [HD]")
+            blocked = review.replace(" [HD]", " Invalid [HD]")
+            out = StringIO()
+            with redirect_stdout(out), patch.object(simpledialog, "askstring", return_value=text) as ask:
+                viewer.draw(review)
+                viewer.send("F11")
+                ask.assert_not_called()
+                viewer.draw(editable)
+                viewer.click(point(145, 104))
+                viewer.send("F10")  # Busy until the new review arrives.
+                assert out.getvalue() == "ARGS "+text+"\n"
+                viewer.draw(edited)
+                ask.return_value = None
+                viewer.send("F11")
+                assert ask.call_args.kwargs["initialvalue"] == text and not viewer.busy
+                for bad in ("a  b", "a b c d e f g h", "x"*31, "a\nF10", "x;y", " ", "\u00e9"):
+                    ask.return_value = bad
+                    viewer.click(point(150, 100))
+                    viewer.draw(blocked)
+                    viewer.click(point(220, 105))
+                    viewer.send("F10")
+                    assert not viewer.busy
+                ask.return_value = ""
+                viewer.key(SimpleNamespace(keysym="F11"))
+                viewer.key_release(SimpleNamespace(keysym="F11"))
+                viewer.draw(editable)
+                viewer.click(point(230, 110))
+                assert out.getvalue() == "ARGS "+text+"\n"+"ARGS ?\n"*7+"ARGS\nF10\n"
+
     finally:
         simpledialog.askstring = original
 

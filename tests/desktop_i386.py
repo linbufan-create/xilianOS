@@ -598,7 +598,7 @@ def check_taskbar(frames, visible, home, cycle, note, hidden, legacy):
     print(f"XILIANOS I386 COMPACT PANEL PASS (36x36 icons, 60x54 targets, {expected} update bytes)")
 
 
-def test(kernel, hardware=None, legacy_panel=False, legacy_devices=False):
+def test(kernel, hardware=None, legacy_panel=False, legacy_devices=False, legacy_apps=False):
     video = Wide()
     cases = []
     visible = {}
@@ -609,6 +609,8 @@ def test(kernel, hardware=None, legacy_panel=False, legacy_devices=False):
         return len(cases)
 
     def gui(command, expected):
+        if expected.startswith("Confirm ") and not legacy_apps:
+            expected += " Args"
         i = step(command, "UI GUI " + expected + " [HD]")
         visible[i] = command
         return i
@@ -1163,9 +1165,11 @@ if __name__ == "__main__":
     parser.add_argument("kernel", type=Path, nargs="?", default=IMAGE)
     parser.add_argument("--legacy-panel", action="store_true",
                         help="require the preceding fixed 34-row taskbar instead of the compact one")
+    parser.add_argument("--legacy-apps", action="store_true",
+                        help="require the older launch confirmation without argument editing")
     parser.add_argument("--legacy-devices", action="store_true",
                         help="require the earlier devfs with only fb0 and console")
     parser.add_argument("--preview", type=Path, metavar="XILIAN32",
                         help="use this hardware checkout and Tk to save desktop previews")
     args = parser.parse_args()
-    test(args.kernel.read_bytes(), args.preview, args.legacy_panel, args.legacy_devices)
+    test(args.kernel.read_bytes(), args.preview, args.legacy_panel, args.legacy_devices, args.legacy_apps)

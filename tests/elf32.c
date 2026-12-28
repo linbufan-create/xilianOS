@@ -187,6 +187,68 @@ static void test_pie(void) {
   puts("XILIANOS ELF32 STATIC PIE HOST PASS");
 }
 
+// Reuse test_pie's validated three-header fixture. The relative table is
+// file-backed RX at offset 208. Two RW slots reside after PT_DYNAMIC.
+static void test_relative(void) {
+  struct elf32_info info;
+  const uint32_t tags[] = {
+    0x6ffffffb, 0x08000000, 17, 208, 18, 16, 19, 8, 0x6ffffffa, 2, 0, 0
+  };
+  const uint32_t slots[] = {4144, 8, 4148, 8};
+  word(100, 56);
+  word(104, 60);
+  word(108, 6);
+  word(132, sizeof tags);
+  word(136, sizeof tags);
+  memcpy(image + 4096, tags, sizeof tags);
+  memcpy(image + 208, slots, sizeof slots);
+  word(4144, 192);
+  word(4148, 4152);
+  memset(arena, 0xa5, 4160);
+#ifdef XOS_NO_PIE_REL
+  assert(elf32_prepare(image, sizeof image, arena, &info, ELF32_LINUX));
+  assert(!info.entry && arena[0] == 0xa5 && arena[4144] == 0xa5);
+  puts("XILIANOS ELF32 C2 REL REFUSAL PASS");
+#else
+  assert(!elf32_prepare(image, sizeof image, arena, &info, ELF32_LINUX));
+  // The guest must see the original unbased addends, exactly as on Linux.
+  assert(info.entry == APP_BASE + 192 && info.end == APP_BASE + 4156);
+  assert(!memcmp(arena + 208, slots, sizeof slots));
+  assert(!memcmp(arena + 4096, image + 4096, 56));
+  assert(!memcmp(arena + 4152, "\0\0\0\0", 4) && arena[4156] == 0xa5);
+  word(216, 4152);
+  word(104, 59);  // Only three bytes of the second destination are mapped.
+  assert(elf32_prepare(image, sizeof image, arena, &info, ELF32_LINUX));
+  word(104, 60);
+  assert(!elf32_prepare(image, sizeof image, arena, &info, ELF32_LINUX));
+  assert(!memcmp(arena + 4152, "\0\0\0\0", 4));
+  word(216, 4148);
+  word(4128, 0);  // DT_RELCOUNT is optional.
+  word(4132, 0);
+  assert(!elf32_prepare(image, sizeof image, arena, &info, ELF32_LINUX));
+  memcpy(image + 4096, tags, sizeof tags);
+  const uint32_t errors[][2] = {
+    {4104, 1}, {4104, 7}, {4104, 36}, {4128, 17}, {4128, 18}, {4128, 19},
+    {4108, 0}, {4108, 210}, {4108, 244}, {4108, 4096}, {4108, 0xfffffffc},
+    {4116, 0}, {4116, 12}, {4116, 8200}, {4124, 4}, {4132, 1}, {4132, 3},
+    {76, 7}, {108, 4}, {108, 7}, {212, 0}, {220, 1}, {220, 0x108},
+    {208, 192}, {208, 208}, {208, 4096}, {208, 4140}, {208, 4145},
+    {216, 4144}, {216, 4156}, {216, 0xfffffffc}, {104, 55}, {216, 4153},
+  };
+  memset(arena, 0xa5, 4160);
+  for (unsigned i = 0; i < sizeof errors / sizeof errors[0]; ++i) {
+    uint32_t off = errors[i][0], saved;
+    memcpy(&saved, image + off, sizeof saved);
+    word(off, errors[i][1]);
+    assert(elf32_prepare(image, sizeof image, arena, &info, ELF32_LINUX));
+    assert(!info.entry);
+    for (int j = 0; j < 4160; ++j) assert(arena[j] == 0xa5);
+    word(off, saved);
+  }
+  puts("XILIANOS ELF32 SELF RELOCATION PASS");
+#endif
+}
+
 static void test_tls_template(void) {
   struct elf32_info info;
   memcpy(image, original, sizeof image);
@@ -286,6 +348,7 @@ int main(void) {
   assert(!elf32_load(image, sizeof image, arena, &entry, &end));
   test_staging();
   test_pie();
+  test_relative();
   test_tls_template();
   puts("XILIANOS ELF32 HOST PASS");
   return 0;

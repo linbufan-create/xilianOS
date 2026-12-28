@@ -34,10 +34,11 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     'Ctrl+UpArrow'='APP PINUP'; 'Ctrl+DownArrow'='APP PINDOWN'
     Tab='APP FAVORITES'; 'Ctrl+R'='APP RECENT'; Delete='APP FORGET'
   }
+  $argPattern = '^[A-Za-z0-9._+/-]+(?: [A-Za-z0-9._+/-]+){0,6}\z'
   $localTasks = $false
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Tab switches All/Favorites, Ctrl+Up/Down reorders unfiltered Favorites, Ctrl+R switches All/Recent, Delete then Y clears Recent, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
+  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Tab switches All/Favorites, Ctrl+Up/Down reorders unfiltered Favorites, Ctrl+R switches All/Recent, Delete then Y clears Recent, Esc cancels. F11 edits arguments on supported reviews. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
   Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. HD: F4 Show Desktop, F5 Switch task, F6 Maximize/Restore, F7/F8 Snap left/right. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
@@ -70,6 +71,14 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     $forget = $response -ceq 'UI GUI Clear Recent [HD]'
     if (!$Viewer -and $forget -and $key -ceq 'Y') { $key = 'APP FORGET ALL' }
     $confirm = $response -cmatch '^UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]\z'
+    $editable = $response -cmatch '^(UI GUI Confirm [A-Za-z0-9._+-]{1,22}) (Invalid|Args)(?: (.{1,30}))? \[HD\]\z'
+    $runnable = $confirm
+    if ($editable) {
+      $review, $modeTag, $text = $Matches[1], $Matches[2], $Matches[3]
+      $editable = !$text -or ($modeTag -ceq 'Args' -and $text -cmatch $argPattern)
+      $confirm = $editable
+      $runnable = $editable -and $modeTag -ceq 'Args'
+    }
     $output = $response -cmatch '^UI GUI Output [A-Za-z0-9._+-]{1,22} [1-6]/[1-6] \[HD\]\z'
     if (!$Viewer -and ($apps -or $confirm -or $output) -and $appKeys.ContainsKey($key)) {
       $key = $appKeys[$key]
@@ -122,7 +131,22 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
         }
         $response = Invoke-XosCommand "ui $target"
       }
-    } elseif ($confirm -and $key -ceq 'F10') {
+    } elseif ($editable -and ($key -ceq 'F11' -or ($Viewer -and $key -cmatch '^ARGS( |\z)'))) {
+      $value = if ($key -ceq 'F11') { Read-XosLine 'Arguments (7 words, 30 characters, blank clears)' }
+               elseif ($key.Length -gt 4) { $key.Substring(5) } else { '' }
+      if ($null -eq $value) { continue }
+      # Do not forward malformed text or leave previous arguments armed.
+      if (($value -and ($value.Length -gt 30 -or $value -cnotmatch $argPattern)) -or $key -ceq 'ARGS ') {
+        $value = '?'
+      }
+      $suffix = if ($value) { " $value" } else { '' }
+      $response = Invoke-XosCommand "ui args$suffix"
+      # An old or mismatched reply must not enable an argument-free launch.
+      if ($response -cne "$review Invalid [HD]" -and
+          ($value -ceq '?' -or $response -cne "$review Args$suffix [HD]")) {
+        throw 'Missing matching desktop argument review'
+      }
+    } elseif ($runnable -and $key -ceq 'F10') {
       $response = Invoke-XosCommand 'ui launch'
       # Only the final line is desktop state. Preserve earlier text, even if
       # a program printed a status-looking line. Older kernels return to Shell.

@@ -1,12 +1,13 @@
 # Build an AUR source port for XilianOS
 
 The host can inspect [AUR](https://wiki.archlinux.org/title/Arch_User_Repository)
-package bases. It cross-builds two reviewed upstream source releases for
+package bases. It cross-builds three reviewed upstream source releases for
 the XilianOS i386 ABI. The on-board pacman performs local transactions.
 
 | AUR base | Source release | Guest program |
 | --- | --- | --- |
 | [hello](https://aur.archlinux.org/packages/hello) | [GNU Hello](https://www.gnu.org/software/hello/) 2.12.3-1 | Print a greeting |
+| [urlencode](https://aur.archlinux.org/packages/urlencode) | [urlencode](https://github.com/AquilaIrreale/urlencode/tree/v1.6.0) 1.6.0-1 | Encode and decode URL data |
 | [xdump](https://aur.archlinux.org/packages/xdump) | [xdump](https://github.com/xfgusta/xdump/tree/v1.0.0) 1.0.0-1 | Read files as hex and ASCII |
 
 ## Inspect and build on Windows
@@ -17,8 +18,9 @@ in a clean checkout with Python 3.10 or newer. Run from the repository root.
 ```powershell
 python -B scripts/xaur.py -Si hello
 python -B scripts/xaur.py -Si yay
-python -B scripts/xaur.py -S hello
-python -B scripts/xaur.py -S xdump
+python -B scripts/xaur.py -S hello urlencode xdump --repo
+python -B tests/aur_repo.py --check-only
+python -B tests/makepkg_i386.py --package urlencode --check-only
 python -B tests/makepkg_i386.py --package hello --check-only
 python -B tests/makepkg_i386.py --package xdump --check-only
 ```
@@ -46,24 +48,36 @@ nonnegative decimal options and bounds `-w` to 1 through 256. Named
 inputs must be regular files. I/O errors give a nonzero status. Always
 give a filename for unattended use on UART to avoid waiting for stdin.
 
-For both ports the local PKGBUILD and makepkg configuration must match
+`-S urlencode` checks revision `28099e30bb94f7723f484492b08523ec6450c03f`,
+the recipe's SHA-512 checksum and release SHA-256
+`485f53a4f219acd15f8f921837fb3238171c13758605158c408f98f88720755f`.
+The [builder](../scripts/build_urlencode.ps1) adapts a private copy of
+`src/main.c` to distinguish byte FF from EOF, initialize incomplete escapes
+and use the local unsigned hex formatter. The [runtime](../ports/aur/urlencode/compat.c)
+provides short options and validates each two-digit escape. It accepts
+a leading `-f FILE` for regular files, so UART programs can finish without
+waiting for stdin. Use `-u` for uppercase escapes or `-d` to decode. The
+source is GPL-3.0-or-later and the combined port is GPL-3.0-only. Keep
+the corresponding sources, notices and license with any distribution.
+
+For all three ports the local PKGBUILD and makepkg configuration must match
 the selected XilianOS commit. The builds never source the downloaded
 PKGBUILD. Use `--fetch-only` to populate the revision-specific cache under `build/aur`.
 If upstream changes, review the new version before changing the pins.
 A previously populated cache can be checked and reused without network access.
 
 ```powershell
-python -B scripts/xaur.py -S hello --offline
-python -B scripts/xaur.py -S xdump --offline
+python -B scripts/xaur.py -S hello urlencode xdump --offline --repo
+wsl -d Ubuntu --exec python3 -B tests/urlencode_wsl.py build/makepkg_urlencode.elf -v
 python -B tests/xaur.py -v
 wsl -d Ubuntu --exec python3 -B tests/hello_wsl.py -v
 wsl -d Ubuntu --exec python3 -B tests/xdump_wsl.py build/makepkg_xdump.elf -v
 ```
 
 The WSL tests run the same i386 ELFs under Linux. They check option
-handling, failed writes and the full byte range for xdump.
+handling, failed writes and all 256 byte values for xdump and urlencode.
 For an instruction-level check use the [compact RTL replay](uart_elf.md#compact-rtl-replay)
-with `--hello --xdump`.
+with `--hello --urlencode --xdump --repo`.
 
 The [local recipe](../ports/makepkg/hello/PKGBUILD) uses the original C file,
 the project's int 0x80 runtime and a [small compatibility layer](../ports/aur/hello/compat.c)
@@ -73,15 +87,59 @@ The GNU source remains GPL-3.0-or-later. The combined port uses GPL-3.0-only
 project code. Keep the complete corresponding sources and license if
 redistributing. Do not publish the raw host archive with its build metadata.
 
+## Install by name
+
+`--repo` creates `build/pm_aur.elf` with the normalized archives from the
+selected builds. The host verifies every source before starting makepkg.
+The bundle accepts one to eight distinct single-program ports and at most
+256 KiB of archives. Only the three names above have reviewed recipes.
+The host never runs the external AUR shell scripts.
+
+On a full kernel with [pacman staged](pacman.md), use an idle shell and
+an empty or absent `/ram/repo`. Close the serial console before transfer.
+Check for `Repository ready` and `Exit 0` before attaching again.
+
+```powershell
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_aur.elf -Arguments sync
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+`sync` creates `/ram/repo/NAME.pkg.tar` with exclusive writes and verifies
+each file. On failure it attempts to undo only its own creations. A path
+collision refuses the transfer. Another archive with the same package name
+under a different filename can still make the repository ambiguous. Inspect
+the listing before installation. The files are volatile.
+
+```text
+pacman -Sl
+pacman -S --noconfirm hello urlencode xdump
+pacman -Qkk hello urlencode xdump
+linux /ram/bin/hello -g XilianOS
+linux /ram/bin/urlencode -f /ram/pm.conf
+linux /ram/bin/xdump -w 4 /ram/pm.conf
+```
+
+For a configuration containing `[options]` and LF, urlencode prints
+`%5boptions%5d%0a`. In the [HD launcher](desktop.md#program-arguments)
+select urlencode, enter `-f /ram/pm.conf` with F11 and confirm with F10.
+`pacman -R --noconfirm hello urlencode xdump` removes those installations
+and leaves the repository available for later use.
+
 ## Try it on a running board
 
 Use an idle shell with the [resident client](pacman.md) already staged.
 The test sends the new client separately over UART, uses a unique test
 root in RAMFS, checks the installed bytes and runs the programs. It
-removes the test package and directory and restores the original view.
+removes the test packages and directory and restores the original view.
+Use `-Package aur` with the three ports built in the order shown above.
+This checks listing, installation by name, integrity, exact ELF bytes,
+program output and removal in one private repository. The single-package
+tests use the separate inbox workflow.
 
 ```powershell
 pwsh -NoProfile -File scripts/stage_pacman.ps1 -BuildOnly
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package aur
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package urlencode
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package hello
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package xdump
 ```

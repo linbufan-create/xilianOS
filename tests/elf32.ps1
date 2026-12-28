@@ -12,3 +12,8 @@ $pc = "$root/build/test_elf32_pc.exe"
 if ($LASTEXITCODE) { throw 'PC host compile failed' }
 & $pc
 if ($LASTEXITCODE) { throw 'PC host checks failed' }
+$c2 = "$root/build/test_elf32_c2.exe"
+& gcc -std=c11 -O2 -Wall -Wextra -Werror -DXOS_NO_PIE_REL "$root/tests/elf32.c" "$root/kernel/elf32.c" "$root/kernel/linux_stack.c" -o $c2
+if ($LASTEXITCODE) { throw 'C2 host compile failed' }
+& $c2
+if ($LASTEXITCODE) { throw 'C2 host checks failed' }

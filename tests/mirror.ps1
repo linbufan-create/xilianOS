@@ -79,6 +79,52 @@ if ((Get-XosMirrorFrame 'UI GUI Home Files [HD]' -LocalTasks) -cnotmatch '^W0 ' 
   throw 'Unexpected legacy switcher metadata'
 }
 # Preserve program output verbatim. Only the final status controls the desktop.
+# Exercise the keyboard and mirror protocols without a serial port.
+$bridge = {
+  $ErrorActionPreference = 'Stop'
+  . ./scripts/desktop.ps1
+  function Read-XosMirror {}
+  function Read-XosLine { [Console]::ReadLine() }
+  $trace = [Collections.Generic.List[string]]::new()
+  function Invoke-XosCommand([string]$Line) {
+    $trace.Add($Line)
+    switch -CaseSensitive ($Line) {
+      'ui gui'  { return 'UI GUI Apps 1/1 [HD]' }
+      'ui open' { return 'UI GUI Confirm urlencode Args [HD]' }
+      'ui args -f /ram/pm.conf' { return 'UI GUI Confirm urlencode Args -f /ram/pm.conf [HD]' }
+      'ui args ?' { return 'UI GUI Confirm urlencode Invalid [HD]' }
+      'ui args' { return 'UI GUI Confirm urlencode Args [HD]' }
+      'ui args stale' { return 'UI GUI Confirm urlencode [HD]' }
+      'ui launch' { return 'UI Shell' }
+      default { throw "Unexpected bridge command $Line" }
+    }
+  }
+  $null = Invoke-XosKeys GUI $true
+  $null = Invoke-XosKeys GUI $null
+  try {
+    $null = Invoke-XosKeys GUI $true
+    throw 'Stale review accepted'
+  } catch {
+    if ($_.Exception.Message -cne 'Missing matching desktop argument review') { throw }
+  }
+  $expected = 'ui gui,ui open,ui args -f /ram/pm.conf,ui args ?,ui args ?,ui args ?,ui args ?,ui args,ui launch,' +
+              'ui gui,ui open,ui args -f /ram/pm.conf,ui launch,ui gui,ui open,ui args stale'
+  if (($trace -join ',') -cne $expected) { throw "Argument trace: $trace" }
+  Write-Output 'XILIANOS LAUNCH ARGUMENTS BRIDGE PASS'
+}
+$edits = @('ARGS ignore','F10','Enter','ARGS -f /ram/pm.conf','ARGS a  b','F10',
+           'ARGS 1 2 3 4 5 6 7 8','F10',('ARGS ' + 'a'*31),'F10','ARGS ?','F10','ARGS','F10',
+           'Enter','F11','-f /ram/pm.conf','F10','Enter','ARGS stale','F10')
+Push-Location $root
+try {
+  $result = @($edits | & pwsh -NoProfile -Command $bridge.ToString())
+  if ($LASTEXITCODE -or $result[-1] -cne 'XILIANOS LAUNCH ARGUMENTS BRIDGE PASS') {
+    throw 'Launch arguments bridge failed'
+  }
+  Write-Output $result[-1]
+} finally {
+  Pop-Location
+}
 $events = @('F9','Enter','F10','Escape','F12','Escape','Q','F12','F9','Enter','F10')
 $events += @('TASK Files SELECT','F5','TASK Notes CANCEL',
              'F5','TASK Notes PREV','TASK Files SELECT',

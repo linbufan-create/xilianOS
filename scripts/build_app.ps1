@@ -1,8 +1,11 @@
 # Build a statically linked XilianOS ELF32 app. No conversion to a flat binary.
 param([switch]$LinuxAbi, [switch]$Libc, [switch]$Int80, [string]$Source = "$PSScriptRoot/../apps/hello.c",
-      [string]$Output = "$PSScriptRoot/../build/HELLO.ELF", [switch]$Pie, [switch]$Strip)
+      [string]$Output = "$PSScriptRoot/../build/HELLO.ELF", [switch]$Pie, [switch]$Strip, [switch]$SelfReloc)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($SelfReloc -and (!$Pie -or !$PSBoundParameters.ContainsKey('Source'))) {
+  throw 'Self relocation requires -LinuxAbi -Pie and a guest source with _start.'
+}
 if ($Pie) {
   if (!$LinuxAbi -or !$PSBoundParameters.ContainsKey('Output') -or !$Output) {
     throw 'Static PIE requires -LinuxAbi and an explicit -Output file.'
@@ -52,7 +55,14 @@ if ($Libc) {
 & clang @flags @includes -c (Resolve-Path -LiteralPath $Source).Path -o "$dir/app.o"
 if ($LASTEXITCODE) { throw 'Application compilation failed' }
 $layout = if ($Pie) {
-  @('-pie','--no-dynamic-linker','--fatal-warnings','-e','_start')
+  $start = '_start'
+  if ($SelfReloc) {
+    & clang --target=i386-linux-gnu -march=i386 -c "$root/apps/pie_start.s" -o "$dir/pie_start.o"
+    if ($LASTEXITCODE) { throw 'Static PIE startup assembly failed' }
+    $extra += "$dir/pie_start.o"
+    $start = '_xos_pie_start'
+  }
+  @('-pie','--no-dynamic-linker','--fatal-warnings','-e',$start)
 } elseif ($LinuxAbi) {
   @('--image-base=0x100000','--fatal-warnings','-e','_start')
 } else {
@@ -65,7 +75,9 @@ if ((Get-Item "$dir/app.elf").Length -gt 3145728) { throw 'ELF exceeds 3 MiB' }
 if ($Pie) {
   # -static -pie can still require runtime relocations, e.g. for a pointer
   # initializer. Only publish an image accepted by the kernel loader.
-  $report = & python -B "$PSScriptRoot/check_elf.py" "$dir/app.elf"
+  $policy = @()
+  if ($SelfReloc) { $policy += '--self-reloc' }
+  $report = & python -B "$PSScriptRoot/check_elf.py" @policy "$dir/app.elf"
   if ($LASTEXITCODE) { throw "Unsupported static PIE: $report" }
 }
 Copy-Item -LiteralPath "$dir/app.elf" -Destination $Output

@@ -14,7 +14,7 @@ struct ui_origin { unsigned x, y, maximized; enum ui_side side; };
 
 // Display the complete program basename, including on the confirmation card.
 enum { UI_APP_ROWS = 4, UI_APP_NAME = 22, UI_APP_LIMIT = UI_TASKS + UI_ENTRIES,
-       UI_PIN_LIMIT = 8, UI_RECENT_LIMIT = 8 };
+       UI_PIN_LIMIT = 8, UI_RECENT_LIMIT = 8, UI_APP_ARGS = 30 };
 enum ui_picker { APPS_CLOSED, APPS_LIST, APPS_CONFIRM, APPS_OUTPUT, APPS_FORGET };
 enum ui_catalog { APPS_ALL, APPS_PINNED, APPS_RECENT };
 enum { UI_OUT_WIDTH = 42, UI_OUT_ROWS = 7, UI_OUT_LINES = UI_OUT_ROWS * 6 };
@@ -33,6 +33,8 @@ struct ui_launcher {
   enum ui_picker mode;
   unsigned index, count;
   char query[UI_APP_NAME+1];
+  char args[UI_APP_ARGS+1];  // One review only. Never part of an app's identity.
+  uint8_t invalid_args;
   struct ui_result items[UI_APP_LIMIT];
   unsigned pin_count, pins_ordered;
   struct ui_result pins[UI_PIN_LIMIT];  // Session only. Lookup uses app and exact name.

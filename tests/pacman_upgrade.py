@@ -22,7 +22,7 @@ def launch_favorite(greeting):
     command("gui", "UI GUI Home Files [HD]")
     command("ui apps", "UI GUI Apps 1/5 [HD]")
     favorites = command("ui favorites", "UI GUI Apps 1/2 Pinned [HD]")
-    command("ui open", "UI GUI Confirm motd [HD]")
+    command("ui open", "UI GUI Confirm motd Args [HD]")
     output = command("ui launch", greeting + "\nExit 0\nUI GUI Output motd 1/1 [HD]")
     command("ui back", "UI GUI Home Files [HD]")
     command("ui exit", "UI Shell")

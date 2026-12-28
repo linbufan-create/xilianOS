@@ -86,8 +86,11 @@ port, pauses between packets, stages pacman, installs both programs,
 checks their records, runs them from RAMFS and removes the package.
 There is no `-kernel` shortcut or connection to a physical serial port.
 
-Add `--aur` to include [GNU Hello and xdump](aur.md) after building both
-on the host. This option includes the package tests. The default PC test
+Add `--aur` after [building the three ports with --repo](aur.md#install-by-name).
+It includes the package tests, installs GNU Hello and xdump individually,
+then installs all three by name and exercises urlencode in both directions.
+Add `--relative` after building [REL.ELF](uart_elf.md#static-pie) to test
+the self-relocating probe twice. The default PC test
 also exercises the [static PIE](uart_elf.md#static-pie) probe and runs
 the [device probe](../tests/linux_devices.c). It runs
 the [i386 TLS probe](../tests/linux_tls.c) twice to check that guest state

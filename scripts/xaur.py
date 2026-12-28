@@ -2,7 +2,7 @@
 """Inspect AUR metadata or cross-build a reviewed i386 port on the host."""
 import argparse
 from dataclasses import dataclass
-from hashlib import sha256
+from hashlib import sha256, sha512
 from io import BytesIO
 import json
 from pathlib import Path
@@ -12,7 +12,9 @@ import tarfile
 import tempfile
 from urllib.request import urlopen
 
+import aur_repo
 import makepkg_xos as xos
+
 
 @dataclass(frozen=True)
 class Port:
@@ -29,7 +31,7 @@ class Port:
         return self.source.rsplit("/", 1)[-1]
 
 
-# The AUR entries use MD5 and SHA1 respectively. Pin each input separately.
+# Pin every input independently of each AUR recipe and its choice of digest.
 GNU = "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
 PORTS = {
     "hello": Port(xos.HELLO, "5ebfec0b8e0923aa40f058d64bb7d2c49f428221",
@@ -39,6 +41,16 @@ PORTS = {
         "hello-2.12.3.tar.gz": "0d5f60154382fee10b114a1c34e785d8b1f492073ae2d3a6f7b147687b366aa0",
         "hello.c": "c1cc8989d3fc7b3cc97fca71278b1097b035b755607ea7629753d7a57f107252",
         "COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    }),
+    "urlencode": Port(xos.URLENCODE, "28099e30bb94f7723f484492b08523ec6450c03f",
+                      "https://github.com/AquilaIrreale/urlencode/archive/refs/tags/v1.6.0.tar.gz",
+                      "https://codeload.github.com/AquilaIrreale/urlencode/tar.gz/refs/tags/v1.6.0",
+                      "i686", ("src/main.c", "LICENSE"), {
+        ".SRCINFO": "6edab6d96b3f4bd10ebe6538836bd684db0e24aa7098c2ec151667eefea7f77e",
+        "PKGBUILD": "5d68fc85f2558675c46471d70b9e9fdf95151b7438d68e9f32ec96e61f87ef48",
+        "v1.6.0.tar.gz": "485f53a4f219acd15f8f921837fb3238171c13758605158c408f98f88720755f",
+        "urlencode.c": "2ca17298eb60f4970e5f809902cf68a672379ab1c2513f3459d06e96e40ec323",
+        "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     }),
     "xdump": Port(xos.XDUMP, "728bf2d56679d862e8b227433e201f04e53c9c60",
                   "https://github.com/xfgusta/xdump/archive/v1.0.0/xdump-1.0.0.tar.gz",
@@ -145,12 +157,15 @@ def prepare(port, cache, offline):
             if not download.geturl().startswith("https://"):
                 raise ValueError("Expected an HTTPS download")
             files[archive] = download.read(MAX_ARCHIVE + 1)
-    with tarfile.open(fileobj=BytesIO(verify(port, archive, files[archive])), mode="r:gz") as tar:
+    release_data = verify(port, archive, files[archive])
+    if "sha512sums" in fields and fields["sha512sums"] != [sha512(release_data).hexdigest()]:
+        raise ValueError("AUR SHA512 mismatch")
+    with tarfile.open(fileobj=BytesIO(release_data), mode="r:gz") as tar:
         for filename in port.members:
             item = tar.getmember(f"{name}-{version}/{filename}")
             if not item.isreg():
                 raise ValueError("Expected regular upstream source files")
-            key = Path(filename).name
+            key = name + ".c" if filename == port.members[0] else Path(filename).name
             files[key] = verify(port, key, tar.extractfile(item).read())
     cache.mkdir(parents=True, exist_ok=True)
     files["commit"] = (rev + "\n").encode("ascii")
@@ -172,27 +187,39 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     op = parser.add_mutually_exclusive_group(required=True)
     op.add_argument("-Si", dest="info", metavar="BASE", help="show AUR metadata, never build")
-    op.add_argument("-S", dest="build", choices=PORTS, help="build locally without installing")
+    op.add_argument("-S", dest="build", action="extend", nargs="+", choices=PORTS, help="build locally without installing")
     parser.add_argument("--offline", action="store_true", help="reuse pinned metadata and source")
     parser.add_argument("--fetch-only", action="store_true", help="verify and cache without compiling")
+    parser.add_argument("--repo", action="store_true", help="bundle selected ports as build/pm_aur.elf")
     parser.add_argument("--msys", type=Path, default=Path("C:/msys64"))
     args = parser.parse_args()
     if xos.BUILD.resolve() != xos.BUILD:
         parser.error("build directory must not be redirected")
     xos.BUILD.mkdir(exist_ok=True)
     if args.info is not None:
-        if args.fetch_only or args.offline:
-            parser.error("--fetch-only and --offline require -S")
+        if args.fetch_only or args.offline or args.repo:
+            parser.error("--fetch-only, --offline and --repo require -S")
         with tempfile.TemporaryDirectory(dir=xos.BUILD, prefix="obj_aur_") as directory:
             report(args.info, *inspect(args.info, Path(directory)))
         return
-    port = PORTS[args.build]
-    cache = xos.BUILD / "aur" / port.revision
-    if cache.resolve() != cache:
-        parser.error("cache directory must not be redirected")
-    source = prepare(port, cache, args.offline)
-    if not args.fetch_only:
-        xos.build(port.recipe, args.msys, source)
+    if args.fetch_only and args.repo:
+        parser.error("--fetch-only cannot produce a repository")
+    if len(set(args.build)) != len(args.build):
+        parser.error("duplicate package")
+    # Verify every release before launching any of the local builds.
+    selected = {}
+    for name in args.build:
+        port = PORTS[name]
+        cache = xos.BUILD / "aur" / port.revision
+        if cache.resolve() != cache:
+            parser.error("cache directory must not be redirected")
+        selected[port.recipe] = prepare(port, cache, args.offline)
+    if args.fetch_only:
+        return
+    for recipe, source in selected.items():
+        xos.build(recipe, args.msys, source)
+    if args.repo:
+        aur_repo.build(list(selected))
 
 
 if __name__ == "__main__":

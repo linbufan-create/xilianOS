@@ -26,6 +26,7 @@ ARROWS = ("Left", "Right", "Up", "Down")
 CTRL_SHIFT = 0x04 | 0x01
 ALT = 0x08 | 0x20000  # Mod1 on X11, Alt on Windows.
 APP_QUERY = re.compile(r"[A-Za-z0-9._+-]{0,22}")
+APP_ARGS = re.compile(r"[A-Za-z0-9._+/-]+(?: [A-Za-z0-9._+/-]+){0,6}")
 # Tk calls Page Up and Page Down Prior and Next. Use list-specific
 # tokens so a delayed Home cannot reset the underlying workspace.
 APP_LIST_KEYS = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
@@ -133,6 +134,9 @@ class WideView(NamedTuple):
     pin_up: bool = False
     pin_down: bool = False
     compact: bool = False
+    arguments: str = ""
+    editable: bool = False
+    invalid: bool = False
 
     @classmethod
     def parse(cls, status, ram=None):
@@ -166,8 +170,14 @@ class WideView(NamedTuple):
                        compact=compact)
         if status == "UI GUI Clear Recent [HD]":
             return cls("Forget", "", 0, 0, 0, True, compact=compact)
-        if re.fullmatch(r"UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]", status):
-            return cls("Confirm", "", 0, 0, 0, True, compact=compact)
+        confirm = re.fullmatch(
+            r"UI GUI Confirm [A-Za-z0-9._+-]{1,22}(?: (Invalid|Args)(?: (.{1,30}))?)? \[HD\]", status)
+        if confirm:
+            args = confirm[2] or ""
+            if args and (confirm[1] != "Args" or not APP_ARGS.fullmatch(args)):
+                return None
+            return cls("Confirm", "", 0, 0, 0, True, compact=compact, arguments=args,
+                       editable=bool(confirm[1]), invalid=confirm[1] == "Invalid")
         overlay = re.fullmatch(r"UI GUI (Desktop|Switcher) (Files|Notes|System) \[HD\]", status)
         if overlay:
             return cls(overlay[1], overlay[2], 0, 0, 0, True, compact=compact)
@@ -314,7 +324,9 @@ class WideView(NamedTuple):
                         return "Escape"
                     if self.page == "Forget" and 201 <= x < 278:
                         return "APP FORGET ALL"
-                    if self.page == "Confirm" and 201 <= x < 272:
+                    if self.editable and 136 <= x < 197:
+                        return "F11"
+                    if self.page == "Confirm" and not self.invalid and 201 <= x < 272:
                         return "F10"
                 return None
             if 230 <= x < 289 and 21 <= y < 38:
@@ -750,11 +762,12 @@ class Viewer:
                 and (self.filter_text is not None or move_pin or symbol not in ARROWS))
         list_key = (symbol in APP_LIST_KEYS and self.view
                     and self.view.page in ("Apps", "Confirm", "Forget", "Output"))
+        review = self.view and self.view.editable and symbol in ("F10", "F11")
         forget = self.view and self.view.page == "Forget"
         search_chord = symbol == "F2" and state & ALT
         menu_chord = symbol == "F3" and state & ALT
         if (not repeat and not self.opening_search and not search_chord and not desktop
-                and not side and not parent and not apps and not forget and not list_key
+                and not side and not parent and not apps and not forget and not review and not list_key
                 and not self.window_menu and not menu_chord
                 and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent and not move_pin):
             # A modifier added while a movement key repeats must not hide
@@ -767,6 +780,10 @@ class Viewer:
         # Never reinterpret a rejected chord or a delayed repeat as a
         # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
+            return True
+        if review:
+            if not ctrl and not state & (ALT | 1) and not self.closing and self.inbox.empty():
+                self.send(symbol)
             return True
         if forget:
             # Reserve held keys through readback. A repeat cannot type into
@@ -1288,15 +1305,27 @@ class Viewer:
             self.cancel_filter()
             if key not in ("F9", "F11"):
                 return  # Toolbar buttons dismiss the draft before taking effect.
-        if key == "F10" and (not self.view or self.view.page != "Confirm"):
+        if key == "F10" and (not self.view or self.view.page != "Confirm" or self.view.invalid):
             return
-        if key == "F11" and (not self.view or self.view.page != "Apps"):
+        if key == "F11" and not (self.view and (self.view.page == "Apps" or self.view.editable)):
             return
         if key == "E" and self.view and self.view.page in ("Apps", "Confirm", "Forget", "Output"):
             return
         self.busy = True
         self.panel.configure(cursor="")
-        if key == "F11":
+        if key == "F11" and self.view.editable:
+            value = simpledialog.askstring("Launch arguments", "Up to 7 words, 30 characters total. "
+                                           "Use letters, digits, . _ + / - and single spaces. Blank clears.",
+                                           parent=self.root, initialvalue=self.view.arguments)
+            if value is None:
+                self.busy = False
+                return
+            # Replace malformed input with a fixed rejection. The board will
+            # discard old arguments and disable Run until repaired or cleared.
+            if value and (len(value) > 30 or not APP_ARGS.fullmatch(value)):
+                value = "?"
+            key = "ARGS " + value if value else "ARGS"
+        elif key == "F11":
             value = simpledialog.askstring("Applications", "Filter by name (blank clears)",
                                            parent=self.root, initialvalue=draft or "")
             if value is None or not APP_QUERY.fullmatch(value):
@@ -1351,7 +1380,9 @@ class Viewer:
                 self.view.page not in ("Desktop", "Switcher")):
             self.view = self.view._replace(dock=True)
         hint = "Arrows / WASD"
-        if self.view and self.view.page == "Forget":
+        if self.view and self.view.editable:
+            hint = "F11 Edit arguments  /  Esc Cancel" if self.view.invalid else "F11 Edit arguments  /  F10 Run"
+        elif self.view and self.view.page == "Forget":
             hint = "Y Clear all recent apps  /  Esc Cancel"
         elif self.view and self.view.can_place:
             hint = "Ctrl+1/2/3  Ctrl+Tab  Ctrl+Shift+Arrows"

@@ -8,7 +8,8 @@ param(
   [Parameter(Mandatory)][string]$File,
   [string]$Arguments = '',
   [ValidateRange(1,3600)][int]$TimeoutSeconds = 120,
-  [switch]$GsTls
+  [switch]$GsTls,
+  [switch]$SelfReloc
 )
 $ErrorActionPreference = 'Stop'
 
@@ -103,6 +104,7 @@ if ($kind -eq 3 -or $GsTls) {
     [IO.File]::WriteAllBytes($copy, $elf)
     $profile = @()
     if ($GsTls) { $profile += '--gs-tls' }
+    if ($SelfReloc) { $profile += '--self-reloc' }
     $report = & python -B "$PSScriptRoot/check_elf.py" @profile $copy
     if ($LASTEXITCODE) { throw "Unsupported ELF layout: $report" }
   } finally {

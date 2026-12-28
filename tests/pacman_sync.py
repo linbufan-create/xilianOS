@@ -118,10 +118,10 @@ if args.desktop:
     filtered = command("ui find m", "UI GUI Apps 1/3 [HD]")
     system = command("ui next", "UI GUI Apps 2/3 [HD]")
     command("ui next", "UI GUI Apps 3/3 [HD]")
-    command("ui open", "UI GUI Confirm pacman [HD]")
+    command("ui open", "UI GUI Confirm pacman Args [HD]")
     command("ui back", "UI GUI Apps 3/3 [HD]")
     wrapped = command("ui next", "UI GUI Apps 1/3 [HD]")
-    confirm = command("ui open", "UI GUI Confirm motd [HD]")
+    confirm = command("ui open", "UI GUI Confirm motd Args [HD]")
     status = "UI GUI Output motd 1/1 [HD]"
     result = command("ui launch", "Welcome to XilianOS, Cyrene!\nExit 0\n" + status)
     restored = command("ui open", "UI GUI Home Files [HD]")

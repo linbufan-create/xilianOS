@@ -351,10 +351,16 @@ static void applications(const struct ui_launcher *p) {
     text(68,43,SNOW,"Run Linux i386 program?",23);
     text(47,61,JADE,"/ram/bin/",9);
     text(101,61,JADE,item->name,UI_APP_NAME);
-    text(47,75,PAPER,"Runs once. No arguments.",24);
+    if (p->invalid_args) text(47,75,CORAL,"Invalid arguments. Edit or clear.",33);
+    else if (p->args[0]) {
+      text(47,75,ICE,"Args:",5);
+      text(83,75,PAPER,p->args,UI_APP_ARGS);
+    } else text(47,75,PAPER,"Runs once. No arguments.",24);
     text(47,86,PEACH,"Only run programs you trust.",28);
-    panel(201,99,71,18,JADE);
-    text(216,105,DARK,"F10 Run",7);
+    panel(136,99,61,18,ICE);
+    text(143,105,DARK,"F11 Args",8);
+    panel(201,99,71,18,p->invalid_args ? RIM : JADE);
+    text(216,105,p->invalid_args ? MIST : DARK,p->invalid_args ? "Blocked" : "F10 Run",7);
     return;
   }
   panel(23,22,280,120,DARK);

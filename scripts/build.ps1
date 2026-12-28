@@ -12,7 +12,8 @@ foreach ($kind in 'Demo','SysTest','Int80','Idt','LinuxAbi','LinuxFiles','LinuxC
   if ($kind -ne 'Demo') { $options[$kind] = $true }
   & "$root/scripts/demo.ps1" @options
 }
-$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
+$elfLoader = if ($FitProm) { "$root/kernel/elf32_prom.c" } else { "$root/kernel/elf32.c" }
+$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", $elfLoader,
              "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
              "$root/kernel/compact_tls.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",

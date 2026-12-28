@@ -61,7 +61,7 @@ class Serial:
         print("ok", expected, flush=True)
 
 
-def test(serial, packages, aur, musl, gs_tls):
+def test(serial, packages, aur, musl, gs_tls, relative):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -90,6 +90,9 @@ def test(serial, packages, aur, musl, gs_tls):
         serial.upload("pc/TLS.ELF", "", "i386 TLS GS OK")
     serial.upload("pc/PIE.ELF", "", "i386 PIE OK")
     serial.upload("pc/DEVICES.ELF", "", "i386 devices OK")
+    if relative:
+        for _ in range(2):
+            serial.upload("REL.ELF", "", "i386 relative PIE OK")
     if gs_tls:
         for _ in range(2):
             serial.upload("GS.ELF", "", "i386 GS OK")
@@ -125,6 +128,21 @@ def test(serial, packages, aur, musl, gs_tls):
         serial.command("pacman -R --noconfirm xdump", "removed xdump 1.0.0-1\r\nExit 0")
         serial.command("rm /ram/local.pkg.tar", "OK")
         serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
+        serial.upload("pm_aur.elf", " sync", "Repository ready")
+        serial.command("pacman -Sl", "offline hello 2.12.3-1\r\noffline urlencode 1.6.0-1\r\n"
+                       "offline xdump 1.0.0-1\r\nExit 0")
+        serial.command("pacman -S --noconfirm hello urlencode xdump",
+                       "installed hello 2.12.3-1\r\ninstalled urlencode 1.6.0-1\r\n"
+                       "installed xdump 1.0.0-1\r\nExit 0")
+        serial.command("pacman -Qkk hello urlencode xdump", "hello: 1 total file, 0 altered files\r\n"
+                       "urlencode: 1 total file, 0 altered files\r\nxdump: 1 total file, 0 altered files\r\nExit 0")
+        serial.command("linux /ram/bin/urlencode -f /ram/pm.conf", "%5boptions%5d%0a\r\nExit 0")
+        serial.command("write /ram/encoded a+b%21%0a", "OK")
+        serial.command("linux /ram/bin/urlencode -f /ram/encoded -d", "a b!\r\nExit 0")
+        serial.command("pacman -R --noconfirm hello urlencode xdump",
+                       "removed hello 2.12.3-1\r\nremoved urlencode 1.6.0-1\r\n"
+                       "removed xdump 1.0.0-1\r\nExit 0")
+        serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     serial.command("cat /ram/pc", "hello")
     serial.send(b"halt\r")
     serial.expect(b"CPU halted\r\n", b"halt\r\n")
@@ -133,9 +151,10 @@ def test(serial, packages, aur, musl, gs_tls):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", action="store_true", help="also send pacman and xostext")
-    parser.add_argument("--aur", action="store_true", help="also test packages, GNU Hello and xdump")
+    parser.add_argument("--aur", action="store_true", help="also test the three-port offline AUR repository")
     parser.add_argument("--musl", action="store_true", help="also send the static musl probe")
     parser.add_argument("--gs-tls", action="store_true", help="also run the compact TLS probes")
+    parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     args = parser.parse_args()
     iso = BUILD / "pc/XilianOS.iso"
     print("BIOS CD", iso, "SHA256", sha256(iso.read_bytes()).hexdigest(), flush=True)
@@ -145,7 +164,7 @@ def main():
            "-boot", "order=d", "-cdrom", iso]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
         try:
-            test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls)
+            test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls, args.relative)
         finally:
             if vm.poll() is None:
                 vm.terminate()

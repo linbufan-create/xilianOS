@@ -61,7 +61,8 @@ and accepts the shell commands below.
 | Ctrl+F | HD USB mirror only | Search the open application list |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
 | F10 | `ui launch` | Run the reviewed program once and display its console output |
-| F11 | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
+| F11 in Apps | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
+| F11 on a program review | `ui args TEXT` / `ui args` | Edit or clear arguments for one launch |
 | F12 | `ui output` | Review the last program's output in this HD desktop session |
 | Up / Left / W / A | `ui prev` | Previous item or preview page |
 | Down / Right / S / D | `ui next` | Next item or preview page |
@@ -251,14 +252,36 @@ The confirmation card shows the absolute path. **Escape** returns to the
 list. Press Escape again to restore the previous desktop. Repeated Enter
 presses or row clicks cannot run a binary.
 
-Only choose **F10** or **Run** for a program you trust. The desktop yields
-the console to the Linux i386 ELF loader. The launcher passes no arguments.
-Use the shell for commands such as `linux /ram/bin/pacman -Q`.
+### Program arguments
 
-To reproduce the review in line mode with `motd` already installed, enter
-`ui apps`, `ui find motd` and `ui open`. Check for `UI GUI Confirm motd [HD]`
-before entering `ui launch`. Use `ui back` to cancel. The pointer command
+On the HD confirmation card, press **F11** or click **Args** to edit
+the arguments for one launch. For example, after installing the
+[reviewed ports](aur.md#install-by-name), select `urlencode` and type
+`-f /ram/pm.conf`. Give `xdump` the arguments `-w 4 /ram/pm.conf`.
+The GUI waits for the program to exit. A filter without a filename may
+need input at the PowerShell console.
+
+![Argument review for the installed urlencode program](display/launcher-arguments.png)
+
+This preview uses the i386 kernel's 320x180 logical plane at the 3x USB
+viewer scale. The same buffer expands 6x for 1920x1080 scanout. To
+reproduce both sizes with Unicorn, build the full kernel, pacman and the
+three-port bundle, then run `python -B tests/aur_repo.py --desktop --preview C:/Tools/x86_cpu_from_scratch`.
+
+Use at most seven words and 30 characters total. Valid characters are
+ASCII letters, digits, `._+/-` and single spaces between words. No shell
+expansion or quoting is performed. Canceling the viewer dialog keeps
+the draft. Submitting a blank clears it. Invalid input blocks launch until
+corrected or cleared. Check the complete path and arguments before pressing
+**F10** or clicking **Run**. Recent and pinned entries store no arguments.
+
+For the same review from the serial console, start in `gui` and enter
+`ui apps`, `ui find urlencode`, `ui open` and `ui args -f /ram/pm.conf`.
+Check for `UI GUI Confirm urlencode Args -f /ram/pm.conf [HD]` before
+entering `ui launch`. Use `ui back` to cancel. The pointer command
 `ui pick N` selects a visible row from 1 to 4 on the current page.
+Older cards without an Args button continue to support argument-free
+launches. Only run trusted binaries.
 
 The launcher reads only the top level of `/ram/bin`. It includes regular
 files with the owner execute bit and names of 1 to 22 ASCII letters,

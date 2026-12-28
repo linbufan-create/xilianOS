@@ -1051,6 +1051,53 @@ static void recent_apps(void) {
   puts("XILIANOS UI RECENT APPS PASS");
 }
 
+static void reviewed_args(void) {
+  const char *path = "/ram/bin/1234567890123456789012";
+  program(path);
+  ignored("ui args -f /ram/pm.conf");
+  key("ui apps");
+  key("ui find 1234567890123456789012");
+  ignored("ui args -f /ram/pm.conf");
+  key("ui open");
+  wide_text(143,105,8,0,13,"F11 Args");
+  const char *bad[] = {"ui args ?", "ui args ", "ui args  -f", "ui args -f ",
+                       "ui args a  b", "ui  args -x", "ui args a b c d e f g h",
+                       "ui args 1234567890123456789012345678901",
+                       "ui args a;b", "ui args a\nb", "ui args \"a b\""};
+  for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
+    key("ui args -f /ram/pm.conf");
+    wide_text(83,75,30,14,1,"-f /ram/pm.conf");
+    key(bad[i]);
+    wide_text(47,75,36,8,1,"Invalid arguments. Edit or clear.");
+    wide_text(216,105,7,6,2,"Blocked");
+    ignored("ui launch");
+  }
+  key("ui args");
+  wide_text(47,75,24,14,1,"Runs once. No arguments.");
+  key("ui args -w 4 /ram/pm.conf");
+  ignored("ui open");
+  ignored("ui launch -w");
+  key("ui back");
+  key("ui open");
+  wide_text(47,75,24,14,1,"Runs once. No arguments.");
+  key("ui args 1 2 3 4 5 6 123456789012345678");
+  wide_text(83,75,30,14,1,"1 2 3 4 5 6 123456789012345678");
+  recent_program = "/ram/bin/1234567890123456789012 1 2 3 4 5 6 123456789012345678";
+  key("ui launch");
+  assert(!recent_program);
+  ignored("ui args -x");
+  key("ui back");
+  key("ui apps");
+  key("ui recent");
+  key("ui open");
+  recent_program = path;
+  key("ui launch");
+  assert(!recent_program);
+  key("ui back");
+  assert(!fs_remove(path,0));
+  puts("XILIANOS UI REVIEWED ARGUMENTS PASS");
+}
+
 static void applications(void) {
   static uint8_t previous[sizeof wide_frame], review[sizeof wide_frame];
   assert(!fs_mkdir("/ram/bin"));
@@ -1104,6 +1151,7 @@ static void applications(void) {
   key("ui find St-a");
   key("ui open");
   assert(!memcmp(review,wide_frame,sizeof review));
+  key("ui args -w 4 /ram/pm.conf");
   assert(!fs_remove("/ram/bin/test-app",0));
   key("ui launch");  // Recheck before leaving the desktop.
   assert(!launches && ui_active());
@@ -1173,6 +1221,7 @@ static void applications(void) {
   wide_text(57,84,UI_APP_NAME,15,3,"Files");
   key("ui back");
   recent_apps();
+  reviewed_args();
 }
 
 static void resized_preview(void) {

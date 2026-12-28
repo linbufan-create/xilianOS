@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// ELF32 ET_EXEC and Linux-only relocation-free PIE. No section table needed.
+// ELF32 ET_EXEC and Linux-only static PIE. No section table needed.
 #include "elf32.h"
 #include <string.h>
 
@@ -46,8 +46,52 @@ static int static_tls(const struct proghdr *ph, unsigned n, const struct proghdr
   return !t->filesz || file_mapping(ph, n, t);
 }
 
-// LLD emits PT_DYNAMIC even for -pie --no-dynamic-linker with no relocations.
-// Accept only inert metadata. Never follow a guest pointer or invoke a linker.
+#ifndef XOS_NO_PIE_REL
+// Linux leaves relative fixups to the executable's startup code. Only inspect
+// file bytes here. No relocation or segment write is allowed on rejection.
+struct rel_info { uint32_t addr, size, ent, count; };
+
+static int relative_table(const uint8_t *image, const struct proghdr *ph, unsigned n,
+                          const struct proghdr *d, const struct rel_info *r) {
+  enum { R_386_RELATIVE = 8, MAX_REL = 1024 };
+  if (!r->addr || (r->addr & 3) || r->ent != 8 || !r->size || (r->size & 7) ||
+      r->size > 8 * MAX_REL || (r->count && r->count != r->size / 8)) return 0;
+  // PT_LOAD ranges are already ordered and bounded. Translate VA to a file
+  // offset through a single immutable segment, never through the arena.
+  const uint8_t *table = NULL;
+  for (unsigned i = 0; i < n; ++i) {
+    const struct proghdr *p = &ph[i];
+    if (p->type != ELF_PROG_LOAD || !(p->flags & ELF_PROG_FLAG_READ) ||
+        (p->flags & ELF_PROG_FLAG_WRITE) || r->addr < p->vaddr) continue;
+    uint32_t delta = r->addr - p->vaddr;
+    if (delta <= p->filesz && r->size <= p->filesz - delta)
+      table = image + p->off + delta;
+  }
+  if (!table || (r->addr < d->vaddr + d->filesz && d->vaddr < r->addr + r->size))
+    return 0;
+  unsigned segment = 0;
+  uint32_t previous = 0;
+  for (uint32_t pos = 0; pos < r->size; pos += 8) {
+    uint32_t rel[2];
+    memcpy(rel, table + pos, sizeof rel);
+    uint32_t target = rel[0];
+    // Strictly increasing aligned words prevent duplicate or partial writes.
+    if (rel[1] != R_386_RELATIVE || (target & 3) || target <= previous) return 0;
+    previous = target;
+    while (segment < n && (ph[segment].type != ELF_PROG_LOAD ||
+           !ph[segment].memsz || target >= ph[segment].vaddr + ph[segment].memsz))
+      ++segment;
+    if (segment == n) return 0;
+    const struct proghdr *p = &ph[segment];
+    if (!p->vaddr || !(p->flags & ELF_PROG_FLAG_WRITE) || (p->flags & ELF_PROG_FLAG_EXEC) ||
+        target < p->vaddr || p->memsz - (target - p->vaddr) < 4 ||
+        (target < d->vaddr + d->filesz && d->vaddr < target + 4)) return 0;
+  }
+  return 1;
+}
+#endif
+
+// LLD also emits PT_DYNAMIC for static PIE without any relocations.
 static int static_pie(const uint8_t *image, const struct proghdr *ph, unsigned n,
                       const struct proghdr *d) {
   enum { DT_HASH = 4, DT_STRTAB = 5, DT_SYMTAB = 6, DT_STRSZ = 10, DT_SYMENT = 11,
@@ -55,6 +99,10 @@ static int static_pie(const uint8_t *image, const struct proghdr *ph, unsigned n
          DF_1_PIE = 0x08000000 };
   if (d->filesz != d->memsz || d->filesz < 16 || d->filesz > MAX_DYNAMIC * 8 ||
       (d->filesz & 7) || !aligned(d, APP_BASE) || !file_mapping(ph, n, d)) return 0;
+#ifndef XOS_NO_PIE_REL
+  enum { DT_REL = 17, DT_RELSZ = 18, DT_RELENT = 19, DT_RELCOUNT = 0x6ffffffa };
+  struct rel_info rel = {0};
+#endif
   int pie = 0, terminated = 0;
   for (uint32_t off = 0; off < d->filesz; off += 8) {
     uint32_t pair[2];
@@ -70,9 +118,22 @@ static int static_pie(const uint8_t *image, const struct proghdr *ph, unsigned n
       case DT_DEBUG: if (pair[1]) return 0; break;
       case DT_HASH: case DT_STRTAB: case DT_SYMTAB: case DT_STRSZ: case DT_GNU_HASH:
         break;
-      default: return 0; // Includes DT_NEEDED and all relocation formats.
+#ifndef XOS_NO_PIE_REL
+      case DT_REL: case DT_RELSZ: case DT_RELENT: case DT_RELCOUNT: {
+        uint32_t *slot = pair[0] == DT_REL ? &rel.addr : pair[0] == DT_RELSZ ? &rel.size :
+                         pair[0] == DT_RELENT ? &rel.ent : &rel.count;
+        if (*slot || !pair[1]) return 0;
+        *slot = pair[1];
+        break;
+      }
+#endif
+      default: return 0; // Includes DT_NEEDED, DT_RELA, DT_RELR and PLT metadata.
     }
   }
+#ifndef XOS_NO_PIE_REL
+  if ((rel.addr || rel.size || rel.ent || rel.count) && !relative_table(image, ph, n, d, &rel))
+    return 0;
+#endif
   return pie && terminated;
 }
 

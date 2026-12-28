@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise the reviewed xaur repository on a built XilianOS kernel."""
+import argparse
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "build"
+sys.path.insert(0, str(ROOT / "scripts"))
+import aur_repo
+import xaur
+
+
+def validate(recipes):
+    entries = aur_repo.packages(recipes)
+    guest = (BUILD / "pm_aur.elf").read_bytes()
+    print("pm_aur.elf SHA256", sha256(guest).hexdigest())
+    bundle = b"".join(archive for _, archive, _, _ in entries)
+    if guest.count(bundle) != 1 or guest.count(sha256(bundle).hexdigest().encode()) != 1:
+        raise AssertionError("Missing, stale or reordered repository")
+    for name, archive, _, _ in entries:
+        if guest.count(archive) != 1:
+            raise AssertionError(f"Expected one archive for {name}")
+        print(name, len(archive), "SHA256", sha256(archive).hexdigest())
+    return guest
+
+
+def negative(recipes):
+    first = recipes[0]
+    for bad in [[], [first, first], [first] * 9, [replace(first, name="../bad")],
+                [replace(first, version="../../1-1")], [replace(first, programs=("other",))]]:
+        try:
+            aur_repo.packages(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"Accepted invalid recipes: {bad}")
+    with TemporaryDirectory(dir=BUILD) as temp, patch.object(aur_repo, "BUILD", Path(temp)):
+        elf = f"makepkg_{first.name}.elf"
+        for filename in (elf, first.filename):
+            (Path(temp) / filename).write_bytes((BUILD / filename).read_bytes())
+        for filename in (elf, first.filename):
+            target = Path(temp) / filename
+            original = target.read_bytes()
+            target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+            try:
+                aur_repo.packages([first])
+            except ValueError:
+                target.write_bytes(original)
+            else:
+                raise AssertionError(f"Accepted altered input: {filename}")
+        with patch.object(aur_repo, "MAX_TOTAL", len((Path(temp) / first.filename).read_bytes())-1):
+            try:
+                aur_repo.packages([first])
+            except ValueError:
+                return
+            raise AssertionError("Accepted oversized bundle")
+
+
+def exercise(kernel, guest, desktop=False, preview=None):
+    from boot_i386 import boot
+    from makepkg_i386 import DUMP
+    from uart_elf import cases, packets, transfer
+
+    def command(line, reply):
+        if len(line) > 63:
+            raise AssertionError(f"Long command: {line}")
+        cases.append((line, reply.replace("\n", "\r\n")))
+        return len(cases)
+
+    def courier(words, reply="Repository refused", status=1):
+        transfer(guest, f"ELF OK\r\n{reply}\r\nExit {status}", " " + words)
+
+    def client(words, reply):
+        if len("linux :uart " + words) > 63 or len(words.split()) > 7:
+            raise AssertionError(f"Long client command: {words}")
+        transfer(pm, "ELF OK\r\n" + reply.replace("\n", "\r\n") + "\r\nExit 0", " " + words)
+
+    bootstrap = (BUILD / "pacman_bootstrap.elf").read_bytes()
+    pm = (BUILD / "pacman.elf").read_bytes()
+    if bootstrap.count(pm) != 1:
+        raise AssertionError("Stale pacman bootstrap")
+    # RAMFS has 64 nodes including its root. With eight slots, all five
+    # fixture directories and three archives fit but the marker does not.
+    # With three slots, sync runs out of space at the third archive.
+    for i in range(55):
+        command(f"mkdir /ram/d{i}", "OK")
+    courier("init 99ab0112")
+    command("ls /ram/t99ab0112", "Not found")
+    for i in range(55, 60):
+        command(f"mkdir /ram/d{i}", "OK")
+    courier("sync")
+    command("ls /ram/repo", "Not found")
+    for i in range(60, 63):
+        command(f"mkdir /ram/d{i}", "OK")
+    for i in range(63):
+        command(f"rmdir /ram/d{i}", "OK")
+    command("ls /ram", "(empty)")
+
+    transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
+    token = "38e1b706"
+    base = "/ram/t" + token
+    listing = "offline hello 2.12.3-1\noffline urlencode 1.6.0-1\noffline xdump 1.0.0-1"
+    courier("init abcdefg0")
+    courier("init " + token, "Repository ready", 0)
+    courier("init " + token)
+    courier("check " + token)
+    client(f"-Sl -r {base}", listing)
+    command(f"pacman -Sp -r {base} hello urlencode xdump",
+            f"{base}/repo/hello.pkg.tar\n{base}/repo/urlencode.pkg.tar\n"
+            f"{base}/repo/xdump.pkg.tar\nExit 0")
+    client(f"-Sr{base} --noconfirm hello urlencode xdump",
+           "installed hello 2.12.3-1\ninstalled urlencode 1.6.0-1\ninstalled xdump 1.0.0-1")
+    courier("clean " + token)
+    courier("check " + token, "Payload verified", 0)
+    client(f"-Qkk -r {base}", "hello: 1 total file, 0 altered files\n"
+           "urlencode: 1 total file, 0 altered files\nxdump: 1 total file, 0 altered files")
+    command(f"linux {base}/bin/hello -g XilianOS", "XilianOS\nExit 0")
+    command(f"linux {base}/bin/urlencode -f /ram/pm.conf", "%5boptions%5d%0a\nExit 0")
+    cases.append((f"linux {base}/bin/xdump -w 4 /ram/pm.conf", DUMP))
+    client(f"-Rr{base} --noconfirm hello urlencode xdump",
+           "removed hello 2.12.3-1\nremoved urlencode 1.6.0-1\nremoved xdump 1.0.0-1")
+    command(f"write {base}/repo/keep ok", "OK")
+    courier("clean " + token)
+    command(f"cat {base}/repo/keep", "ok")
+    command(f"rm {base}/repo/keep", "OK")
+    # Corrupt only the last archive. Cleanup must leave the first in place.
+    damaged = f"{base}/repo/xdump.pkg.tar"
+    command(f"cp {damaged} /ram/backup", "OK")
+    command(f"write {damaged} edited", "OK")
+    courier("clean " + token)
+    command(f"cat {damaged}", "edited")
+    command(f"rm {damaged}", "OK")
+    command(f"cp /ram/backup {damaged}", "OK")
+    command("rm /ram/backup", "OK")
+    command(f"pacman -Sl -r {base}", listing + "\nExit 0")
+    courier("clean " + token, "Repository removed", 0)
+    command(f"ls {base}", "Not found")
+    # The last archive collides. Roll back only our two exclusive creations.
+    command("mkdir /ram/repo", "OK")
+    command("write /ram/repo/xdump.pkg.tar keep", "OK")
+    courier("sync")
+    command("ls /ram/repo/hello.pkg.tar", "Not found")
+    command("ls /ram/repo/urlencode.pkg.tar", "Not found")
+    command("cat /ram/repo/xdump.pkg.tar", "keep")
+    command("rm /ram/repo/xdump.pkg.tar", "OK")
+    command("rmdir /ram/repo", "OK")
+    courier("sync", "Repository ready", 0)
+    courier("sync")
+    command("pacman -Sl", listing + "\nExit 0")
+    command("pacman -Q", "pacman 3.5.4-1\nExit 0")
+    video = None
+    if desktop:
+        from desktop_i386 import Wide
+        video = Wide()
+        command("pacman -S --noconfirm hello urlencode xdump",
+                "installed hello 2.12.3-1\ninstalled urlencode 1.6.0-1\ninstalled xdump 1.0.0-1\nExit 0")
+        command("gui", "UI GUI Home Files [HD]")
+        command("ui apps", "UI GUI Apps 1/7 [HD]")
+        command("ui find url", "UI GUI Apps 1/1 [HD]")
+        empty = command("ui open", "UI GUI Confirm urlencode Args [HD]")
+        filled = command("ui args -f /ram/pm.conf", "UI GUI Confirm urlencode Args -f /ram/pm.conf [HD]")
+        invalid = command("ui args -d | cat", "UI GUI Confirm urlencode Invalid [HD]")
+        blocked = command("ui launch", "UI GUI Confirm urlencode Invalid [HD]")
+        cleared = command("ui args", "UI GUI Confirm urlencode Args [HD]")
+        command("ui args -f /ram/pm.conf", "UI GUI Confirm urlencode Args -f /ram/pm.conf [HD]")
+        result = command("ui launch", "%5boptions%5d%0a\nExit 0\nUI GUI Output urlencode 1/1 [HD]")
+        command("ui back", "UI GUI Home Files [HD]")
+        command("ui apps", "UI GUI Apps 1/7 [HD]")
+        command("ui recent", "UI GUI Apps 1/1 Recent [HD]")
+        reopened = command("ui open", "UI GUI Confirm urlencode Args [HD]")
+        command("ui back", "UI GUI Apps 1/1 Recent [HD]")
+        command("ui back", "UI GUI Home Files [HD]")
+        command("ui exit", "UI Shell")
+        command("pacman -R --noconfirm hello urlencode xdump",
+                "removed hello 2.12.3-1\nremoved urlencode 1.6.0-1\nremoved xdump 1.0.0-1\nExit 0")
+    image = kernel.read_bytes()
+    print(kernel.name, "SHA256", sha256(image).hexdigest())
+    boot(image, tuple(cases), packets, video=video)
+    if video:
+        frames = [frame[0] for frame in video.frames]
+        if len({frames[i] for i in (empty, filled, invalid, result)}) != 4:
+            raise AssertionError("Expected four distinct launcher frames")
+        if frames[invalid] != frames[blocked] or frames[empty] != frames[cleared]:
+            raise AssertionError("Invalid or cleared arguments changed the wrong view")
+        # The background list may differ on reopening from Recent.
+        def field(i):
+            return b"".join(frames[i][y*160+24:y*160+136] for y in range(68, 91))
+        if field(reopened) != field(empty) or field(filled) == field(empty):
+            raise AssertionError("Arguments missing or retained across launches")
+        if preview:
+            from desktop_i386 import save_frames
+            items = [(tag, tag + ".png", frames[i]) for tag, i in (
+                ("review", empty), ("arguments", filled), ("invalid", invalid), ("output", result))]
+            save_frames(items, preview, hd={item[1] for item in items})
+            save_frames(items, preview)
+        print("XILIANOS AUR DESKTOP ARGUMENTS PASS")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel", nargs="?", type=Path, default=BUILD / "XilianOS.bin")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-only", action="store_true")
+    mode.add_argument("--desktop", action="store_true")
+    parser.add_argument("--preview", type=Path, metavar="XILIAN32")
+    parser.add_argument("--ports", nargs="+", choices=xaur.PORTS, default=["hello", "urlencode", "xdump"])
+    args = parser.parse_args()
+    if args.preview and not args.desktop:
+        parser.error("Use --preview with --desktop")
+    if not args.check_only and args.ports != ["hello", "urlencode", "xdump"]:
+        parser.error("Guest transaction test expects hello, urlencode, xdump in order")
+    selected = [xaur.PORTS[name].recipe for name in args.ports]
+    carrier = validate(selected)
+    if not args.check_only:
+        negative(selected)
+        exercise(args.kernel, carrier, args.desktop, args.preview)
+    print("XILIANOS AUR REPOSITORY PASS")

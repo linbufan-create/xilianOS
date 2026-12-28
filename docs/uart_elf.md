@@ -77,9 +77,38 @@ Running it twice tests reinitialization. It also runs unchanged on Linux.
 Both the builder and sender run the shared loader preflight for PIE.
 LLD may emit PT_DYNAMIC even without an interpreter. The loader permits
 one mapped table of at most 16 entries with DF_1_PIE, inert metadata and
-a zero terminator. Relocation entries, shared dependencies, PT_INTERP
-and PT_TLS are rejected. A C initializer that embeds a pointer can
-introduce a relocation even with `-fPIE`. Use relative offsets instead.
+a zero terminator. The default preflight and the C2 `-FitProm` loader
+require a relocation-free image. A C pointer initializer can introduce
+a relocation even with `-fPIE`.
+
+Full Tang and PC kernels can also validate an executable's relative
+relocations before copying any segment. The program must apply the load
+bias itself. For a guest with its own `_start`, use the
+[entry stub](../apps/pie_start.s) and opt in explicitly.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Pie -SelfReloc -Source tests/linux_relative.c -Output build/REL.ELF
+python -B scripts/check_elf.py --self-reloc build/REL.ELF
+python -B tests/linux_pie.py --relative
+```
+
+The last test also needs `PIE.ELF` from above and a current full
+`build/XilianOS.bin`. It rejects a damaged entry size and runs the
+[real pointer probe](../tests/linux_relative.c) twice. The code checks
+one data pointer and two function pointers before changing them.
+The stub locates its zero-origin image using AT_PHDR and expects the
+program headers immediately after the 52-byte ELF header. Its fourth
+relative fixup is a sentinel to detect a second application of the bias.
+
+The loader accepts DT_REL, DT_RELSZ, DT_RELENT of 8 and an optional
+matching DT_RELCOUNT. The table must be backed by a read-only segment.
+Only 1 to 1024 symbol-zero `R_386_RELATIVE` entries are supported.
+Destinations must be increasing, aligned, writable, non-executable
+words outside the header segment and dynamic table. Shared libraries,
+PLT, RELA, RELR, PT_INTERP and PIE with PT_TLS are unsupported. The host
+checker cannot prove that a program contains working startup code. Use
+`-SelfReloc` with `scripts/run_elf.ps1` only on a compatible kernel and
+with reviewed binaries. Older kernels may share the same banner.
 
 ## Layout and protocol
 
@@ -121,7 +150,9 @@ python -B tests/compact_uart.py
 ```
 
 Use `--hardware PATH` or `--msys PATH` for a different checkout or toolchain.
-Add `--hello --xdump` after [building the AUR ports](aur.md) to exercise both.
+Add `--hello --urlencode --xdump --repo` after [building the AUR bundle](aur.md)
+to test the three programs plus repository creation and removal.
+Use `--relative` with `REL.ELF` to exercise the guest startup path twice.
 The [harness](../tests/compact_uart.cpp) runs the actual compact core, decoder,
 register file, ALU and iterative multiplier/divider. It starts with the kernel
 at 0x2000 and a reset line that sets ESP and performs the XL33 far jump.

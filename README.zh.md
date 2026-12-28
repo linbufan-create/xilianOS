@@ -31,7 +31,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-运行 `python -B scripts/xaur.py -S xdump` 或 `-S hello` 可从 [AUR 配方指定的源码](docs/aur.md)构建十六进制查看器 xdump 和 GNU Hello。电脑核对配方版本和源码，再用本地配方生成 i386 软件包。用 XilianOS 的 pacman 安装后，运行 `linux /ram/bin/xdump -w 4 /ram/pm.conf` 查看原始字节与 ASCII。`-Si BASE` 可查询其他包的元数据，不执行外部 PKGBUILD。
+目前有三个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S hello urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，便可用 `pacman -S --noconfirm hello urlencode xdump` 一次按名称安装三个程序。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
 
 在仓库根目录运行 `python -B scripts/makepkg_xos.py xostext` 可将 [cat 和 head](docs/pacman.md#build-cat-and-head) 打包。安装后，`linux /ram/bin/cat /ram/pm.conf` 会执行软件包里的程序。`linux /ram/bin/head -n 1 /ram/pm.conf` 只读取第一行。`cat` 这个 Shell 内置命令仍然保留。
 
@@ -129,7 +129,7 @@ pacman -R --noconfirm machine
 
 ![i386 桌面启动器中的最近使用列表](docs/display/launcher-recent.png)
 
-**Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
+**Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。新版宽屏[启动确认框](docs/desktop.md#program-arguments)支持按 F11 或点击 Args 输入本次运行的参数，例如给 `urlencode` 填入 `-f /ram/pm.conf`。最多 7 个单词、共 30 个 ASCII 字符。输入有误时运行按钮会锁定，改正或清空后才能继续。最近使用列表只记录程序名。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 
@@ -305,7 +305,7 @@ readelf -h -l build/MYAPP.ELF
 ```
 
 - [ABI v1](apps/xos.h) 以 i386 cdecl 调用 ELF 入口，带有 argc、空终止的 argv 向量以及控制台 API。返回带符号的 int 以恢复 shell。[链接器脚本](apps/app.ld)使用 xos_main 作为入口。使用紧凑核心的指令子集。仅 ELF 机器类型不能保证 CPU 兼容性。
-- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 3 MiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。Linux 入口还接受[无需重定位的静态 PIE](docs/uart_elf.md#static-pie)。[PC 版](docs/grub_pc.md#static-musl)和[启用 GS 扩展的紧凑核](docs/uart_elf.md#compact-static-tls)可为 Linux ET_EXEC 加载静态 TLS 模板。两个平台均不加载动态解释器。
+- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 3 MiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。Linux 入口还接受[静态 PIE](docs/uart_elf.md#static-pie)。完整版和 PC 版会先验证 `R_386_RELATIVE` 表，再由程序自己的启动代码完成相对重定位。C2 精简启动版只接受无需重定位的静态 PIE。[PC 版](docs/grub_pc.md#static-musl)和[启用 GS 扩展的紧凑核](docs/uart_elf.md#compact-static-tls)可为 Linux ET_EXEC 加载静态 TLS 模板。两个平台均不加载动态解释器。
 - 内核在 0x40000 之前结束。不超过 128 KiB 的文件暂存在 0x40000..0x5ffff。更大的文件临时放在应用区高端，加载段和 BSS 必须全部位于暂存文件下方。应用区域是 [0x100000, 0x780000)，原生 `run` 的堆栈从 0x7eff00 向下增长。接下来的 256 字节保存原生 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。打开 FAT 文件后，按 ELF 大小向上取整，每 512 字节最多分配两次扇区读取。
 - 实现使用 [xv6 格式定义](third_party/xv6/README.md)。参考资料包括 [ELF 程序头规范](https://gabi.xinuos.com/elf/07-pheader.html)和 [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c)。
 

@@ -51,6 +51,11 @@ XDUMP = Recipe(
     ("scripts/build_xdump.ps1", "ports/aur/xdump", "ports/pacman/entry.s",
      "ports/pacman/getopt.c", "ports/pacman/posix.c", "ports/pacman/strings.c",
      "ports/pacman/include", "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
+URLENCODE = Recipe(
+    "urlencode", "1.6.0-1", "base64-like encoder/decoder for URL percent-encoding", ("urlencode",),
+    ("scripts/build_urlencode.ps1", "ports/aur/urlencode", "ports/pacman/entry.s",
+     "ports/pacman/posix.c", "ports/pacman/include", "libc", "apps/syscall.h",
+     "apps/fileabi.h", "apps/xos.h"))
 PACKAGES = {r.name: r for r in (VERCMP, TEXT)}
 
 

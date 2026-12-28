@@ -48,13 +48,15 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-The [AUR source adapter](docs/aur.md) builds GNU Hello and xdump.
-Use `python -B scripts/xaur.py -S xdump` or `-S hello` on the host.
-It checks the AUR revision and upstream release, then builds a static
-i386 package with a local recipe. After installing xdump with pacman,
-`linux /ram/bin/xdump -w 4 /ram/pm.conf` displays hex and ASCII.
-`-Si BASE` reads other package metadata. There is no on-board AUR helper
-or general PKGBUILD runner.
+The [AUR source adapter](docs/aur.md) cross-builds three reviewed programs.
+Run `python -B scripts/xaur.py -S hello urlencode xdump --repo` on the PC.
+It verifies the pinned recipes and sources, then uses local build scripts.
+[Transfer the bundle](docs/aur.md#install-by-name) to populate the offline
+repository in RAMFS. On the board, `pacman -S --noconfirm hello urlencode xdump`
+installs all three by name. Run `linux /ram/bin/urlencode -f /ram/pm.conf`
+to encode the configuration or `linux /ram/bin/xdump -w 4 /ram/pm.conf`
+to inspect its bytes. `-Si BASE` on the PC only reads metadata. There is
+no on-board AUR helper or general PKGBUILD runner.
 
 Build the [xostext package](docs/pacman.md#build-cat-and-head) with
 `python -B scripts/makepkg_xos.py xostext`. The same adapter checks both
@@ -249,8 +251,9 @@ In the wide USB viewer,
 **Ctrl+Space** opens or closes the launcher. Type `motd` directly
 in the list and press Enter to apply the filter. **Ctrl+F** opens the search
 dialog. A blank search clears the filter. Press Enter again to select
-`motd`, check its path, then press F10 to run it or Esc to cancel. External programs
-run without arguments. The HD desktop shows the program's output and exit
+`motd`, check its path, then press F10 to run it or Esc to cancel. On the
+[confirmation card](docs/desktop.md#program-arguments), press F11 to edit
+arguments for this launch. The HD desktop shows the program's output and exit
 status. Press Enter to return to your workspace or F12 to review the last
 output without starting the program again.
 
@@ -528,8 +531,9 @@ readelf -h -l build/MYAPP.ELF
 - [The loader](kernel/elf32.c) accepts little-endian i386 ET_EXEC up to 3 MiB
   and 16 program headers. It validates ordered, nonoverlapping PT_LOAD ranges
   and a file-backed executable entry before copying any segment. It clears BSS
-  on each launch. The Linux entry also accepts [relocation-free static
-  PIE](docs/uart_elf.md#static-pie). [Static TLS](docs/grub_pc.md#static-musl)
+  on each launch. Linux entry accepts [static PIE](docs/uart_elf.md#static-pie).
+  The full and PC kernels also allow guest startup code to apply checked
+  `R_386_RELATIVE` fixups. [Static TLS](docs/grub_pc.md#static-musl)
   works with Linux ET_EXEC on PC and on the [optional compact GS
   profile](docs/uart_elf.md#compact-static-tls). Neither target loads an interpreter.
 - The kernel ends before 0x40000. Files up to 128 KiB stage at 0x40000..0x5ffff.

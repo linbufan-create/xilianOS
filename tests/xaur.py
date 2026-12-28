@@ -7,11 +7,81 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import xaur
+
+
+class AurCli(unittest.TestCase):
+    def setUp(self):
+        ctx = contextlib.ExitStack()
+        self.addCleanup(ctx.close)
+        # These tests must never spawn Git, makepkg, a shell or a real fetch.
+        ctx.enter_context(patch("subprocess.Popen", side_effect=AssertionError("subprocess")))
+        ctx.enter_context(patch.object(xaur, "urlopen", side_effect=AssertionError("download")))
+        self.inspect = ctx.enter_context(patch.object(xaur, "inspect", side_effect=AssertionError("git")))
+        self.output = ctx.enter_context(contextlib.redirect_stdout(StringIO()))
+        self.steps = Mock()
+        for module, func, name in ((xaur, "prepare", "prepare"), (xaur.xos, "build", "build"),
+                                   (xaur.aur_repo, "build", "bundle")):
+            self.steps.attach_mock(ctx.enter_context(patch.object(module, func)), name)
+
+    def invoke(self, *args):
+        with patch.object(sys, "argv", ["xaur.py", *args]):
+            xaur.main()
+
+    def test_multi_package(self):
+        names = ["xdump", "hello", "urlencode"]
+        ports = [xaur.PORTS[name] for name in names]
+        sources = [Path(name + ".c") for name in names]
+        self.steps.prepare.side_effect = sources
+        self.invoke("-S", *names, "--offline", "--repo", "--msys", "custom")
+        expected = [call.prepare(p, ROOT / "build/aur" / p.revision, True) for p in ports]
+        expected += [call.build(p.recipe, Path("custom"), src) for p, src in zip(ports, sources)]
+        expected.append(call.bundle([xaur.xos.XDUMP, xaur.xos.HELLO, xaur.xos.URLENCODE]))
+        self.assertEqual(self.steps.mock_calls, expected)
+
+    def test_batch_failure_stops_before_build(self):
+        self.steps.prepare.side_effect = [Path("hello.c"), ValueError("unreviewed revision")]
+        with self.assertRaisesRegex(ValueError, "unreviewed revision"):
+            self.invoke("-S", "hello", "urlencode", "--repo")
+        self.assertEqual(self.steps.prepare.call_count, 2)
+        self.steps.build.assert_not_called()
+        self.steps.bundle.assert_not_called()
+
+    def test_fetch_only(self):
+        self.invoke("-S", "urlencode", "xdump", "--fetch-only")
+        self.assertEqual(self.steps.mock_calls, [
+            call.prepare(xaur.PORTS[n], ROOT / "build/aur" / xaur.PORTS[n].revision, False)
+            for n in ("urlencode", "xdump")
+        ])
+
+    def test_invalid_requests(self):
+        for args in [("-S", "hello", "urlencode", "hello"),
+                     ("-S", "xdump", "xdump", "--repo"),
+                     ("-S", "urlencode", "-S", "urlencode"),
+                     ("-S", "urlencode", "--repo", "--fetch-only"),
+                     ("-Si", "hello", "--repo"), ("-Si", "hello", "--offline"),
+                     ("-S", "hello", "unreviewed"), ("-S", "hello;echo", "--repo")]:
+            with self.subTest(args=args), contextlib.redirect_stderr(StringIO()), \
+                    self.assertRaises(SystemExit) as error:
+                self.invoke(*args)
+            self.assertEqual(error.exception.code, 2)
+        self.assertFalse(self.steps.mock_calls)
+        self.inspect.assert_not_called()
+
+    def test_info_only(self):
+        self.inspect.side_effect = None
+        self.inspect.return_value = ("123", {
+            ".SRCINFO": b"pkgbase = other\npkgname = other\npkgdesc = $(echo untrusted)\n",
+            "PKGBUILD": b"build() { echo untrusted; }\n",
+        })
+        self.invoke("-Si", "other")
+        self.assertIn('"reviewed_port": false', self.output.getvalue())
+        self.assertIn("$(echo untrusted)", self.output.getvalue())
+        self.assertFalse(self.steps.mock_calls)
 
 
 class Aur(unittest.TestCase):
@@ -46,6 +116,21 @@ class Aur(unittest.TestCase):
                 xaur.cached(Path(temp), 64)
             with self.assertRaises(ValueError):
                 xaur.cached(Path(temp) / ".." / Path(temp).name / "commit", 65)
+
+    def test_urlencode_source(self):
+        port = xaur.PORTS["urlencode"]
+        self.assertEqual(port.recipe, xaur.xos.URLENCODE)
+        self.assertEqual(port.members, ("src/main.c", "LICENSE"))
+        self.assertEqual(port.recipe.version, "1.6.0-1")
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+            cache = Path(temp) / "copy"
+            shutil.copytree(ROOT / "build/aur" / port.revision, cache)
+            # Exercise the original recipe's SHA512 check independently of SHA256.
+            with patch.object(xaur, "sha512") as digest, contextlib.redirect_stdout(StringIO()):
+                digest.return_value.hexdigest.return_value = "0" * 128
+                with self.assertRaisesRegex(ValueError, "AUR SHA512 mismatch"):
+                    xaur.prepare(port, cache, True)
+                digest.assert_called_once_with((cache / port.archive).read_bytes())
 
     def test_offline(self):
         for name, port in xaur.PORTS.items():

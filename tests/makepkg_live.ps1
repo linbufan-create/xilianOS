@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Attach to an idle, already staged session. Use only this run's private root.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
-      [ValidateSet('vercmp','xostext','hello','xdump','pmclient')][string]$Package = 'vercmp')
+      [ValidateSet('vercmp','xostext','hello','xdump','urlencode','pmclient','aur')][string]$Package = 'vercmp')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pm = "$root/build/pacman.elf"
@@ -11,14 +11,22 @@ $carrier = "$root/build/pm_$Package.elf"
 $homeView = 'UI GUI Home Files [HD]'
 $token = [guid]::NewGuid().ToString('N').Substring(0,8)
 $base = "/ram/t$token"
-if ($Package -ceq 'vercmp') {
+$batch = $Package -ceq 'aur'
+if ($batch) {
+  # A fixed list keeps both guest commands within the 63-byte shell limit.
+  $names = 'hello urlencode xdump'
+  $labels = 'hello 2.12.3-1','urlencode 1.6.0-1','xdump 1.0.0-1'
+  $listing = ($labels | ForEach-Object { "offline $_" }) -join "`r`n"
+  $integrity = ($names.Split(' ') | ForEach-Object { "$($_): 1 total file, 0 altered files" }) -join "`r`n"
+} elseif ($Package -ceq 'vercmp') {
   $label = 'vercmp 3.5.4-1'
   $listing = "vercmp $base/bin/vercmp"
   $integrity = 'vercmp: 1 total file, 0 altered files'
-} elseif ($Package -cin @('pmclient','hello','xdump')) {
+} elseif ($Package -cin @('pmclient','hello','xdump','urlencode')) {
   $label = switch ($Package) {
     'hello' { 'hello 2.12.3-1' }
     'xdump' { 'xdump 1.0.0-1' }
+    'urlencode' { 'urlencode 1.6.0-1' }
     'pmclient' { 'pmclient 3.5.4-1' }
   }
   $listing = "$Package $base/bin/$Package"
@@ -61,7 +69,11 @@ foreach ($file in $pm, $carrier) {
   $hashes[$file] = (Get-FileHash -LiteralPath $file).Hash
   Write-Output "$file SHA256 $($hashes[$file])"
 }
-& python -B "$PSScriptRoot/makepkg_i386.py" --package $Package --check-only
+if ($batch) {
+  & python -B "$PSScriptRoot/aur_repo.py" --check-only
+} else {
+  & python -B "$PSScriptRoot/makepkg_i386.py" --package $Package --check-only
+}
 if ($LASTEXITCODE) { throw 'makepkg archive verification failed' }
 $view = Invoke-XosShell 'ui status'
 if ($view -cnotin @('UI Shell', $homeView)) { throw 'Expected idle shell or HD Files home' }
@@ -69,13 +81,23 @@ $created = $installed = $false
 try {
   Test-XosShell 'cat /ram/pm.conf' '[options]'
   Test-XosShell "ls $base" 'Not found'
-  Test-XosGuest $carrier "init $token" "Archive ready`r`nExit 0"
-  $created = $true
-  Test-XosGuest $pm "-U --noconfirm -r $base $base/a" "installed $label`r`nExit 0"
-  $installed = $true
-  Test-XosGuest $pm "-Q -r $base" "$label`r`nExit 0"
-  Test-XosGuest $pm "-Ql -r $base $Package" "$listing`r`nExit 0"
-  Test-XosGuest $pm "-Qkk -r $base $Package" "$integrity`r`nExit 0"
+  if ($batch) {
+    Test-XosGuest $carrier "init $token" "Repository ready`r`nExit 0"
+    $created = $true
+    Test-XosGuest $pm "-Sl -r $base" "$listing`r`nExit 0"
+    $reply = ($labels | ForEach-Object { "installed $_" }) -join "`r`n"
+    Test-XosGuest $pm "-Sr$base --noconfirm $names" "$reply`r`nExit 0"
+    $installed = $true
+    Test-XosGuest $pm "-Qkk -r $base" "$integrity`r`nExit 0"
+  } else {
+    Test-XosGuest $carrier "init $token" "Archive ready`r`nExit 0"
+    $created = $true
+    Test-XosGuest $pm "-U --noconfirm -r $base $base/a" "installed $label`r`nExit 0"
+    $installed = $true
+    Test-XosGuest $pm "-Q -r $base" "$label`r`nExit 0"
+    Test-XosGuest $pm "-Ql -r $base $Package" "$listing`r`nExit 0"
+    Test-XosGuest $pm "-Qkk -r $base $Package" "$integrity`r`nExit 0"
+  }
   Test-XosGuest $carrier "check $token" "Payload verified`r`nExit 0"
   if ($Package -ceq 'vercmp') {
     Test-XosShell "linux $base/bin/vercmp 1.9-1 1.10-1" "-1`nExit 0"
@@ -83,7 +105,13 @@ try {
     Test-XosShell "linux $base/bin/vercmp 1:1.0-1 9.9-9" "1`nExit 0"
   } elseif ($Package -ceq 'pmclient') {
     Test-XosShell "linux $base/bin/pmclient -Q pacman" "pacman 3.5.4-1`nExit 0"
-  } elseif ($Package -ceq 'xdump') {
+  } elseif ($Package -ceq 'urlencode') {
+    Test-XosShell "linux $base/bin/urlencode -f /ram/pm.conf" "%5boptions%5d%0a`nExit 0"
+  } elseif ($batch -or $Package -ceq 'xdump') {
+    if ($batch) {
+      Test-XosShell "linux $base/bin/hello -g XilianOS" "XilianOS`nExit 0"
+      Test-XosShell "linux $base/bin/urlencode -f /ram/pm.conf" "%5boptions%5d%0a`nExit 0"
+    }
     $dump = "00000000  5b 6f  70 74  |[opt|`n00000004  69 6f  6e 73  |ions|`n" +
             "00000008  5d 0a         |].|`n0000000a`nExit 0"
     Test-XosShell "linux $base/bin/xdump -w 4 /ram/pm.conf" $dump
@@ -105,14 +133,20 @@ try {
     # Only remove positively acknowledged installations and unchanged payloads.
     if ($installed) {
       Test-XosGuest $carrier "check $token" "Payload verified`r`nExit 0"
-      Test-XosGuest $pm "-R --noconfirm -r $base $Package" "removed $label`r`nExit 0"
-      Test-XosGuest $pm "-Q -r $base $Package" "error: package `"$Package`" not found`r`nExit 1"
+      if ($batch) {
+        $reply = ($labels | ForEach-Object { "removed $_" }) -join "`r`n"
+        Test-XosGuest $pm "-Rr$base --noconfirm $names" "$reply`r`nExit 0"
+      } else {
+        Test-XosGuest $pm "-R --noconfirm -r $base $Package" "removed $label`r`nExit 0"
+        Test-XosGuest $pm "-Q -r $base $Package" "error: package `"$Package`" not found`r`nExit 1"
+      }
     }
     if ($created) {
       Test-XosShell "ls $base/bin" '(empty)'
       Test-XosShell "ls $base/db/local" '(empty)'
       Test-XosShell "ls $base/db/db.lck" 'Not found'
-      Test-XosGuest $carrier "clean $token" "Fixture removed`r`nExit 0"
+      $removed = if ($batch) { 'Repository removed' } else { 'Fixture removed' }
+      Test-XosGuest $carrier "clean $token" "$removed`r`nExit 0"
       Test-XosShell "ls $base" 'Not found'
     }
   } finally {
