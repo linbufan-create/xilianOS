@@ -146,72 +146,60 @@ static void landscape(void) {
   star(207,122,PINK);
 }
 
-static void app_icon(int x, int y, unsigned app) {
-  if (!app) {
-    box(x,y+2,5,3,PEACH);
-    box(x,y+4,13,8,PEACH);
-    box(x+1,y+5,12,7,SUN);
-    box(x+2,y+5,10,1,SNOW);
-  } else if (app == 1) {
-    box(x+1,y+1,11,12,PAPER);
-    box(x+1,y+1,11,3,CORAL);
-    for (int j = 6; j < 12; j += 2) box(x+3,y+j,7,1,HILL);
-  } else if (app == 2) {
-    for (int i = 2; i <= 10; i += 4) {
-      box(x+i,y,1,13,SKY);
-      box(x,y+i,13,1,SKY);
-    }
-    box(x+1,y+1,11,11,JADE);
-    box(x+3,y+3,7,7,RIM);
-    box(x+4,y+4,5,5,SKY);
-  } else {
-    box(x,y+1,14,12,LILAC);
-    box(x+1,y+3,12,9,DARK);
-    for (int i = 0; i < 3; ++i) {
-      dot(x+3+i,y+5+i,JADE);
-      dot(x+3+i,y+9-i,JADE);
-    }
-    box(x+7,y+9,4,1,PAPER);
-  }
-}
-
-// The HD scanout expands each pixel 6x. A 6x6 glyph becomes 36x36, inside
-// a 60x54 pointer target. Rows 170 and 178-179 also identify this layout
-// and its active state to the USB viewer. Do not leave stale nibbles there.
+// Four logical pixels give a 24 px icon at 6x scanout. Keep the 60x54
+// pointer target and the USB viewer's panel edge and status rows intact.
 enum { TASK_X = 14, TASK_Y = 171, TASK_W = 10, TASK_H = 9, TASK_STEP = 12,
        ITEM_X = 12, ITEM_Y = 55, ITEM_W = 134, ITEM_H = 16, ITEM_STEP = 17 };
 
-static void tray_icon(int x, int y, unsigned app) {
-  if (!app) {
-    box(x,y,3,1,PEACH);
-    box(x,y+1,6,5,PEACH);
-    box(x+1,y+2,5,4,SUN);
-    box(x+1,y+2,4,1,SNOW);
-  } else if (app == 1) {
-    box(x,y,6,6,PAPER);
-    box(x,y,6,2,CORAL);
-    box(x+1,y+3,4,1,HILL);
-    box(x+1,y+5,3,1,HILL);
-  } else if (app == 2) {
-    box(x+1,y,4,6,SKY);
-    box(x,y+1,6,4,SKY);
-    box(x+1,y+1,4,4,JADE);
-    box(x+2,y+2,2,2,RIM);
-  } else {
-    box(x,y,6,6,LILAC);
-    box(x,y+1,6,5,DARK);
-    dot(x+1,y+2,JADE);
-    dot(x+2,y+3,JADE);
-    dot(x+1,y+4,JADE);
-    box(x+3,y+4,2,1,SNOW);
-  }
+enum { LAUNCHER_ICON = UI_TASKS+1, DESKTOP_ICON, CLEAR = 0xff };
+
+static void app_icon(int x, int y, unsigned app) {
+  static const uint8_t icons[][4][4] = {
+    { // Folder tab, paper and pocket
+      { PEACH, PEACH, CLEAR, CLEAR },
+      { PEACH, SNOW, SNOW, PEACH },
+      { SUN, SUN, SUN, SUN },
+      { SUN, SUN, SUN, PEACH }
+    }, { // Notes
+      { CORAL, CORAL, CORAL, CORAL },
+      { PAPER, SNOW, SNOW, PAPER },
+      { PAPER, HILL, HILL, PAPER },
+      { PAPER, PAPER, PAPER, MIST }
+    }, { // System chip
+      { CLEAR, SKY, SKY, CLEAR },
+      { SKY, JADE, RIM, SKY },
+      { SKY, RIM, JADE, SKY },
+      { CLEAR, SKY, SKY, CLEAR }
+    }, { // Terminal prompt
+      { LILAC, LILAC, LILAC, LILAC },
+      { JADE, DARK, DARK, DARK },
+      { DARK, JADE, DARK, DARK },
+      { JADE, DARK, SNOW, SNOW }
+    }, {
+      { PINK, CLEAR, CLEAR, PINK },
+      { PINK, SNOW, SNOW, PINK },
+      { CORAL, PINK, PINK, CORAL },
+      { CORAL, CLEAR, CLEAR, CORAL }
+    }, {
+      { PAPER, PAPER, PAPER, PAPER },
+      { PAPER, VIOLET, VIOLET, PAPER },
+      { PAPER, PAPER, PAPER, PAPER },
+      { CLEAR, ICE, ICE, CLEAR }
+    }
+  };
+  if (app > DESKTOP_ICON) return;
+  for (int row = 0; row < 4; ++row)
+    for (int col = 0; col < 4; ++col) {
+      unsigned color = icons[app][row][col];
+      if (color != CLEAR) dot(x+col,y+row,color);
+    }
 }
 
 static void task_button(const struct desktop *d, unsigned i) {
   int x = TASK_X + i*TASK_STEP;
   int selected = d->home == i;
   box(x,TASK_Y,TASK_W,TASK_H,selected ? HILL : PANEL);
-  tray_icon(x+2,TASK_Y+1,i);
+  app_icon(x+3,TASK_Y+2,i);
   if (selected && d->hidden) box(x+4,179,2,1,JADE);
   else if (selected) box(x+2,179,6,1,d->page != HOME ? JADE : PINK);
   else if (!i && d->resume != HOME) box(x+4,179,2,1,SKY);
@@ -222,14 +210,7 @@ static void taskbar(const struct desktop *d) {
   box(6,170,20,1,PINK);
   box(0,171,WIDTH,9,DARK);
   box(2,TASK_Y,10,TASK_H,d->page == HOME ? RIM : PANEL);
-  // A small butterfly for the launcher, with a contrasting spine.
-  for (int i = 0; i < 3; ++i) {
-    box(4+i,172+i,1,4-i,PINK);
-    box(10-i,172+i,1,4-i,PINK);
-  }
-  box(5,176,2,2,CORAL);
-  box(8,176,2,2,CORAL);
-  box(7,174,1,3,SUN);
+  app_icon(5,TASK_Y+2,LAUNCHER_ICON);
   for (unsigned i = 0; i < 4; ++i) task_button(d,i);
 
   // A single-line tray. Keep the launcher independent of RAMFS contents.
@@ -245,12 +226,11 @@ static void taskbar(const struct desktop *d) {
     text(294,172,JADE,"%",1);
   }
   box(308,TASK_Y,10,TASK_H,d->hidden ? JADE : RIM);
-  box(310,172,6,5,PAPER);
-  box(311,173,4,3,VIOLET);
-  box(311,178,4,1,PAPER);
+  app_icon(311,TASK_Y+2,DESKTOP_ICON);
 }
 
 static void launcher_item(const struct desktop *d, unsigned i) {
+  if (i > UI_TASKS) return;
   static const char *const shortcut[] = {"F1","F2","F3","Q"};
   int y = ITEM_Y + i*ITEM_STEP;
   int selected = d->home == i;
@@ -259,7 +239,7 @@ static void launcher_item(const struct desktop *d, unsigned i) {
     panel(ITEM_X,y,ITEM_W,ITEM_H,HILL);
     box(ITEM_X,y+3,2,ITEM_H-6,PINK);
   }
-  tray_icon(ITEM_X+10,y+5,i);
+  app_icon(ITEM_X+11,y+6,i);
   text(ITEM_X+26,y+5,selected ? SNOW : PAPER,ui_apps[i],6);
   text(ITEM_X+115,y+5,selected ? PINK : ICE,shortcut[i],2);
 }
@@ -281,6 +261,7 @@ static void launcher(const struct desktop *d) {
 enum { CARD_X = 53, CARD_Y = 57, CARD_W = 68, CARD_H = 50, CARD_STEP = 73 };
 
 static void task_card(const struct desktop *d, unsigned i) {
+  if (i >= UI_TASKS) return;
   int x = CARD_X + i*CARD_STEP;
   int focus = d->focus == i;
   panel(x,CARD_Y,CARD_W,CARD_H,focus ? PINK : HILL);
@@ -288,7 +269,7 @@ static void task_card(const struct desktop *d, unsigned i) {
   char shortcut[] = {'F', (char)('1'+i), 0};
   text(x+6,63,focus ? PINK : ICE,shortcut,2);
   if (d->page != HOME && d->home == i) box(x+57,64,5,4,JADE);
-  app_icon(x+27,64,i);
+  app_icon(x+32,68,i);
   text(x+(i == 2 ? 16 : 19),81,SNOW,ui_apps[i],6);
   char number[11];
   if (!i) {
@@ -347,7 +328,7 @@ static void applications(const struct ui_launcher *p) {
     return;
   }
   if (p->mode == APPS_CONFIRM) {
-    app_icon(46,40,3);
+    app_icon(56,44,3);
     text(68,43,SNOW,"Run Linux i386 program?",23);
     text(47,61,JADE,"/ram/bin/",9);
     text(101,61,JADE,item->name,UI_APP_NAME);
@@ -416,7 +397,7 @@ static void applications(const struct ui_launcher *p) {
       panel(31,y,164,17,HILL);
       box(31,y+3,2,11,PINK);
     }
-    tray_icon(41,y+5,r->app);
+    app_icon(42,y+6,r->app);
     text(57,y+5,i == p->index ? SNOW : PAPER,r->name,UI_APP_NAME);
     if (matched) box(57+6*r->match_at,y+13,6*matched-1,1,JADE);
     // The 22nd character ends at x=187. Keep the marker in the gutter.
@@ -453,7 +434,7 @@ static void program_output(const struct ui_output *o) {
   panel(21,21,284,122,DARK);
   panel(18,18,284,122,HILL);
   panel(19,19,282,120,PANEL);
-  app_icon(29,24,3);
+  app_icon(39,28,3);
   text(51,27,ICE,"Output",6);
   text(101,27,SNOW,o->name,UI_APP_NAME);
   if (o->clipped) text(254,27,PEACH,"Tail",4);
@@ -574,7 +555,7 @@ static void tile(const struct desktop *d, unsigned app) {
   box(x,14,160,132,PANEL);
   box(x,14,160,16,focus ? HILL : RIM);
   box(x+(x ? 0 : 159),14,1,132,DARK);
-  app_icon(x+5,15,app);
+  app_icon(x+11,20,app);
   text(x+23,19,focus ? SNOW : PAPER,title,13);
   if (focus) {
     text(x+110,19,JADE,x ? "F8" : "F7",2);
@@ -665,7 +646,7 @@ static void expanded_document(const struct desktop *d) {
 static void expanded_system(const struct desktop *d) {
   panel(7,35,150,55,RIM);
   panel(163,35,150,55,RIM);
-  app_icon(16,42,2);
+  app_icon(24,46,2);
   text(36,45,PINK,"XilianOS 0.3-dev",16);
   text(16,61,PAPER,"Xilian-32 / Nano 20K",20);
   text(16,74,ICE,"8 MiB SDRAM",11);
@@ -749,12 +730,14 @@ static void flush(int x, int y, int w, int h) {
 
 int ui_wide_move(const struct desktop *d, unsigned old) {
   if (d->switching) {
+    if (old >= UI_TASKS || d->focus >= UI_TASKS) return 0;
     for (unsigned pass = 0; pass < 2; ++pass) {
       unsigned i = pass ? d->focus : old;
       task_card(d,i);
       flush(CARD_X+i*CARD_STEP,CARD_Y,CARD_W,CARD_H);
     }
   } else if (d->page == HOME) {
+    if (old > UI_TASKS || d->home > UI_TASKS) return 0;
     // Repaint only the two changing slots in both the menu and panel.
     for (unsigned pass = 0; pass < 2; ++pass) {
       unsigned i = pass ? d->home : old;

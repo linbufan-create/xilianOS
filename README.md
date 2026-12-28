@@ -254,8 +254,8 @@ press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.
 Only one app accepts input at a time. The other shows its last view.
 In the HD USB viewer, **Alt+Left** and **Alt+Right** focus the corresponding
 tiled window. Use **Ctrl+D** to show the desktop and again to restore it.
-The [compact panel](docs/desktop.md#compact-hd-panel) uses 36 by 36 pixel
-task icons at 1080p with larger hit areas. In Files, **Alt+Up** goes back
+The [compact panel](docs/desktop.md#compact-hd-panel) uses 24 by 24 pixel
+icons at 1080p. Each task still has a 60 by 54 pixel click target. In Files, **Alt+Up** goes back
 from a preview or up a directory. **Ctrl+R** refreshes the folder.
 
 In the HD USB viewer, press **Alt+F2** and start typing an application

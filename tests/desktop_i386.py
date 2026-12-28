@@ -552,7 +552,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
     print(f"XILIANOS I386 TASK SHORTCUT REPLAY PASS ({len(scrolls)+len(clicks)} transitions)")
 
 
-def check_taskbar(frames, visible, home, cycle, note, hidden, legacy):
+def check_taskbar(frames, visible, home, cycle, note, hidden, legacy, legacy_icons=False):
     edge = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
     y = 146 if legacy else 170
     if any(frames[i][0][y*160:(y+1)*160] != edge for i in visible):
@@ -577,13 +577,51 @@ def check_taskbar(frames, visible, home, cycle, note, hidden, legacy):
         if row(index, 178)[28:34] != "333333" or row(index, 179)[28:34] != mark:
             raise AssertionError("Wrong Notes active or hidden indicator")
 
-    # Every task has a distinct 6x6 glyph inside a 10x9 target. Check the
-    # surrounding margins to catch old 13-pixel artwork spilling between slots.
+    def icon(active, idle, x, y, left, top, width, height):
+        # A transparent pixel follows the selection background. Comparing
+        # both states also detects ink matching one of the two backgrounds.
+        pixels = []
+        for line in range(top, top+height):
+            selected, normal = row(active, line), row(idle, line)
+            for col in range(left, left+width):
+                a, b = selected[col], normal[col]
+                if (a, b) == ("3", "1"):
+                    continue
+                if a != b or not (x <= col < x+4 and y <= line < y+4):
+                    raise AssertionError(f"Icon at {x},{y} leaked or changed at {col},{line}")
+                pixels.append((col-x, line-y, a))
+        if (len({color for _, _, color in pixels}) < 3 or
+                {dx for dx, _, _ in pixels} != set(range(4)) or
+                {dy for _, dy, _ in pixels} != set(range(4))):
+            raise AssertionError(f"Expected a three-color or richer 4x4 icon at {x},{y}")
+        return tuple(pixels)
+
+    menus = [home, *cycle[:-1]]
     glyphs = set()
-    for slot, index in enumerate([home, *cycle[:-1]]):
+    for slot, index in enumerate(menus):
         x = 16 + slot*12
         if row(index, 179)[x:x+6] != "777777":
             raise AssertionError(f"Missing launcher highlight in slot {slot}")
+        if not legacy_icons:
+            # The task occupies 10x9 with the last line reserved for its
+            # state. In Home, exclude the rounded edge and the label.
+            y = 55 + 17*slot
+            for idle in menus:
+                if idle == index:
+                    continue
+                task = icon(index, idle, x+1, 173, x-2, 171, 10, 8)
+                item = icon(index, idle, 23, y+6, 15, y, 23, 16)
+                if task != item:
+                    raise AssertionError(f"Home and taskbar icons differ in slot {slot}")
+                glyphs.add(task)
+                if row(idle, 179)[x-2:x+8] != "1"*10:
+                    raise AssertionError(f"Stale indicator in slot {slot}")
+            if row(index, 179)[x-2:x+8] != "3377777733":
+                raise AssertionError(f"Wrong indicator width in slot {slot}")
+            if any(row(i, line)[x+8:x+10] != "00" for i in menus for line in range(171, 180)):
+                raise AssertionError(f"Missing two-pixel gap after slot {slot}")
+            continue
+        # The preceding compact panel used 6x6 icons and larger Home artwork.
         glyph = []
         for y in range(172, 178):
             line = row(index, y)
@@ -595,10 +633,12 @@ def check_taskbar(frames, visible, home, cycle, note, hidden, legacy):
         glyphs.add(tuple(glyph))
     if len(glyphs) != 4:
         raise AssertionError("Expected four distinct compact glyphs")
-    print(f"XILIANOS I386 COMPACT PANEL PASS (36x36 icons, 60x54 targets, {expected} update bytes)")
+    size = 36 if legacy_icons else 24
+    print(f"XILIANOS I386 COMPACT PANEL PASS ({size}x{size} icons, 60x54 targets, {expected} update bytes)")
 
 
-def test(kernel, hardware=None, legacy_panel=False, legacy_devices=False, legacy_apps=False):
+def test(kernel, hardware=None, legacy_panel=False, legacy_devices=False, legacy_apps=False,
+         legacy_icons=False):
     video = Wide()
     cases = []
     visible = {}
@@ -1110,7 +1150,8 @@ def test(kernel, hardware=None, legacy_panel=False, legacy_devices=False, legacy
     if len({frames[i][0] for i in (home, first, second, note, folder, hide_folder, hide_note)}) != 7:
         raise AssertionError("Expected distinct content across windows and pages")
     # Hidden apps must leave only the same landscape between the two panels.
-    check_taskbar(frames, visible, home, home_cycle, note, hide_note, legacy_panel)
+    check_taskbar(frames, visible, home, home_cycle, note, hide_note, legacy_panel,
+                  legacy_icons or legacy_apps or legacy_devices)
     sky = slice(14*160, (146 if legacy_panel else 170)*160)
     if (frames[hide_note][0][sky] != frames[hide_folder][0][sky] or
             frames[hide_note][0][sky] in (frames[home][0][sky], frames[note][0][sky])):
@@ -1165,6 +1206,8 @@ if __name__ == "__main__":
     parser.add_argument("kernel", type=Path, nargs="?", default=IMAGE)
     parser.add_argument("--legacy-panel", action="store_true",
                         help="require the preceding fixed 34-row taskbar instead of the compact one")
+    parser.add_argument("--legacy-icons", action="store_true",
+                        help="require 36px compact icons (implied by --legacy-apps and --legacy-devices)")
     parser.add_argument("--legacy-apps", action="store_true",
                         help="require the older launch confirmation without argument editing")
     parser.add_argument("--legacy-devices", action="store_true",
@@ -1172,4 +1215,5 @@ if __name__ == "__main__":
     parser.add_argument("--preview", type=Path, metavar="XILIAN32",
                         help="use this hardware checkout and Tk to save desktop previews")
     args = parser.parse_args()
-    test(args.kernel.read_bytes(), args.preview, args.legacy_panel, args.legacy_devices, args.legacy_apps)
+    test(args.kernel.read_bytes(), args.preview, args.legacy_panel, args.legacy_devices, args.legacy_apps,
+         args.legacy_icons)

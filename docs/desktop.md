@@ -132,7 +132,7 @@ commands work independently of the desktop.
 
 | Home | Show desktop |
 | --- | --- |
-| ![HD launcher and compact panel](display/cyrene-home-hd.png) | ![HD wallpaper with the window hidden](display/cyrene-desktop-hd.png) |
+| ![HD launcher and compact panel](display/cyrene-home-hd-24.png) | ![HD wallpaper with the window hidden](display/cyrene-desktop-hd-24.png) |
 
 These 1920x1080 previews come from [i386 kernel replay](../tests/desktop_i386.py)
 using the wide scanout palette and integer scaling. They show the new
@@ -140,10 +140,17 @@ kernel, independently of any firmware installed on the board. Earlier
 captures below show the wider labeled buttons.
 
 The taskbar occupies 10 logical rows instead of 34. At 6x scanout its
-height is 60 pixels. Each task glyph has a 36x36 pixel canvas with a
-60x54 click target. Files, Notes, System and Shell stay in that order.
-The Home list and Apps results use the same small icons. Task switcher
-cards retain the larger artwork. The USB viewer also recognizes the
+height is 60 pixels. Each 4x4 logical icon occupies 24x24 output pixels.
+The four glyphs use a folder tab, a note with a red binding, a blue chip
+and a terminal prompt. The launcher, Show Desktop, Home list, Apps results,
+switcher cards and window icons use the same compact size. Each task keeps
+its 60x54 click target. At the USB viewer's 960x540 setting, each glyph
+occupies 12x12 pixels. The wallpaper and decorative butterflies are unchanged.
+
+For comparison, the preceding [Home](display/cyrene-home-hd.png) and
+[desktop](display/cyrene-desktop-hd.png) captures use 36x36 task icons.
+Use `--legacy-icons` with `tests/desktop_i386.py` to check that earlier kernel.
+The USB viewer also recognizes the
 earlier fixed panel and expanding dock. Switching Home selection
 updates two menu rows and two button areas, transferring 2,234 bytes.
 
