@@ -20,4 +20,5 @@ int pm_canonical(const char *path);
 pmpkg_t *pm_load_package(const char *filename, int full);
 void pm_detach_archive(const pmpkg_t *pkg);
 int pm_prepare_local(pmtrans_t *trans);
+void pm_apply_reason(pmtrans_t *trans, pmpkg_t *newpkg);
 int pm_commit_local(pmtrans_t *trans);

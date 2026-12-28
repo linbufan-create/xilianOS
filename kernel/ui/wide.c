@@ -321,6 +321,11 @@ static void applications(const struct ui_launcher *p) {
   panel(21,20,278,118,PANEL);
   butterfly(40,24,PINK,CORAL);
   text(57,26,SNOW,"Applications",12);
+  if (p->pin_count) {
+    char count[] = {'0'+p->pin_count,'/','0'+UI_PIN_LIMIT,0};
+    text(145,26,SUN,"Pinned",6);
+    text(187,26,SUN,count,3);
+  }
   text(233,26,PINK,"Esc Close",9);
   panel(31,40,164,16,RIM);
   text(37,44,JADE,">",1);
@@ -345,6 +350,8 @@ static void applications(const struct ui_launcher *p) {
     app_icon(38,y+2,r->app);
     text(57,y+5,i == p->index ? SNOW : PAPER,r->name,UI_APP_NAME);
     if (matched) box(57+6*r->match_at,y+13,6*matched-1,1,JADE);
+    // The 22nd character ends at x=187. Keep the marker in the gutter.
+    if (r->pinned) star(191,y+8,SUN);
   }
   int binary = item->app == UI_TASKS;
   panel(202,61,86,71,RIM);

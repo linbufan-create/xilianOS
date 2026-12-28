@@ -60,7 +60,8 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (106, 110),
            # A failed later append leaves the original non-empty list intact.
            "if(!trans->add || alpm_list_last(trans->add)->data != pkg) RET_ERR(PM_ERR_MEMORY, -1);",
-           (112, 113))
+           (112, 113), '#include "transaction.h"',
+           "void pm_apply_reason(pmtrans_t *trans, pmpkg_t *newpkg) {", (528, 533), "}")
     select("remove", (1, 70), "trans->remove = alpm_list_add(trans->remove, pkg);",
            # Like add, a failed append can return the original list.
            "if(!trans->remove || alpm_list_last(trans->remove)->data != pkg) RET_ERR(PM_ERR_MEMORY, -1);",

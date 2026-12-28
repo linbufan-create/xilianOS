@@ -13,7 +13,8 @@ enum ui_side { FLOATING, SNAP_LEFT, SNAP_RIGHT };
 struct ui_origin { unsigned x, y, maximized; enum ui_side side; };
 
 // Display the complete program basename, including on the confirmation card.
-enum { UI_APP_ROWS = 4, UI_APP_NAME = 22, UI_APP_LIMIT = UI_TASKS + UI_ENTRIES };
+enum { UI_APP_ROWS = 4, UI_APP_NAME = 22, UI_APP_LIMIT = UI_TASKS + UI_ENTRIES,
+       UI_PIN_LIMIT = 8 };
 enum ui_picker { APPS_CLOSED, APPS_LIST, APPS_CONFIRM, APPS_OUTPUT };
 enum { UI_OUT_WIDTH = 42, UI_OUT_ROWS = 7, UI_OUT_LINES = UI_OUT_ROWS * 6 };
 struct ui_output {
@@ -22,15 +23,18 @@ struct ui_output {
   unsigned first, count, column, page, pages, clipped;
 };
 struct ui_result {
-  unsigned app;  // Built-in index or UI_TASKS for an executable in /ram/bin.
+  uint8_t app;  // Built-in index or UI_TASKS for an executable in /ram/bin.
   char name[UI_APP_NAME+1];
   uint8_t match_at;  // First matching character when the filter is nonempty.
+  uint8_t pinned;
 };
 struct ui_launcher {
   enum ui_picker mode;
   unsigned index, count;
   char query[UI_APP_NAME+1];
   struct ui_result items[UI_APP_LIMIT];
+  unsigned pin_count;
+  struct ui_result pins[UI_PIN_LIMIT];  // Session only. Lookup uses app and exact name.
 };
 
 struct desktop {

@@ -98,10 +98,15 @@ installed and available versions of packages with newer local archives.
 `pacman -Qt` lists packages with no installed dependents. It includes
 explicitly installed programs, so review the list before removing anything.
 
-Use [`pacman -Qdt`](docs/pacman.md#installation-reasons) to find just the
-unused packages installed as dependencies. `-Qd` lists all such dependencies
-and `-Qe` lists explicit installs. Upgrades keep the original reason.
+Use [`pacman -Qdt`](docs/pacman.md#installation-reasons) to find packages
+marked as dependencies that no installed program requires. `-Qd` lists all
+packages marked as dependencies and `-Qe` lists explicit installs.
 Records from older clients count as explicit.
+
+On `-S` or `-U`, [`--asdeps` or `--asexplicit`](docs/pacman.md#setting-the-installation-reason)
+sets the reason for every package installed or upgraded in that transaction,
+including new dependencies. Otherwise upgrades keep the original reason.
+Packages skipped by `--needed` keep their reason in either case.
 
 To [upgrade by name](docs/pacman.md#upgrading-by-name), put the new versions
 in the offline repository. Run `pacman -S --needed --noconfirm motd-data`
@@ -163,6 +168,8 @@ come first, then names starting with the search text, then other matches.
 The launcher underlines the match in each result. In the HD list,
 **Home** and **End** select the first and last result. **Page Up** and
 **Page Down** move four results at a time without clearing the filter.
+Press **Insert** to [pin or unpin](docs/desktop.md#launcher-favorites) the
+selection. Up to eight favorites appear first when the search box is empty.
 In the wide USB viewer,
 **Ctrl+Space** opens or closes the launcher. Type `motd` directly
 in the list and press Enter to apply the filter. **Ctrl+F** opens the search

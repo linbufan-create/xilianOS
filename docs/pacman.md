@@ -393,26 +393,53 @@ pacman -Qdt
 ```
 
 `-Qe` (`--query --explicit`) selects explicitly installed packages.
-`-Qd` (`--query --deps`) selects packages added automatically to satisfy
-dependencies. Combine `-d` with `-t` to find orphans. Add `-q` to print
-names alone. For example, `-Qduq` names automatic dependencies with an
-available offline upgrade. An empty selection exits with status 1.
+`-Qd` (`--query --deps`) selects packages marked as dependencies.
+Combine `-d` with `-t` to find orphans. Add `-q` to print names alone.
+For example, `-Qduq` lists packages marked as dependencies that have
+an offline upgrade available. An empty selection exits with status 1.
 These queries never remove anything.
 
-For a fresh `-S motd` installation, `motd` is explicit and `motd-data`
-is automatic. While `motd` needs it, `-Qdt` prints nothing. Removing
-`motd` leaves `motd-data` in the list until another program needs it.
+On a fresh `-S motd` installation the default is to mark `motd` explicit
+and `motd-data` as a dependency. While `motd` needs it, `-Qdt` excludes
+`motd-data`. Removing `motd` leaves `motd-data` on the list until
+another program needs it.
 If both names appeared on the original command line, both count as
 explicit regardless of resolution order. Fresh `-U` targets are explicit.
-Upgrades and `--needed` skips preserve the existing reason.
+By default, upgrades preserve the existing reason. Packages skipped by
+`--needed` always keep their reason.
 
-The local `desc` record stores `%REASON%` with value `1` for an automatic
-dependency, between the version and any dependency list. An absent field
-means explicit, including for older records. There is no reliable way to
-infer how old packages were installed. Use the current client to read
-databases containing the new field. Reason filters validate the entire
-installed set before printing, including for named queries. A duplicate,
-misplaced or malformed reason fails the query.
+For packages marked as dependencies, the local `desc` record stores
+`%REASON%` with value `1` between the version and any dependency list.
+An absent field means explicit, including for older records. There is
+no reliable way to infer how old packages were installed. Use the current
+client to read databases containing the new field. Reason filters validate
+the entire installed set before printing, including for named queries.
+A duplicate, misplaced or malformed reason fails the query.
+
+### Setting the installation reason
+
+Use one of the following commands for a fresh installation. Both need
+`motd` and `motd-data` in the [offline repository](#offline-repository).
+
+```text
+pacman -S --asexplicit --noconfirm motd
+pacman -S --asdeps --noconfirm motd
+```
+
+| Option | Effect on newly installed or upgraded packages | Fresh example |
+|---|---|---|
+| `--asexplicit` | Mark every addition explicit, including automatically selected providers. | `-Qe` includes both packages. |
+| `--asdeps` | Mark every addition as a dependency, even a named target. | `-Qd` includes both. Only `motd` of this pair matches `-Qdt`. |
+
+The same options work with `-U`. On upgrade, an override replaces the
+old reason only if the transaction commits. A dependency already in
+place and an equal version skipped by `--needed` both keep their reason.
+This port cannot relabel a package in place with `-D`.
+
+The options must precede the targets. The port rejects combining the
+two flags. It also rejects them with `-R`, `-T`, `-Q`, `-Sl`, `-Ss` or
+`-Si`. A `-Sp` or `-Up` preview accepts one flag and leaves the database
+unchanged. Reason flags do not bypass `--noconfirm` for a real install.
 
 ### Finding offline updates
 
@@ -983,7 +1010,11 @@ Installed versions in a group must match exactly under the libalpm
 comparison and require `--needed`. The client resolves fresh targets before
 asking libalpm to process those skips. The [local adapter](../ports/pacman/transaction.c)
 checks all target paths and implements installation, upgrade, removal
-and rollback. For grouped removal, the upstream `remove.c` target loop
+and rollback. The [transaction port](../ports/pacman/trans_port.py)
+selects the reason override from upstream `add.c`. It runs just before
+writing each incoming package, after dependency selection and any reason
+inherited from an older version. Rollback retains the original snapshot.
+For grouped removal, the upstream `remove.c` target loop
 populates the transaction. The adapter uses `alpm_find_satisfier` against
 the installed cache to order removals and detect external consumers.
 The port publishes that order through `alpm_trans_get_remove()`. The
@@ -1024,6 +1055,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_archive_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_print_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_reason_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_reason_flags_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
@@ -1037,6 +1069,7 @@ python -B tests/pacman_tools.py
 python -B tests/pacman_deps.py
 python -B tests/pacman_upgrade.py
 python -B tests/pacman_upgrade.py --named
+python -B tests/pacman_upgrade.py --named --asdeps
 python -B tests/pacman_sync.py
 python -B tests/pacman_multi_sync.py
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
@@ -1103,6 +1136,10 @@ guards, malformed records and an eight-dependency, eight-file package.
 The [kernel upgrade test](../tests/pacman_upgrade.py) uses the resident
 client and exercises rollback with the old database directory held busy.
 Run it with `--named` to check the same failure through `-S`.
+Add `--asdeps` to mark the program as a dependency during the named
+upgrade. The earlier rejected upgrade must leave it explicit. To repeat
+that check in private RAMFS trees on an idle board, run
+`pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName -AsDeps`.
 The [named upgrade tests](../tests/pacman_named_upgrade_wsl.py) check
 changed file sets, version skips, held locks, malformed repositories,
 dependency constraints and recovery from a short write under a Linux
@@ -1192,6 +1229,13 @@ orphan queries, a full dependency list and a failed upgrade that must
 restore the old record and payload. They also corrupt the reason on a
 removable package. Without a pre-existing lock, `-R`, `-U` and `-S` must
 reject the record, preserve the files and leave no lock behind.
+
+The [override tests](../tests/pacman_reason_flags_wsl.py) exercise
+both flags, skipped targets, shared providers, invalid combinations
+and read-only previews. Short writes test restoration in both directions.
+On the board, `-Sync -Multi -GroupRemove` also checks a direct archive
+installed with `--asdeps` and a named install with `--asexplicit` that
+brings in a second package. Both examples run in a private database.
 
 The [multi-target tests](../tests/pacman_multi_sync_wsl.py) watch the
 lock and archive opens on Linux. They cover shared dependencies, explicit

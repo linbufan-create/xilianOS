@@ -63,6 +63,7 @@ and accepts the shell commands below.
 | Enter or Space | `ui open` | Open the selection |
 | Escape or Backspace | `ui back` | Parent folder or previous view |
 | Home (outside the HD Apps list) | `ui home` | Open the launcher and leave any saved file view |
+| Insert (HD Apps list) | `ui pin` | Pin or unpin the selected favorite |
 | Home / End (HD Apps list) | `ui first` / `ui last` | Select the first or last match |
 | Page Up / Page Down (HD Apps list) | `ui pageup` / `ui pagedown` | Move four places toward the start or end |
 | R | `ui refresh` | Re-read the current directory |
@@ -212,6 +213,30 @@ The kernel rechecks eligibility on confirmation. The loader checks the
 ELF itself. No package is installed by opening or refreshing this list.
 The launcher requires an updated HD kernel. Other views keep their usual
 shortcuts.
+
+### Launcher favorites
+
+Open the HD launcher with **F9**, select a built-in app or a trusted
+program from `/ram/bin`, then tap **Insert**. A gold star marks the
+favorite. Tap **Insert** again to unpin it. Holding the key in the
+serial console can repeat the toggle. From the serial shell,
+use `ui pin` with the Apps list open. Changing a favorite keeps the
+selection on the same application and never runs it.
+
+![Notes and uname pinned in the i386 guest launcher](display/launcher-favorites.png)
+
+Clear the search box to see favorites first. Each group keeps its
+original order. During a search the stars remain visible and text
+matching takes priority. In the USB viewer, finish editing the filter
+before pressing Insert.
+
+The counter shows how many of the eight slots are in use. At `8/8`,
+unpin an app before adding another. Favorites survive a trip to the
+shell and clear on reboot. Refreshing the catalog drops missing programs
+and files that are no longer executable. The launcher distinguishes
+built-ins from RAMFS files and preserves case in filenames. A favorite
+records a name, so check the path and trust its current contents before
+pressing **F10** to run an external program.
 
 ### Reviewing program output
 
@@ -553,7 +578,7 @@ python -B tests/desktop_i386.py build/XilianOS.bin
 To export the desktop previews at USB viewer size, supply the path of the
 hardware checkout. This optional step uses Python with Tk and saves
 `task-switcher.png`, `maximized-files.png`, `snapped-windows.png`,
-`applications.png`, `launcher-ranking.png`, `confirm-launch.png` and
+`applications.png`, `launcher-ranking.png`, `launcher-favorites.png`, `confirm-launch.png` and
 `program-output.png` in a new directory under `build/`. The test also
 feeds eight captured placement
 transitions through the USB viewer with synthetic key events. Each
@@ -568,6 +593,10 @@ readback and suppresses a second click after the new frame arrives.
 The launcher replay checks all four navigation keys against the i386
 guest. It covers an empty search, a six-item list and five ranked
 matches. A held key must not skip another page when the next frame arrives.
+The favorites replay pins `uname` and Notes, checks that the same screen
+returns after leaving for the shell, then unpins both and compares the
+restored list to its original frame. Native checks also exercise name
+collisions, stale entries and a full list of favorites.
 The desktop regression uses `id` for its application list and confirmation.
 The [package walkthrough](pacman.md#offline-repository) uses `motd`.
 The `motd` command below produces the Applications image above. These

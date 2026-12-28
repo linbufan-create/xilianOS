@@ -28,8 +28,8 @@ ALT = 0x08 | 0x20000  # Mod1 on X11, Alt on Windows.
 APP_QUERY = re.compile(r"[A-Za-z0-9._+-]{0,22}")
 # Tk calls Page Up and Page Down Prior and Next. Use list-specific
 # tokens so a delayed Home cannot reset the underlying workspace.
-APP_JUMPS = {"Home": "APP FIRST", "End": "APP LAST",
-             "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN"}
+APP_LIST_KEYS = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
+                 "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN"}
 
 
 def channel(n):
@@ -664,10 +664,10 @@ class Viewer:
         # presses rejected during a slow FIND. Leave list arrows repeatable.
         apps = (self.launcher_keys and self.view.page == "Apps"
                 and (self.filter_text is not None or symbol not in ARROWS))
-        jump = (symbol in APP_JUMPS and self.view
-                and self.view.page in ("Apps", "Confirm", "Output"))
+        list_key = (symbol in APP_LIST_KEYS and self.view
+                    and self.view.page in ("Apps", "Confirm", "Output"))
         menu_chord = symbol == "F3" and state & ALT
-        if (not repeat and not apps and not jump and not self.window_menu and not menu_chord
+        if (not repeat and not apps and not list_key and not self.window_menu and not menu_chord
                 and digit not in TASK_DIGITS and not (ctrl and launcher)):
             return False
         self.shortcut_release = None
@@ -688,15 +688,15 @@ class Viewer:
             if not ctrl and not state & (ALT | CTRL_SHIFT):
                 self.window_menu_key(symbol)
             return True
-        if jump and not apps:
+        if list_key and not apps:
             return True  # W0, program review or output. Consume Home too.
         if apps:
             if (self.busy or self.closing or self.drag or self.cycle or not self.inbox.empty()
                     or self.root.focus_displayof() is None or state & ALT):
                 return True
-            if jump:
+            if list_key:
                 if not ctrl and not state & 1 and self.filter_text is None and self.view.rows:
-                    self.send(APP_JUMPS[symbol])
+                    self.send(APP_LIST_KEYS[symbol])
                 return True
             if not ctrl:
                 return self.filter_key(event)
@@ -1188,7 +1188,7 @@ class Viewer:
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"
         if self.launcher_keys and self.view.page == "Apps":
-            self.last += "   /   Home, End, PgUp, PgDn"
+            self.last += "  /  Home End PgUp PgDn  /  Insert pin/unpin"
         if self.view and self.view.can_place and not (self.view.maximized or self.view.tile):
             self.last += "   /   Alt+Drag window"
         if self.view and self.view.can_place:

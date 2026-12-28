@@ -1613,10 +1613,10 @@ def check_inline_filter(viewer, legacy):
         expect(sent="W\n")
 
 
-def check_app_jumps(viewer, legacy):
+def check_app_list_keys(viewer, legacy):
     apps = panel("Apps 2/6", 0)
-    jumps = {"Home": "APP FIRST", "End": "APP LAST",
-             "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN"}
+    keys = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
+            "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN"}
     out = StringIO()
 
     def press(key, state=0, stamp=0):
@@ -1637,8 +1637,8 @@ def check_app_jumps(viewer, legacy):
     with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
                                             return_value=viewer.root) as focus:
         viewer.draw(apps)
-        assert "PgDn" in viewer.last
-        for key, token in jumps.items():
+        assert "PgDn" in viewer.last and "Insert" in viewer.last
+        for key, token in keys.items():
             for state in (1, 4, 8, 0x20000):
                 tap(key, state)
             focus.return_value = None
@@ -1653,13 +1653,14 @@ def check_app_jumps(viewer, legacy):
             expect(token+"\n")
             press("Return")  # A slow reply cannot open the new result.
             viewer.draw(apps)
+            press(key)  # Windows key repeat must not undo a pin.
             tap("Return")
             release(key, 50)
             press(key, stamp=50)
             release(key, 51)
             expect()
         tap("x")
-        for key in jumps:
+        for key in keys:
             tap(key)
         assert viewer.filter_text == "x" and viewer.panel.find_withtag("filter-caret")
         tap("Escape")
@@ -1667,7 +1668,7 @@ def check_app_jumps(viewer, legacy):
         for frame in (panel("Apps 1/3", 0, tag="W0"), panel("Confirm id", 0),
                       panel("Output id 1/2", 0), panel("Apps 0/0", 0)):
             viewer.draw(frame)
-            for key in jumps:
+            for key in keys:
                 press(key)
                 viewer.draw(apps)
                 tap(key)  # A rejected press stays reserved across readback.
@@ -1676,8 +1677,8 @@ def check_app_jumps(viewer, legacy):
         # Home retains its workspace action outside the launcher.
         for frame in (legacy, panel("Folder 3/9", 0), panel("Notes", 1, tag="W0")):
             viewer.draw(frame)
-            assert "PgDn" not in viewer.last
-            for key in ("End", "Prior", "Next"):
+            assert "PgDn" not in viewer.last and "Insert" not in viewer.last
+            for key in ("End", "Prior", "Next", "Insert"):
                 tap(key)
             expect()
             tap("Home")
@@ -1837,7 +1838,7 @@ def run(root, hardware):
     check_placement_keys(viewer, desktop, frame)
     check_launcher_keys(viewer, desktop, frame)
     check_inline_filter(viewer, frame)
-    check_app_jumps(viewer, frame)
+    check_app_list_keys(viewer, frame)
     check_apps(viewer, desktop)
     check_output(viewer, desktop)
     out = StringIO()

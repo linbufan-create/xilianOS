@@ -77,9 +77,9 @@ def compile_guest(objects, units):
             # Upstream treats each successful fgets as a complete config or
             # metadata record. Reject a truncated line before interpreting it.
             args.append("-Dfgets=pm_readline")
-        # Clang folds whitespace tests, switches and lock flag checks into BT/BSF at -Oz.
+        # Clang folds whitespace tests, switches and transaction flag checks into BT/BSF at -Oz.
         # Keep the upstream logic intact on the compact instruction set.
-        if source.name in ("cli_util.c", "cli_pacman.c", "alpm_util.c", "alpm_trans.c"):
+        if source.name in ("cli_util.c", "cli_pacman.c", "alpm_util.c", "alpm_trans.c", "alpm_add.c"):
             args.append("-O0")
         subprocess.run(["clang", *target, *args, "-c", source, "-o", obj], check=True)
         return obj

@@ -295,6 +295,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Up [--print-format FORMAT] ARCHIVE [...]  --upgrade --print\n", myname);
     printf("       %s -U --noconfirm FILE.pkg.tar [...]  (fresh group or single upgrade)\n"
            "       %s -R --noconfirm PACKAGE [...]\n", myname, myname);
+    printf("  --asdeps or --asexplicit    set the install reason for all -S or -U additions\n");
     printf("  -Q --query    local database or archive    -T --deptest\n"
            "  -q --quiet    -l --list    -k --check    -b --dbpath PATH\n"
            "  -r --root ROOT    -h --help    -V --version\n");
@@ -328,14 +329,14 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            (556, 559), "case XOS_OPT_PRINT:", (570, 572),
            "if(config->print_format || !pm_valid_print_format(optarg)) return(1);",
            573, "if(!config->print_format) return(1);", (574, 578),
-           (580, 584), (595, 605), (615, 625),
+           (580, 584), (595, 605), (607, 608), (615, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
            (644, 653), 'const char *optstring = "QRSTUVb:dehiklmopqr:stu";',
            (655, 656), (658, 664), (669, 670), (673, 674), (676, 678), 680,
            '{"file", no_argument, 0, XOS_OPT_FILE},',
            '{"print", no_argument, 0, XOS_OPT_PRINT},',
-           (683, 684), (686, 688), (694, 695), 705,
+           (683, 684), (686, 688), (694, 695), 702, (705, 706),
            (708, 753), (757, 781),
            # Never mix an unsupported operation/option pair into stdout.
            r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),
@@ -370,6 +371,12 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
             return(1);
         }
     }
+    /* A plan can carry one reason flag. No plan reaches commit. */
+    if((config->flags & PM_TRANS_FLAG_ALLDEPS) &&
+            (config->flags & PM_TRANS_FLAG_ALLEXPLICIT)) {
+        pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: conflicting install reasons\n");
+        return(1);
+    }
     if((config->print_format && !config->print) ||
             (config->print && (!pm_targets || config->noconfirm || config->quiet ||
              config->op_q_list || config->op_s_search || config->op_s_info))) {
@@ -377,6 +384,11 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
         return(1);
     }
     if(config->op == PM_OP_SYNC) {
+        if((config->flags & (PM_TRANS_FLAG_ALLDEPS | PM_TRANS_FLAG_ALLEXPLICIT)) &&
+                (config->op_q_list || config->op_s_search || config->op_s_info)) {
+            pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: install reason requires an install or upgrade\n");
+            return(1);
+        }
         if((config->flags & PM_TRANS_FLAG_NEEDED) &&
                 (config->op_q_list || config->op_s_search || config->op_s_info)) {
             pm_printf(PM_LOG_ERROR, "invalid option: --needed requires an offline install or upgrade\n");

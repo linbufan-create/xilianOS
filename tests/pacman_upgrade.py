@@ -20,7 +20,10 @@ def command(text, output):
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("kernel", nargs="?", type=Path, default=IMAGE)
 parser.add_argument("--named", action="store_true", help="upgrade by name from the offline repository")
+parser.add_argument("--asdeps", action="store_true", help="change motd's reason on the named upgrade")
 args = parser.parse_args()
+if args.asdeps and not args.named:
+    parser.error("use --asdeps with --named")
 kernel = args.kernel.read_bytes()
 bootstrap = image("pacman_bootstrap")
 if bootstrap.count(image("pacman")) != 1:
@@ -71,7 +74,11 @@ if not args.named:
             "motd-data-1.11-1\nExit 0")
     command("pacman -Qu", updates)
     command("ls /ram/bin/news.txt", "Not found")
+if args.asdeps:
+    update_app = "pacman -S --asdeps --noconfirm motd"
 command(update_app, refused)
+if args.asdeps:
+    command("pacman -Qe motd", "motd 1.0-1\nExit 0")
 command("pacman -Qu", updates)
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
@@ -100,7 +107,12 @@ if not args.named:
     command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
 command(update_app, "upgraded motd 1.1-1\nExit 0")
 command("pacman -Qu", "Exit 1")
-command("pacman -Qd", "motd-data 1.11-1\nExit 0" if args.named else "Exit 1")
+if args.asdeps:
+    command("pacman -Qd", "motd 1.1-1\nmotd-data 1.11-1\nExit 0")
+    command("pacman -Qdt", "motd 1.1-1\nExit 0")
+    command("pacman -Qe motd motd-data", "Exit 1")
+else:
+    command("pacman -Qd", "motd-data 1.11-1\nExit 0" if args.named else "Exit 1")
 command("pacman -Qm motd motd-data", "Exit 1")
 if args.named:
     command(update_app, "error: already installed: motd\nExit 1")
@@ -160,6 +172,8 @@ command("pacman -Qk motd-data", "motd-data: 2 total files, 0 missing files\nExit
 command("cat /ram/bin/news.txt", "The news file was installed by motd-data 1.11-1.")
 command("pacman -R --noconfirm motd-data", "removed motd-data 1.11-1\nExit 0")
 boot(kernel, tuple(cases), packets)
+if args.asdeps:
+    print("XILIANOS PACMAN UPGRADE OVERRIDE PASS")
 print("XILIANOS PACMAN UPGRADE REASON PASS")
 if args.named:
     print("XILIANOS PACMAN NAMED UPGRADE PASS")

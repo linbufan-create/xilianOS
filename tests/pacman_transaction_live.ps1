@@ -4,7 +4,8 @@
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
       [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
-      [switch]$ByName, [switch]$Multi, [switch]$GroupRemove)
+      [switch]$ByName, [switch]$Multi, [switch]$GroupRemove, [switch]$AsDeps)
+if ($AsDeps -and !$ByName) { throw 'Use -AsDeps with -Upgrade -ByName.' }
 if ($GroupRemove -and !$Multi) { throw 'Use -GroupRemove with -Sync -Multi.' }
 if ($Multi -and !$Sync) { throw 'Use -Multi with -Sync.' }
 if ($ByName -and !$Upgrade) { throw 'Use -ByName with -Upgrade.' }
@@ -248,6 +249,13 @@ function Test-XosLocalGroup([string]$AppArchive) {
     Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosShell "ls $base/db/local" @('(empty)')
     Test-XosShell "ls $base/bin" @('(empty)')
+    # A direct archive can be marked automatic even without a consumer.
+    Test-XosGuest $pm "-Ur$base --noconfirm --asdeps $short/b" "installed motd-data 1.10-1`r`nExit 0"
+    try {
+      Test-XosGuest $pm "-Qdtq -r $base" "motd-data`r`nExit 0"
+    } finally {
+      Test-XosGuest $pm "-R --noconfirm -r $base motd-data" "removed motd-data 1.10-1`r`nExit 0"
+    }
     Test-XosGuest $pm "$install $short/b" "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0"
     $installed = $true
     Test-XosGuest $pm "-Qeq -r $base" "motd`r`nmotd-data`r`nExit 0"
@@ -335,6 +343,24 @@ function Test-XosMultiSync {
     Test-XosShell "ls $base/db/db.lck" @('Not found')
     Test-XosShell "ls $base/db/local" @('(empty)')
     Test-XosShell "ls $base/bin" @('(empty)')
+    if ($GroupRemove) {
+      # This time only the app is named, but its provider must be explicit too.
+      Test-XosGuest $pm "-Spr$base --asdeps --asexplicit motd" (
+          "error: invalid option: conflicting install reasons`r`nExit 1")
+      Test-XosGuest $pm "-Sr$base --noconfirm --asexplicit motd" (
+          "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0")
+      try {
+        Test-XosGuest $pm "-Qeq -r $base" "motd`r`nmotd-data`r`nExit 0"
+        Test-XosGuest $pm "-Qd -r $base" 'Exit 1'
+      } finally {
+        Test-XosGuest $pm "$remove motd-data motd" (
+            "removed motd 1.0-1`r`nremoved motd-data 1.10-1`r`nExit 0")
+      }
+      Test-XosShell "ls $base/db/db.lck" @('Not found')
+      Test-XosShell "ls $base/db/local" @('(empty)')
+      Test-XosShell "ls $base/bin" @('(empty)')
+      Write-Output 'XILIANOS LIVE PACMAN INSTALL REASON OVERRIDES PASS'
+    }
     Test-XosGuest $pm "$add machine" ("installed motd-data 1.10-1`r`n" +
         "installed motd 1.0-1`r`ninstalled machine 1.0-1`r`nExit 0")
     $installed = $true
@@ -481,7 +507,9 @@ function Test-XosUpgrade {
       Test-XosGuest $pm "-Upr$base $($paths[2])/a" "$($paths[2])/a`r`nExit 0"
       Test-XosShell "ls $base/bin/news.txt" @('Not found')
     }
+    if ($AsDeps) { $updateApp = "-Sr$base --asdeps --noconfirm motd" }
     Test-XosGuest $pm $updateApp $refused
+    if ($AsDeps) { Test-XosGuest $pm "-Qe -r $base" "motd 1.0-1`r`nExit 0" }
     Test-XosGuest $pm "-Quq -r $base" "motd`r`nmotd-data`r`nExit 0"
     Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
@@ -502,8 +530,15 @@ function Test-XosUpgrade {
       Test-XosGuest $pm $updateData ("warning: motd-data-1.11-1 is up to date -- skipping`r`n" +
                                      " there is nothing to do`r`nExit 0")
       Test-XosGuest $pm $updateApp "error: already installed: motd`r`nExit 1"
-      Test-XosGuest $pm "-Qd -r $base" "motd-data 1.11-1`r`nExit 0"
-      Test-XosGuest $pm "-Qe -r $base" "motd 1.1-1`r`nExit 0"
+      if ($AsDeps) {
+        Test-XosGuest $pm "-Qd -r $base" "motd 1.1-1`r`nmotd-data 1.11-1`r`nExit 0"
+        Test-XosGuest $pm "-Qdt -r $base" "motd 1.1-1`r`nExit 0"
+        Test-XosGuest $pm "-Qe -r $base" 'Exit 1'
+        Write-Output 'XILIANOS LIVE PACMAN UPGRADE OVERRIDE PASS'
+      } else {
+        Test-XosGuest $pm "-Qd -r $base" "motd-data 1.11-1`r`nExit 0"
+        Test-XosGuest $pm "-Qe -r $base" "motd 1.1-1`r`nExit 0"
+      }
       Write-Output 'XILIANOS LIVE PACMAN UPGRADE REASON PASS'
     }
     Test-XosGuest $pm "-Qu -r $base" "Exit 1"

@@ -29,11 +29,13 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
     '1'='tui'; '2'='gui'; '3'='exit'
     D1='tui'; D2='gui'; D3='exit'; NumPad1='tui'; NumPad2='gui'; NumPad3='exit'
   }
-  $appKeys = @{ Home='APP FIRST'; End='APP LAST'; PageUp='APP PAGEUP'; PageDown='APP PAGEDOWN' }
+  $appKeys = @{
+    Home='APP FIRST'; End='APP LAST'; PageUp='APP PAGEUP'; PageDown='APP PAGEDOWN'; Insert='APP PIN'
+  }
   $localTasks = $false
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
+  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
   Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. HD: F4 Show Desktop, F5 Switch task, F6 Maximize/Restore, F7/F8 Snap left/right. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
@@ -44,7 +46,9 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
       $key = [Console]::ReadLine()
       if ($null -eq $key) { return }
     } elseif (!$Viewer) {
-      $key = [Console]::ReadKey($true).Key.ToString()
+      $pressed = [Console]::ReadKey($true)
+      $key = $pressed.Key.ToString()
+      if ($key -ceq 'Insert' -and $pressed.Modifiers) { continue }
     }
     $apps = $response -cmatch '^UI GUI Apps [0-9]{1,2}/[0-9]{1,2} \[HD\]\z'
     $confirm = $response -cmatch '^UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]\z'
@@ -79,7 +83,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
         Write-Output $response.Substring(0,$end)
         $response = $status
       }
-    } elseif ($key -cmatch '^APP (FIRST|LAST|PAGEUP|PAGEDOWN)\z') {
+    } elseif ($key -cmatch '^APP (FIRST|LAST|PAGEUP|PAGEDOWN|PIN)\z') {
       # A list shortcut must never fall through to Home or open a result.
       if ($apps -and !$localTasks) {
         $response = Invoke-XosCommand ("ui " + $Matches[1].ToLowerInvariant())

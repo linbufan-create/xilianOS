@@ -18,6 +18,13 @@ def command(line, expected):
     cases.append((line, expected.replace("\n", "\r\n")))
 
 
+# Match the live commands, including the UART line length limit.
+def reason_command(args, expected):
+    if len("linux :uart " + args) > 63:
+        raise AssertionError(args)
+    transfer(image("pacman"), "ELF OK\r\n" + expected.replace("\n", "\r\n"), " " + args)
+
+
 kernel = Path(sys.argv[1] if len(sys.argv) > 1 else IMAGE).read_bytes()
 bootstrap = image("pacman_bootstrap")
 if bootstrap.count(image("pacman")) != 1:
@@ -89,6 +96,9 @@ command(f"ls {root}/db/local", "(empty)")
 command(f"ls {root}/bin", "(empty)")
 for i in range(29):
     command(f"rmdir /ram/fill{i}", "OK")
+reason_command(f"-Ur{root} --noconfirm --asdeps {incoming}/b", "installed motd-data 1.10-1\nExit 0")
+command(f"pacman -Qdtq -r {root}", "motd-data\nExit 0")
+command(f"pacman -R --noconfirm -r {root} motd-data", "removed motd-data 1.10-1\nExit 0")
 transfer(image("pacman"), "ELF OK\r\ninstalled motd-data 1.10-1\r\ninstalled motd 1.0-1\r\nExit 0",
          local)
 # Even though motd-data is required, both archives were named on -U.
@@ -127,6 +137,18 @@ command(f"ls {root}/bin", "(empty)")
 install = f"pacman -S --noconfirm -r {root} motd "
 command(install + "missing", "error: target not found: missing\nExit 1")
 command(install + "motd", "error: duplicate target: motd\nExit 1")
+command(f"ls {root}/db/db.lck", "Not found")
+command(f"ls {root}/db/local", "(empty)")
+command(f"ls {root}/bin", "(empty)")
+
+reason_command(f"-Spr{root} --asdeps --asexplicit motd",
+               "error: invalid option: conflicting install reasons\nExit 1")
+reason_command(f"-Sr{root} --noconfirm --asexplicit motd",
+               "installed motd-data 1.10-1\ninstalled motd 1.0-1\nExit 0")
+command(f"pacman -Qeq -r {root}", "motd\nmotd-data\nExit 0")
+command(f"pacman -Qd -r {root}", "Exit 1")
+command(f"pacman -R --noconfirm -r {root} motd-data motd",
+        "removed motd 1.0-1\nremoved motd-data 1.10-1\nExit 0")
 command(f"ls {root}/db/db.lck", "Not found")
 command(f"ls {root}/db/local", "(empty)")
 command(f"ls {root}/bin", "(empty)")
@@ -219,6 +241,7 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
 command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN INSTALL REASON OVERRIDES PASS")
 print("XILIANOS PACMAN INSTALL REASONS AND ORPHANS PASS")
 print("XILIANOS PACMAN ARCHIVE PRINT PASS")
 print("XILIANOS PACMAN MULTI-ARCHIVE INSTALL AND ROLLBACK PASS")

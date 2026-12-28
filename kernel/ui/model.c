@@ -411,8 +411,17 @@ static unsigned word_length(const char *s) {
 
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? c+32 : c; }
 
+// A RAMFS program can share a name with a built-in or differ from another
+// filename only by case. Never identify a favorite by its visible row.
+static unsigned find_app(const struct ui_result *items, unsigned count,
+                         unsigned app, const char *name) {
+  for (unsigned i = 0; i < count; ++i)
+    if (items[i].app == app && same(items[i].name,name)) return i;
+  return count;
+}
+
 enum app_match { APP_MISS, APP_SUBSTRING, APP_PREFIX, APP_EXACT };
-struct app_order { unsigned exact_end, prefix_end; };
+struct app_order { unsigned exact_end, prefix_end, pins_end; };
 
 static enum app_match match_name(const char *name, const char *query, uint8_t *offset) {
   for (const char *p = name; *p; ++p) {
@@ -431,6 +440,8 @@ static void add_result(struct app_order *order, const char *name, unsigned app) 
   unsigned at = d.apps.count;
   if (!n || at >= UI_APP_LIMIT) return;
   uint8_t offset = 0;
+  unsigned pins = d.apps.pin_count;
+  int pinned = find_app(d.apps.pins,pins,app,name) < pins;
   if (*d.apps.query) {
     enum app_match match = match_name(name,d.apps.query,&offset);
     if (match == APP_MISS) return;
@@ -440,12 +451,13 @@ static void add_result(struct app_order *order, const char *name, unsigned app) 
       at = order->prefix_end++;
       if (match == APP_EXACT) at = order->exact_end++;
     }
-  }
+  } else if (pinned) at = order->pins_end++;
   struct ui_result *r = &d.apps.items[at];
   if (at < d.apps.count) memmove(r+1,r,(d.apps.count-at)*sizeof *r);
   ++d.apps.count;
   r->app = app;
   r->match_at = offset;
+  r->pinned = pinned;
   memcpy(r->name,name,n+1);
 }
 
@@ -458,8 +470,26 @@ static int executable(char *path, const char *name) {
   return ram_executable(path);
 }
 
+static void drop_pin(unsigned i) {
+  struct ui_launcher *p = &d.apps;
+  // Display order comes from discovery, so the last pin can fill the gap.
+  --p->pin_count;
+  if (i != p->pin_count) memcpy(&p->pins[i],&p->pins[p->pin_count],sizeof p->pins[i]);
+}
+
+static void prune_pins(void) {
+  char path[sizeof PROGRAMS + UI_APP_NAME+1];
+  // A search can hide a perfectly valid favorite. Check eligibility in
+  // RAMFS itself, independently of the current filter or directory index.
+  for (unsigned i = d.apps.pin_count; i; --i) {
+    const struct ui_result *r = &d.apps.pins[i-1];
+    if (r->app == UI_TASKS && !executable(path,r->name)) drop_pin(i-1);
+  }
+}
+
 static void search_apps(void) {
   struct app_order order = {0};
+  prune_pins();
   d.apps.mode = APPS_LIST;
   d.apps.count = d.apps.index = 0;
   for (unsigned i = 0; i < UI_TASKS; ++i) add_result(&order,ui_apps[i],i);
@@ -472,6 +502,27 @@ static void search_apps(void) {
       add_result(&order,entry.name,UI_TASKS);
   }
   fs_close(fd);
+}
+
+static int toggle_pin(void) {
+  struct ui_launcher *p = &d.apps;
+  if (!p->count) return 0;
+  struct ui_result selected;
+  memcpy(&selected,&p->items[p->index],sizeof selected);
+  char path[sizeof PROGRAMS + UI_APP_NAME+1];
+  if (selected.app == UI_TASKS && !executable(path,selected.name)) {
+    search_apps();
+    return 1;
+  }
+  if (p->pin_count == UI_PIN_LIMIT) prune_pins();
+  unsigned i = find_app(p->pins,p->pin_count,selected.app,selected.name);
+  if (i < p->pin_count) drop_pin(i);
+  else if (p->pin_count < UI_PIN_LIMIT) memcpy(&p->pins[p->pin_count++],&selected,sizeof selected);
+  else return 0;
+  search_apps();
+  i = find_app(p->items,p->count,selected.app,selected.name);
+  if (i < p->count) p->index = i;
+  return 1;
 }
 
 // Store the last six pages of the UART stream, independent of screen escapes
@@ -560,6 +611,8 @@ static int app_action(const char *a) {
     char path[sizeof PROGRAMS + UI_APP_NAME+1];
     if (r->app != UI_TASKS || !executable(path,r->name)) search_apps();
     else run_program(path,r->name);
+  } else if (same(a,"pin")) {
+    return toggle_pin();
   } else if (verb(a,"find") || same(a,"refresh")) {
     if (*a == 'f') {
       const char *query = a[4] ? a+5 : "";
@@ -678,7 +731,7 @@ int ui_command(const char *line, char *note) {
     status();
     return 1;
   }
-  if (d.apps.mode || same(a,"apps") || same(a,"output") || verb(a,"pick") ||
+  if (d.apps.mode || same(a,"apps") || same(a,"output") || same(a,"pin") || verb(a,"pick") ||
       verb(a,"find") || verb(a,"launch")) {
     if (a == line+3 && app_action(a)) draw();
     status();
@@ -747,7 +800,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pin|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

@@ -23,6 +23,10 @@ function Invoke-XosCommand([string]$Line) {
       return 'UI GUI Apps 2/6 [HD]'
     }
     'ui pagedown' { return 'UI GUI Apps 5/6 [HD]' }
+    'ui pin' {
+      if ($legacy) { return 'Use ui menu|...' }
+      return 'UI GUI Apps 1/6 [HD]'
+    }
     'ui open'   { return 'UI GUI Confirm test-app [HD]' }
     'ui back'   { return 'UI GUI Home Files [HD]' }
     'ui launch' {
@@ -86,6 +90,10 @@ function Assert-AppKeys([string]$Viewer, [bool]$Legacy, [string]$Expected) {
 Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui pagedown/ui first/ui last/ui pageup/ui open/ui launch/ui back/ui home/ui exit'
 Assert-AppKeys '' $false 'ui gui/ui apps/ui first/ui last/ui pageup/ui pagedown/ui open/ui back/ui home/ui exit'
 Assert-AppKeys 'viewer' $true 'ui gui/ui apps/ui first/ui status/ui last/ui status/ui pageup/ui exit'
+Assert-AppKeys 'viewer' $true 'ui gui/ui switch/ui status/ui apps/ui exit'
+Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui pin/ui open/ui launch/ui exit'
+Assert-AppKeys '' $false 'ui gui/ui apps/ui pin/ui exit'
+Assert-AppKeys 'viewer' $true 'ui gui/ui apps/ui pin/ui status/ui exit'
 Assert-AppKeys 'viewer' $true 'ui gui/ui switch/ui status/ui apps/ui exit'
 if ($null -ne [Console]::ReadLine()) { throw 'Unconsumed input' }
 Write-Output 'XILIANOS LAUNCHER BRIDGE PASS'

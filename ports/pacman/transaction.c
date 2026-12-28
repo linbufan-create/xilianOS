@@ -556,6 +556,9 @@ int pm_commit_local(pmtrans_t *trans) {
   }
   if (previous.pkg && remove_files(db, &previous)) return -1;
   for (unsigned i = 0; i < batch_count; ++i) {
+    // Only incoming packages get the override. Keep the rollback snapshot
+    // intact even when the replacement changes the installation reason.
+    pm_apply_reason(trans, batch[i]->pkg);
     if (!install_files(db, batch[i])) continue;
     if (previous.pkg) return restore_previous(db, &previous, previous.payload.count, pm_errno);
     return rollback_batch(db, i, pm_errno);

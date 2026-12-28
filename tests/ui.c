@@ -133,6 +133,7 @@ static void graphics(void) {
   ignored("ui maximize");
   ignored("ui snap right");
   ignored("ui apps");
+  ignored("ui pin");
   ignore_app_jumps();
   ignored("ui move 0 14");
   ignored("ui row 3");
@@ -673,6 +674,84 @@ static void ranked_apps(void) {
   puts("XILIANOS UI LAUNCHER NAVIGATION PASS");
 }
 
+static void pinned_apps(void) {
+  const char *paths[] = {"/ram/bin/Files","/ram/bin/id","/ram/bin/ID",
+                         "/ram/bin/z-id","/ram/bin/id-z","/ram/bin/1234567890123456789012"};
+  for (unsigned i = 0; i < 6; ++i) program(paths[i]);
+  key("ui apps");
+  ignored("ui pin Files");
+  ignored("ui  pin");
+  key("ui find Files");
+  key("ui next");
+  key("ui pin");
+  // A built-in and a program of the same name have different identities.
+  wide_text(187,26,3,10,1,"1/8");
+  assert(color_at(wide_frame,191,69) == 1 && color_at(wide_frame,191,87) == 10);
+  key("ui find");
+  key("ui open");
+  wide_text(47,61,9+UI_APP_NAME,11,1,paths[0]);
+  ignored("ui pin");
+  key("ui back");
+  key("ui pin");  // Unpin and follow this executable back to page three.
+  key("ui open");
+  wide_text(47,61,9+UI_APP_NAME,11,1,paths[0]);
+  key("ui back");
+
+  key("ui find iD");
+  key("ui next");
+  key("ui pin");
+  wide_text(57,66,UI_APP_NAME,14,1,"ID");
+  wide_text(57,84,UI_APP_NAME,15,3,"id");
+  assert(color_at(wide_frame,191,69) == 1 && color_at(wide_frame,191,87) == 10);
+  key("ui last");
+  key("ui pin");
+  wide_text(57,120,UI_APP_NAME,15,3,"z-id");  // Still a substring, not an exact match.
+  key("ui find missing");
+  ignored("ui pin");
+  key("ui find");  // Hidden pins survive filtering, in original discovery order.
+  wide_text(57,66,UI_APP_NAME,15,3,"z-id");
+  wide_text(57,84,UI_APP_NAME,14,1,"id");
+  wide_text(187,26,3,10,1,"2/8");
+  assert(!fs_remove(paths[3],0));
+  key("ui pin");  // A vanished target cannot toggle its successor.
+  wide_text(57,66,UI_APP_NAME,15,3,"id");
+  wide_text(187,26,3,10,1,"1/8");
+  int fd = fs_open(paths[1],XOS_O_RDWR);
+  assert(fd >= 3);
+  ram_set_mode(fs_file(fd),0644);
+  assert(!fs_close(fd));
+  key("ui refresh");
+  wide_text(57,66,UI_APP_NAME,15,3,"Files");
+  assert(color_at(wide_frame,191,69) == 3);
+  fd = fs_open(paths[1],XOS_O_RDWR);
+  assert(fd >= 3);
+  ram_set_mode(fs_file(fd),0755);
+  assert(!fs_close(fd));
+  program(paths[3]);
+  key("ui refresh");
+  wide_text(57,66,UI_APP_NAME,15,3,"Files");  // No resurrected favorites.
+
+  for (unsigned i = 0; i < 8; ++i) {
+    key("ui pin");
+    if (i == 3) {
+      wide_text(57,120,UI_APP_NAME,15,3,"1234567890123456789012");
+      assert(color_at(wide_frame,191,123) == 10);
+    }
+    key("ui next");
+  }
+  ignored("ui pin");  // The ninth item cannot displace a favorite.
+  wide_text(187,26,3,10,1,"8/8");
+  for (unsigned i = 0; i < 8; ++i) {
+    key("ui first");
+    assert(color_at(wide_frame,191,69) == 10);
+    key("ui pin");
+  }
+  key("ui back");
+  assert(!launches);
+  for (unsigned i = 0; i < 6; ++i) assert(!fs_remove(paths[i],0));
+  puts("XILIANOS UI LAUNCHER FAVORITES PASS");
+}
+
 static void launch_test_app(void) {
   key("ui apps");
   key("ui find test-app");
@@ -685,6 +764,7 @@ static void applications(void) {
   static uint8_t previous[sizeof wide_frame], review[sizeof wide_frame];
   assert(!fs_mkdir("/ram/bin"));
   ranked_apps();
+  pinned_apps();
   program("/ram/bin/test-app");
   program("/ram/bin/unsafe name");
   program("/ram/bin/12345678901234567890123");
@@ -693,6 +773,7 @@ static void applications(void) {
   key("ui row 1");
   key("ui snap left");
   memcpy(previous,wide_frame,sizeof previous);
+  ignored("ui pin");
   ignore_app_jumps();
   key("ui apps");
   key("ui prev");
@@ -732,6 +813,7 @@ static void applications(void) {
   key("ui launch");
   assert(launches == 1 && ui_active());
   output_row(0,"Loader rejected image");
+  ignored("ui pin");
   ignore_app_jumps();
   output_row(1,"");
   ignored("ui launch");
