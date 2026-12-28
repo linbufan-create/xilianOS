@@ -6,8 +6,8 @@ param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
       [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
       [switch]$ByName, [switch]$Multi, [switch]$GroupRemove, [switch]$AsDeps, [switch]$SysUpgrade,
       [switch]$Database, [switch]$LegacyRename, [switch]$Recursive, [switch]$AutoDeps)
-if ($AutoDeps -and ($ByName -or $SysUpgrade -or $Upgrade -or $AsDeps)) {
-  throw 'Use -AutoDeps on its own.'
+if ($AutoDeps -and ($SysUpgrade -or $Upgrade -or $AsDeps)) {
+  throw 'Use -AutoDeps on its own or with -ByName.'
 }
 if ($AutoDeps) { $Upgrade = $true }
 if ($Recursive -and !$GroupRemove) { throw 'Use -Recursive with -Sync -Multi -GroupRemove.' }
@@ -486,10 +486,11 @@ function Test-XosAutoDeps {
   $repo = "$base/repo"
   $names = @('base.pkg.tar', 'old.pkg.tar.gz', 'app.pkg.tar.gz', 'data.pkg.tar.gz', 'news.pkg.tar.gz')
   $ready = $copied = $first = 0
-  $folder = $installed = $updated = $false
+  $folder = $installed = $updated = $dataUpdated = $false
   $refused = "error: motd-data requires motd-news=1.0-1`r`n" +
              "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1"
-  $commit = "-Su --noconfirm -r $base"
+  $preview = if ($ByName) { "-Sp -r $base motd-data" } else { "-Sup -r $base" }
+  $commit = if ($ByName) { "-S --noconfirm -r $base motd-data" } else { "-Su --noconfirm -r $base" }
   try {
     foreach ($fixture in $fixtures) {
       Test-XosGuest $fixture "init $($ids[$ready])" "Archive ready`r`nExit 0"
@@ -508,7 +509,7 @@ function Test-XosAutoDeps {
           ++$first
         }
       } elseif ($copied -eq 4) {
-        Test-XosGuest $pm "-Sup -r $base" $refused
+        Test-XosGuest $pm $preview $refused
         Test-XosGuest $pm $commit $refused
         Test-XosShell "ls $base/db/db.lck" @('Not found')
         Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
@@ -518,14 +519,31 @@ function Test-XosAutoDeps {
     Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.2-1`r`nmotd-data 1.10-1 -> 1.12-1`r`nExit 0"
     Test-XosShell "write $base/db/db.lck held" @('OK')
     try {
-      Test-XosGuest $pm "-Supr$base --print-format=%n-%v" (
-        "motd-news-1.0-1`r`nmotd-data-1.12-1`r`nmotd-1.2-1`r`nExit 0")
+      if ($ByName) {
+        Test-XosGuest $pm "-Spr$base --print-format=%n-%v motd-data" (
+          "motd-news-1.0-1`r`nmotd-data-1.12-1`r`nExit 0")
+        Test-XosGuest $pm "-Sp -r $base motd" ("error: motd requires motd-data=1.12-1`r`n" +
+          "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1")
+      } else {
+        Test-XosGuest $pm "-Supr$base --print-format=%n-%v" (
+          "motd-news-1.0-1`r`nmotd-data-1.12-1`r`nmotd-1.2-1`r`nExit 0")
+      }
       Test-XosShell "cat $base/db/db.lck" @('held')
     } finally {
       Test-XosShell "rm $base/db/db.lck" @('OK')
     }
     Test-XosShell "ls $base/bin/news.txt" @('Not found')
-    Test-XosGuest $pm $commit "installed motd-news 1.0-1`r`nupgraded motd-data 1.12-1`r`nupgraded motd 1.2-1`r`nExit 0"
+    if ($ByName) {
+      Test-XosGuest $pm $commit "installed motd-news 1.0-1`r`nupgraded motd-data 1.12-1`r`nExit 0"
+      $dataUpdated = $true
+      Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
+      Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.2-1`r`nExit 0"
+      Test-XosGuest $pm "-Qdq -r $base" "motd-data`r`nmotd-news`r`nExit 0"
+      Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
+      Test-XosGuest $pm "-S --noconfirm -r $base motd" "upgraded motd 1.2-1`r`nExit 0"
+    } else {
+      Test-XosGuest $pm $commit "installed motd-news 1.0-1`r`nupgraded motd-data 1.12-1`r`nupgraded motd 1.2-1`r`nExit 0"
+    }
     $updated = $true
     Test-XosGuest $pm "-Qd -r $base" "motd-data 1.12-1`r`nmotd-news 1.0-1`r`nExit 0"
     Test-XosGuest $pm "-Qdt -r $base" 'Exit 1'
@@ -541,8 +559,9 @@ function Test-XosAutoDeps {
     Test-XosShell "linux $base/bin/motd -n" @('News supplied by motd-news 1.0-1.', 'Exit 0')
   } finally {
     if ($installed) {
-      $removed = if ($updated) {
-        "removed motd 1.2-1`r`nremoved motd-data 1.12-1`r`nremoved motd-news 1.0-1`r`nExit 0"
+      $removed = if ($updated -or $dataUpdated) {
+        $version = if ($updated) { '1.2-1' } else { '1.0-1' }
+        "removed motd $version`r`nremoved motd-data 1.12-1`r`nremoved motd-news 1.0-1`r`nExit 0"
       } else {
         "removed motd 1.0-1`r`nremoved motd-data 1.10-1`r`nExit 0"
       }
@@ -834,6 +853,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
   elseif ($GroupRemove) { Write-Output 'XILIANOS LIVE PACMAN MULTI-REMOVE PASS' }
   elseif ($Multi) { Write-Output 'XILIANOS LIVE PACMAN MULTI-TARGET SYNC PASS' }
   elseif ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
+  elseif ($AutoDeps -and $ByName) { Write-Output 'XILIANOS LIVE PACMAN NAMED DEPENDENCIES PASS' }
   elseif ($AutoDeps) { Write-Output 'XILIANOS LIVE PACMAN AUTO DEPENDENCIES PASS' }
   elseif ($SysUpgrade) { Write-Output 'XILIANOS LIVE PACMAN SYSUPGRADE PASS' }
   elseif ($ByName) { Write-Output 'XILIANOS LIVE PACMAN NAMED UPGRADE PASS' }

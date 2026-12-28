@@ -93,7 +93,7 @@ def save_previews(switcher, files, split, apps, review, output, ranked, favorite
                         ("Clear recent", "launcher-recent-clear.png", clear)], hardware)
 
 
-def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus):
+def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus, focus):
     # Replay the checked i386 responses and the packed frame read at each
     # prompt. No synthetic panel bytes or hard-coded window positions.
     from base64 import b64encode
@@ -117,19 +117,19 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
             data = b64encode(frames[index][0]).decode("ascii")
             viewer.draw(f"W {data} {cases[index-1][1]}")
 
-        def check_task_chord(index, digit, expected):
+        def check_task_chord(index, symbol, expected, state=4):
             draw(index)
-            event = SimpleNamespace(keysym=digit, state=4)
+            event = SimpleNamespace(keysym=symbol, state=state)
             output = StringIO()
             with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
                 viewer.key(event)
                 if not viewer.busy:
-                    raise AssertionError(f"No Ctrl+{digit} at prompt {index}")
+                    raise AssertionError(f"No shortcut for {symbol} at prompt {index}")
                 draw(index + 1)
-                viewer.key(SimpleNamespace(keysym=digit, state=0))
+                viewer.key(SimpleNamespace(keysym=symbol, state=0))
                 viewer.key_release(event)
             if output.getvalue() != expected + "\n" or viewer.busy or not viewer.view:
-                raise AssertionError((index, digit, expected, output.getvalue()))
+                raise AssertionError((index, symbol, expected, output.getvalue()))
 
         # Replay only transitions exercised by the i386 launcher. A held
         # Space must never become Open when the Apps frame arrives.
@@ -481,12 +481,18 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
                     if viewer.busy or not viewer.view:
                         raise AssertionError(f"Task selection did not resume at prompt {index+1}")
 
+        # Focus the visible peer from metadata + pixels in each actual
+        # split frame, including both directions on the two-page preview.
+        for index, side in focus:
+            check_task_chord(index, side, tasks[cases[index][0]], 0x20000)
+
         # Verify the active/hidden task stripe against actual kernel pixels.
         # A double-click after the reply must not undo the first click.
         for index, x in clicks:
             if cases[index][0] != "ui desktop":
                 raise AssertionError(f"Expected a desktop toggle after prompt {index}")
             check_task_chord(index, {50: "1", 108: "2", 166: "3"}[x], "F4")
+            check_task_chord(index, "d", "F4")
             draw(index)
             unit = viewer.picture.width() // 320
             event = SimpleNamespace(x=x*unit, y=160*unit)
@@ -512,6 +518,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
     print(f"XILIANOS I386 ALT DRAG REPLAY PASS ({len(drags)} transitions)")
     print(f"XILIANOS I386 PLACEMENT REPLAY PASS ({len(transitions)} transitions)")
     print(f"XILIANOS I386 TASK WHEEL REPLAY PASS ({len(scrolls)} transitions)")
+    print(f"XILIANOS I386 WORKSPACE REPLAY PASS ({len(clicks)} toggles, {len(focus)} focus changes)")
     print(f"XILIANOS I386 TASK CLICK REPLAY PASS ({len(clicks)} transitions)")
     print(f"XILIANOS I386 TASK SHORTCUT REPLAY PASS ({len(scrolls)+len(clicks)} transitions)")
 
@@ -1060,6 +1067,9 @@ def test(kernel, hardware=None):
             (floating, 1, "Tile left"), (inactive, 1, "Tile left"),
             (swapped, 2, "Tile right"), (refocus, 0, "Maximize"),
             (tile_restore-1, 0, "Restore"), (normal-1, 2, "Untile"), (again, 1, "Untile"),
+        ], [
+            (left-1, "Left"), (split, "Right"), (refocus-1, "Left"),
+            (last, "Right"), (resumed_page-1, "Left"), (pair-1, "Left"),
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], frames[ranked][0],

@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Offline CLI regression. Build ABI.ELF and LARGE.ELF as in docs/uart_elf.md."""
+
+import os
+from pathlib import Path
+from struct import pack_into
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "build"
+
+
+def fixture(size=88, *, end=0x100058, osabi=0, ph_type=1, entry=0x100054, offset=0):
+    # One executable PT_LOAD, four file-backed bytes and optional BSS.
+    data = bytearray(size)
+    data[:8] = b"\x7fELF\x01\x01\x01" + bytes([osabi])
+    pack_into("<HHIIIIIHHHHHH", data, 16, 2, 3, 1, entry, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+    start = 0x100000 + offset
+    pack_into("<IIIIIIII", data, 52, ph_type, offset, start, 0, 88 - offset, end - start, 5, 4096)
+    data[84:88] = b"\xf4\r\n\x1a"  # Catch Windows text-mode reads.
+    return data
+
+
+def check(directory, status, cases):
+    result = subprocess.run([sys.executable, "-B", ROOT / "scripts/check_elf.py",
+                             *[name for name, _, _ in cases]], cwd=directory,
+                            capture_output=True, text=True, timeout=90)
+    lines = result.stdout.splitlines()
+    if result.returncode != status or len(lines) != 1 + len(cases):
+        raise AssertionError((result.returncode, result.stdout, result.stderr))
+    if "Layout only" not in lines[0] or "instruction or syscall" not in lines[0]:
+        raise AssertionError(lines[0])
+    for (name, expected, reason), line in zip(cases, lines[1:]):
+        if not line.startswith(f"{expected} {ascii(name)} ") or reason not in line:
+            raise AssertionError((name, expected, reason, line))
+        if expected == "OK" and any(field not in line for field in
+                                    ["entry=0x", "end=0x", "phdr=0x", "phnum=", "esp=0x"]):
+            raise AssertionError(line)
+
+
+def test(directory):
+    abi = (BUILD / "ABI.ELF").read_bytes()
+    large = (BUILD / "LARGE.ELF").read_bytes()
+    if not (52 <= len(abi) <= 0x20000 < len(large) <= 0x300000):
+        raise AssertionError("Build both UART probes before running the offline test")
+    files = {
+        "ABI test & probe.elf": abi,
+        "LARGE.ELF": large,
+        "linux.elf": fixture(osabi=3),
+        "low.elf": fixture(0x20000, end=0x780000),
+        "fits.elf": fixture(0x20001, end=0x75fff0),
+        "overlap.elf": fixture(0x20001, end=0x75fff1),
+        "maximum.elf": fixture(0x300000, end=0x480000),
+        "oversize.elf": fixture(0x300001),
+        "short.elf": bytes(51),
+        "bad.elf": bytes(52),
+        "osabi.elf": fixture(osabi=9),
+        "tls.elf": fixture(ph_type=7),
+        "interp.elf": fixture(ph_type=3),
+        "entry.elf": fixture(end=0x100060, entry=0x100058),
+        "unmapped.elf": fixture(offset=84),
+    }
+    for name, data in files.items():
+        (directory / name).write_bytes(data)
+    stage = (0x780000 - len(large)) & ~15
+    check(directory, 0, [
+        ("ABI test & probe.elf", "OK", "stage=0x00040000 ceiling=0x00780000"),
+        ("LARGE.ELF", "OK", f"stage={stage:#010x} ceiling={stage:#010x}"),
+        ("linux.elf", "OK", "entry=0x00100054 end=0x00100058 phdr=0x00100034 phnum=1"),
+        ("low.elf", "OK", "end=0x00780000"),
+        ("fits.elf", "OK", "stage=0x0075fff0 ceiling=0x0075fff0"),
+        ("maximum.elf", "OK", "stage=0x00480000 ceiling=0x00480000"),
+    ])
+    cases = [
+        ("overlap.elf", "REJECT", "ceiling=0x0075fff0 Invalid ELF memory range"),
+        ("oversize.elf", "REJECT", "Invalid ELF size"),
+        ("short.elf", "REJECT", "Invalid ELF size"),
+        ("bad.elf", "REJECT", "Expected a little-endian i386 ELF32 executable"),
+        ("osabi.elf", "REJECT", "Unsupported ELF OSABI"),
+        ("tls.elf", "REJECT", "Dynamic linking and TLS are unsupported"),
+        ("interp.elf", "REJECT", "Dynamic linking and TLS are unsupported"),
+        ("entry.elf", "REJECT", "Invalid ELF entry"),
+        ("unmapped.elf", "REJECT", "Linux requires mapped ELF program headers"),
+        (".", "REJECT", "Expected a regular file"),
+        ("missing.elf", "REJECT", "missing.elf"),
+    ]
+    if os.name == "nt":
+        cases.append(("NUL", "REJECT", "device path"))
+    cases.append(("linux.elf", "OK", "size=88"))
+    check(directory, 1, cases)
+    if {path.name: path.read_bytes() for path in directory.iterdir()} != files:
+        raise AssertionError("Input files changed")
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory(dir=BUILD, prefix="test_check_elf_") as work:
+        test(Path(work))
+    print("XILIANOS ELF PREFLIGHT PASS")

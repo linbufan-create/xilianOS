@@ -8,10 +8,41 @@ privileges as the kernel, including access to memory, devices and files.
 Use only binaries you trust. The script expects a terminating guest with
 text output and no stdin prompts.
 
+## Offline layout check
+
+Build the two probes or substitute your own files. Python 3 and host GCC
+are sufficient to check existing files. No board or open serial port is needed.
+
 ```powershell
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi
-pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/ABI.ELF -Arguments 'alpha "two words"'
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_large.s -Output build/LARGE.ELF
+python -B scripts/check_elf.py build/ABI.ELF build/LARGE.ELF
+```
+
+The [checker](../scripts/check_elf.py) compiles a temporary
+[helper](../scripts/check_elf.c) under `build/` once per invocation. Each file
+is opened read-only and staged in host memory using the kernel's
+`elf32_stage`. It applies the sender's OSABI restriction (System V or Linux),
+calls `elf32_prepare` with mapped program headers required, and constructs
+the Linux initial stack with only `:uart` in `argv`. The helper never jumps
+to the entry point.
+
+Compare `end` (exclusive, including BSS) with `ceiling` (the first unavailable
+address). For a large image, even extra bytes outside loadable segments
+lower the staging address and can cause a rejection. Each file gets an
+`OK` line with entry, program table and stack information or a `REJECT` line
+with a reason. The command checks all inputs and exits with 0 for all
+accepted, 1 for any rejection, or 2 for a usage or setup error.
+**Layout only.** This check cannot establish instruction or syscall
+compatibility, guest safety, or successful execution on a particular board.
+
+## Run trusted probes on the board
+
+Use the port connected to the idle shell. These commands transfer and
+execute the binaries.
+
+```powershell
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/ABI.ELF -Arguments 'alpha "two words"'
 pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/LARGE.ELF
 ```
 
@@ -55,6 +86,7 @@ and the existing Unicorn environment. For the live comparison use WSL
 Ubuntu with i386 support and an idle board already running that kernel.
 
 ```powershell
+python -B tests/check_elf.py
 pwsh -NoProfile -File tests/elf32.ps1
 python -B tests/uart_elf.py
 pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart

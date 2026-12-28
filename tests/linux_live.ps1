@@ -16,8 +16,12 @@ param(
   [switch]$Umask,
   [switch]$LegacyUmask,
   [switch]$Chmod,
-  [switch]$LegacyChmod
+  [switch]$LegacyChmod,
+  [switch]$Positioned,
+  [switch]$LegacyPositioned
 )
+if ($LegacyPositioned -and !$Positioned) { throw 'Use -LegacyPositioned only with -Positioned.' }
+if ($Positioned -and !$Uart) { throw 'Use -Positioned with -Uart.' }
 if ($LegacyChmod -and !$Chmod) { throw 'Use -LegacyChmod only with -Chmod.' }
 if ($Chmod -and !$Uart) { throw 'Use -Chmod with -Uart.' }
 if ($LegacyUmask -and !$Umask) { throw 'Use -LegacyUmask only with -Umask.' }
@@ -69,13 +73,14 @@ function Test-XosTransfer([string]$File, [string]$Parameters, [string]$Expected)
   Write-Output $result
 }
 
-function Test-XosDirectoryProbe([ValidateSet('dirfd','fchdir','access','umask','chmod')][string]$Kind, [bool]$Legacy) {
+function Test-XosDirectoryProbe([ValidateSet('dirfd','fchdir','access','umask','chmod','positioned')][string]$Kind, [bool]$Legacy) {
   $source = switch ($Kind) {
     'dirfd'  { 'linux_at.c' }
     'fchdir' { 'linux_chdir.c' }
     'access' { 'linux_access.c' }
     'umask'  { 'linux_umask.c' }
     'chmod'  { 'linux_chmod.c' }
+    'positioned' { 'linux_positioned.c' }
   }
   $label = $Kind.ToUpperInvariant()
   # One fresh executable for both runtimes. A partial implementation
@@ -198,6 +203,7 @@ try {
     if ($Access) { Test-XosDirectoryProbe 'access' $LegacyAccess.IsPresent }
     if ($Umask) { Test-XosDirectoryProbe 'umask' $LegacyUmask.IsPresent }
     if ($Chmod) { Test-XosDirectoryProbe 'chmod' $LegacyChmod.IsPresent }
+    if ($Positioned) { Test-XosDirectoryProbe 'positioned' $LegacyPositioned.IsPresent }
     Test-XosTransfer $ElfPath '' "$ok`r`nExit 37"
     Write-Output 'XILIANOS LIVE UART ELF PASS'
   }

@@ -19,6 +19,10 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 [查找已安装的软件包](docs/pacman.md#searching-installed-packages)时，可以用 `pacman -Qs uname` 按描述找到 `machine`。移走原始安装包后仍可搜索。加 `-q` 只列包名。想查离线仓库里有哪些可安装的包，用 `pacman -Ss uname`。同一个数据库请始终使用新版客户端，旧版可能拒绝带有新描述字段的记录。
 
+可以在电脑上[用 Git 和 makepkg 构建软件包](docs/pacman.md#build-vercmp-with-git-and-makepkg)。运行 `python -B scripts/makepkg_vercmp.py`，由 [PKGBUILD](ports/makepkg/vercmp/PKGBUILD) 调用交叉编译工具，生成 Arch 的 `vercmp` 版本比较工具及板端适配包。用 `python -B scripts/check_elf.py build/makepkg_vercmp.elf` 可先[检查 ELF 布局与初始栈](docs/uart_elf.md#offline-layout-check)，不会运行程序。指令集与系统调用还需实测。
+
+在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
+
 [本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 64 KiB。支持检查已安装的直接依赖，暂不支持联网下载、签名验证或远程软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
 
 ```
@@ -77,7 +81,7 @@ pacman -R --noconfirm machine
 
 要[一次升级多个已安装包](docs/pacman.md#offline-system-upgrade)，将新归档放进 `/ram/repo`，每个包名只放一个版本。先用 `pacman -Sup` 预览，再用 `pacman -Su --noconfirm` 执行。这样，即使 `motd` 要求特定版本的 `motd-data`，也能在同一笔事务中升级两者。客户端按升级后的版本组合检查依赖，保留每个包原有的安装原因。升级引入的[新依赖](docs/pacman.md#new-dependencies-during-upgrades)会从同一离线仓库递归补齐。`-Qu` 只列出有新版的已安装包，`-Sup` 还能看到将要新装的依赖。
 
-[按包名升级](docs/pacman.md#upgrading-by-name)时，将新版归档放进离线仓库，每个包名只保留一个版本。先运行 `pacman -S --needed --noconfirm motd-data`，再运行 `pacman -S --needed --noconfirm motd`。每条命令只升级指定的包，遇到同版本直接跳过，拒绝降级。新版程序如果新增依赖，需要先单独安装。实板测试用 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName`。
+[按包名升级](docs/pacman.md#upgrading-by-name)时，将新版归档放进离线仓库，每个包名只保留一个版本。先运行 `pacman -S --needed --noconfirm motd-data`，再运行 `pacman -S --needed --noconfirm motd`。每条命令只升级指定的包，遇到同版本直接跳过，拒绝降级。用 `pacman -Sp motd-data` 预览将随它一起安装的新依赖。若需要替换另一个已安装的包，先单独升级那个包，或用 `-Sup` 预览整体升级。实板测试用 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -AutoDeps -ByName`。
 
 [从归档升级](docs/pacman.md#upgrading-a-local-package)使用 `pacman -U --noconfirm` 加同名高版本归档。客户端会先检查旧文件是否被修改、新版的依赖是否满足，以及升级会不会破坏依赖它的其他包。若写入失败，会尝试从内存恢复旧文件和数据库记录。运行 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade` 可在已准备好默认配置的空闲板卡上，用独立的临时目录验证两次升级。
 
@@ -95,7 +99,7 @@ pacman -R --noconfirm machine
 
 新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。拖动浮窗标题栏，或按住 **Alt** 用鼠标左键从浮窗内部拖动。靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
 
-在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。
+在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。在宽屏 USB 镜像中，用 **Alt+左方向键** 和 **Alt+右方向键** 聚焦对应的分屏窗口。按 **Ctrl+D** 显示桌面，再按一次恢复原布局。
 
 在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。应用列表出现后按 **Enter** 筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
 
@@ -350,6 +354,7 @@ linux /sd/ABI.ELF alpha "two words"
 |---|---|---|
 | 192 | mmap2 | 仅支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
 | 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
+| 180、181 | pread64、pwrite64 | 按指定的 64 位字节偏移读写，不移动共享文件位置 |
 | 145, 146 | readv, writev | 最多 1024 组 i386 地址与长度。跳过空缓冲区，遇到短传输停止，后续出错时返回已传输的字节数 |
 | 20, 64, 224 | getpid, getppid, gettid | 单任务，PID 和 TID 为 1，父进程号为 0 |
 | 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0 或 1 |
@@ -390,6 +395,8 @@ linux /sd/ABI.ELF alpha "two words"
 
 目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
 
+[定位读写](tests/linux_positioned.c)使用 ESI 和 EDI 分别传入偏移的低、高 32 位。读取位置超过文件末尾时返回 0，高位不会被截掉。负偏移返回 `EINVAL`。与 Linux 一样，在 RAMFS 上以 `O_APPEND` 打开文件时，`pwrite64` 会追加到末尾。两个调用都不会改变 `dup` 共享的位置。SD 挂载保持只读，控制台不支持定位读写。
+
 每次启动 Linux 程序，文件创建掩码都从 `0022` 开始。[`umask`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807) 返回旧掩码并保留新值的低 9 位。[i386 测试程序](tests/linux_umask.c)会检查默认掩码下请求 `0666` 得到 `0644` 文件，设置 `0027` 后请求 `0777` 得到 `0750` 目录。已存在的对象再次打开时权限不变。这些权限位用于单用户 VFS 的元数据和查询。
 
 [修改权限](tests/linux_chmod.c)时只保留低 9 位，`umask` 不参与。`fchmod` 操作的是已打开的对象，删除后用同名路径创建的新文件不受影响。原始 `fchmodat` 接受三个参数。SD 卷保持只读，RAMFS 挂载根目录、设备、标准流及由 XPM 标记为已安装的文件拒绝修改。添加执行位不会把文件登记到 XPM。
@@ -411,12 +418,14 @@ pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_umask.
 python -B tests/linux_umask.py build/XilianOS.bin build/UMASK.ELF
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chmod.c -Output build/CHMOD.ELF
 python -B tests/linux_chmod.py build/XilianOS.bin build/CHMOD.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_positioned.c -Output build/POSITION.ELF
+python -B tests/linux_positioned.py build/XilianOS.bin build/POSITION.ELF
 ```
 
-实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。五份新编译的 ELF 会分别在 WSL Ubuntu 的临时目录和实板的独立 RAMFS 目录内执行。只有验证旧内核时才加相应的参数。`-LegacyDirFd` 要求五个目录相对路径调用都返回 `ENOSYS`，`-LegacyFchdir` 要求 `fchdir` 返回 `ENOSYS`，`-LegacyAccess` 要求三个权限查询都返回 `ENOSYS`，`-LegacyUmask` 要求 `umask` 返回 `ENOSYS`，`-LegacyChmod` 要求三个权限修改调用都返回 `ENOSYS`。这些选项只验证旧内核拒绝调用的行为。
+实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。六份新编译的 ELF 会分别在 WSL Ubuntu 的临时目录和实板的独立 RAMFS 目录内执行。只有验证旧内核时才加相应的参数。`-LegacyDirFd` 要求五个目录相对路径调用都返回 `ENOSYS`，`-LegacyFchdir` 要求 `fchdir` 返回 `ENOSYS`，`-LegacyAccess` 要求三个权限查询都返回 `ENOSYS`，`-LegacyUmask` 要求 `umask` 返回 `ENOSYS`，`-LegacyChmod` 要求三个权限修改调用都返回 `ENOSYS`，`-LegacyPositioned` 要求 `pread64` 和 `pwrite64` 都返回 `ENOSYS`。这些选项只验证旧内核拒绝调用的行为。
 
 ```powershell
-pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access -Umask -Chmod
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access -Umask -Chmod -Positioned
 ```
 
 [改名测试](tests/linux_rename.c)直接调用 i386 系统调用，检查 inode、无效指针，以及目标文件被替换后旧描述符副本的读操作。构建当前内核后，用 Python Unicorn 运行[串口回放](tests/linux_rename.py)，同一个 ELF 会在模拟器内执行两次。在支持 i386 的 Linux 上，可以把新建的可写空目录作为唯一参数传给同一份 `RENAME.ELF`，对照运行结果。

@@ -20,6 +20,7 @@ def command(line, expected):
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("kernel", nargs="?", type=Path, default=IMAGE)
 parser.add_argument("--legacy", action="store_true", help="require the ENOSYS stat64 fallback")
+parser.add_argument("--named", action="store_true", help="upgrade motd-data separately before motd")
 args = parser.parse_args()
 kernel = args.kernel.read_bytes()
 bootstrap = image("pacman_bootstrap")
@@ -40,19 +41,25 @@ command("cp /ram/t48fe0002/a /ram/repo/app.pkg.tar.gz", "OK")
 command("cp /ram/t48fe0003/a /ram/repo/data.pkg.tar.gz", "OK")
 refused = ("error: motd-data requires motd-news=1.0-1\n"
            "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
-commit = "pacman -Su --noconfirm"
-command("pacman -Sup", refused)
+commit = "pacman -S --noconfirm motd-data" if args.named else "pacman -Su --noconfirm"
+command("pacman -Sp motd-data" if args.named else "pacman -Sup", refused)
 command(commit, refused)
 command("ls /ram/db/db.lck", "Not found")
 command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
 command("cp /ram/t48fe0004/a /ram/repo/news.pkg.tar.gz", "OK")
 command("pacman -Qu", "motd 1.0-1 -> 1.2-1\nmotd-data 1.10-1 -> 1.12-1\nExit 0")
 command("write /ram/db/db.lck held", "OK")
-command("pacman -Sup --print-format=%n-%v", "motd-news-1.0-1\nmotd-data-1.12-1\nmotd-1.2-1\nExit 0")
+if args.named:
+    command("pacman -Sp --print-format=%n-%v motd-data", "motd-news-1.0-1\nmotd-data-1.12-1\nExit 0")
+    # motd would require changing an installed provider, outside one named upgrade.
+    command("pacman -Sp motd", "error: motd requires motd-data=1.12-1\n"
+            "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
+else:
+    command("pacman -Sup --print-format=%n-%v", "motd-news-1.0-1\nmotd-data-1.12-1\nmotd-1.2-1\nExit 0")
 command("cat /ram/db/db.lck", "held")
 command("rm /ram/db/db.lck", "OK")
 command("ls /ram/bin/news.txt", "Not found")
-# Fail after the old consumer's removal and verify that its state is restored.
+# Hold the data record open. Only -Su removes the consumer before failing.
 command("cd /ram/db/local/motd-data-1.10-1", "OK")
 command(commit, "error: failed to commit transaction (could not remove database entry)\nExit 1")
 command("cd /ram", "OK")
@@ -63,13 +70,14 @@ command("ls /ram/db/local/motd-news-1.0-1", "Not found")
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 # 46 of 64 nodes are in use: root and bootstrap (9), five exclusive
 # fixtures (25), repository (4), original packages (8). Leave four free.
-# After locking and removing the original pair the client can create 11
-# nodes, just short of the last files record. This requires undoing both
-# a completed fresh install and a completed replacement, then restoring
-# the two original packages. Do not run a capacity test on the live board.
+# After locking and removing the target(s), the client can create 7
+# nodes for -S or 11 for -Su, one short of the last files record. Both
+# must undo the fresh install. Only -Su has a completed replacement too.
+# Do not run a capacity test on the live board.
 for i in range(14):
     command(f"mkdir /ram/fill{i}", "OK")
-command(commit, "error: could not open file /ram/db/local/motd-1.2-1/files: No space left on device\n"
+last = "motd-data-1.12-1" if args.named else "motd-1.2-1"
+command(commit, f"error: could not open file /ram/db/local/{last}/files: No space left on device\n"
                 "error: failed to commit transaction (could not update database)\nExit 1")
 for path in ("bin/news.txt", "db/db.lck", "db/local/motd-news-1.0-1",
              "db/local/motd-data-1.12-1", "db/local/motd-1.2-1"):
@@ -80,7 +88,15 @@ command("pacman -Qqkk", "Exit 0")
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 for i in range(14):
     command(f"rmdir /ram/fill{i}", "OK")
-command(commit, "installed motd-news 1.0-1\nupgraded motd-data 1.12-1\nupgraded motd 1.2-1\nExit 0")
+if args.named:
+    command(commit, "installed motd-news 1.0-1\nupgraded motd-data 1.12-1\nExit 0")
+    command("pacman -Qqkk", "Exit 0")
+    command("pacman -Qu", "motd 1.0-1 -> 1.2-1\nExit 0")
+    command("pacman -Qdq", "motd-data\nmotd-news\nExit 0")
+    command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
+    command("pacman -S --noconfirm motd", "upgraded motd 1.2-1\nExit 0")
+else:
+    command(commit, "installed motd-news 1.0-1\nupgraded motd-data 1.12-1\nupgraded motd 1.2-1\nExit 0")
 command("pacman -Qd", "motd-data 1.12-1\nmotd-news 1.0-1\nExit 0")
 command("pacman -Qdt", "Exit 1")
 command("pacman -Qe motd", "motd 1.2-1\nExit 0")
@@ -111,6 +127,6 @@ for i, (index, nr, path, mode) in enumerate(calls):
     if mode != 0 or fallback != args.legacy:
         raise AssertionError(f"Unexpected access mode {mode} or stat64 fallback {fallback}")
 if not checks:
-    raise AssertionError("No access syscall observed in pacman -Su")
+    raise AssertionError(f"No access syscall observed in {commit}")
 print("XILIANOS PACMAN ACCESS", "LEGACY" if args.legacy else "DIRECT", "PASS", checks)
-print("XILIANOS PACMAN AUTO DEPENDENCIES PASS")
+print("XILIANOS PACMAN NAMED DEPENDENCIES PASS" if args.named else "XILIANOS PACMAN AUTO DEPENDENCIES PASS")

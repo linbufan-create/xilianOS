@@ -490,6 +490,8 @@ class Viewer:
         self.cycle = None
         self.controls = set()
         self.held_shortcuts = set()
+        self.held_navigation = set()
+        self.navigation_release = None
         self.shortcut_release = None
         self.arrows = {}
         self.arrow_release = None
@@ -668,6 +670,9 @@ class Viewer:
     def key_release(self, event):
         symbol = SHIFTED_DIGITS.get(event.keysym, event.keysym)
         code = getattr(event, "keycode", symbol.lower())
+        if code in self.held_navigation:
+            self.held_navigation.remove(code)
+            self.navigation_release = (code, getattr(event, "time", 0))
         if code in self.held_shortcuts:
             self.held_shortcuts.remove(code)
             self.shortcut_release = (code, getattr(event, "time", 0))
@@ -707,6 +712,8 @@ class Viewer:
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
         recent = ctrl and symbol in ("r", "R")
+        desktop = ctrl and symbol in ("d", "D")
+        side = state & ALT and symbol in ("Left", "Right")
         move_pin = (ctrl and symbol in ("Up", "Down") and self.view
                     and self.view.page in ("Apps", "Confirm", "Forget", "Output"))
         # Reserve editing and activation keys through release, including
@@ -718,9 +725,13 @@ class Viewer:
         forget = self.view and self.view.page == "Forget"
         search_chord = symbol == "F2" and state & ALT
         menu_chord = symbol == "F3" and state & ALT
-        if (not repeat and not self.opening_search and not search_chord
+        if (not repeat and not self.opening_search and not search_chord and not desktop and not side
                 and not apps and not forget and not list_key and not self.window_menu and not menu_chord
                 and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent and not move_pin):
+            # A modifier added while a movement key repeats must not hide
+            # the desktop or focus the other pane. Keep plain repeats intact.
+            if symbol in ("d", "D", "Left", "Right"):
+                self.held_navigation.add(code)
             return False
         self.shortcut_release = None
         self.held_shortcuts.add(code)
@@ -744,6 +755,21 @@ class Viewer:
             if (not ctrl and not state & ALT and symbol not in ("Return", "KP_Enter")
                     and self.root.focus_displayof() is not None):
                 self.filter_key(event)
+            return True
+        if desktop or side:
+            # Require the same two-row task stripe as the panel toggle.
+            # Unlike SHOW, a rejected F4 falls back to reading ui status.
+            if (code in self.held_navigation or (stamp and self.navigation_release == (code, stamp))
+                    or self.toggle_slot is None or self.window_menu
+                    or self.closing or not self.inbox.empty() or self.root.focus_displayof() is None
+                    or state & 1 or (desktop and state & ALT) or (side and ctrl)):
+                return True
+            if desktop:
+                self.send("F4")
+            elif self.view.companion_key and symbol == ("Left" if self.view.x else "Right"):
+                # Never send F1 to an already focused Files window: that
+                # would reopen Storage instead of preserving the preview.
+                self.send(self.view.companion_key)
             return True
         if search_chord:
             # Consume rejected chords too. A held F2 must not open Notes
@@ -1304,6 +1330,8 @@ class Viewer:
                     hint = "Ctrl+Up/Down Reorder  Tab All"
                 if not self.view.recent:
                     self.recent_button.pack(side="left", padx=3)
+            elif self.toggle_slot is not None:
+                hint = hint.replace("  ", " ") + " Ctrl+Space Ctrl+D"
             else:
                 hint += "  Ctrl+Space Apps"
         self.hint.config(text=hint)
@@ -1314,7 +1342,10 @@ class Viewer:
                          "  /  Insert pin/unpin  /  Tab All/Favorites")
         elif self.launcher_keys:
             # Keep the toolbar within the one-times 960px viewport.
-            self.last = f"{status[3:]} / USB serial / Alt+F2 Search"
+            if self.toggle_slot is not None and self.view.companion_key:
+                self.last = f"{status[3:]} / Alt+F2 Search / Alt+Left/Right"
+            else:
+                self.last = f"{status[3:]} / USB serial / Alt+F2 Search"
         if self.view and self.view.can_place and not (self.view.maximized or self.view.tile):
             self.last += " / Alt+Drag"
         if self.view and self.view.can_place:

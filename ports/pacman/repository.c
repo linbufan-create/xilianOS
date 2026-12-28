@@ -169,15 +169,15 @@ int pm_repo_open_view(alpm_list_t **dbs) {
   return open_view(NULL, dbs);
 }
 
-// -Su borrows cached candidates. Named -S and -U instead give libalpm
-// ownership of their file packages. Never free a sync package twice.
+// Both upgrade paths borrow cached candidates. Fresh -S groups and
+// local -U instead give libalpm ownership of their file packages.
 static pmtrans_t *upgrading;
 
 int pm_repo_upgrading(const pmtrans_t *trans) {
   return trans && trans == upgrading;
 }
 
-// Reuse the fully validated cache for new requirements of -Su targets.
+// Reuse the fully validated cache for new requirements during upgrades.
 // This cannot register a different database or reopen an archive.
 alpm_list_t *pm_upgrade_cache(void) {
   if (!handle || !pm_repo_upgrading(handle->trans) || !handle->dbs_sync) return NULL;
@@ -189,10 +189,17 @@ void pm_repo_release_targets(pmtrans_t *trans) {
   else alpm_list_free_inner(trans->add, (alpm_list_fn_free)_alpm_pkg_free);
 }
 
-int pm_repo_begin_upgrade(pmtrans_t *trans, alpm_list_t **dbs) {
+static int borrow_upgrade_cache(pmtrans_t *trans, alpm_list_t **dbs) {
   if (!trans || trans->state != STATE_INITIALIZED || trans->add || trans->remove ||
       upgrading || open_view(trans, dbs)) return -1;
-  // Validate local metadata even if the version scan finds no candidates.
+  upgrading = trans;
+  return 0;
+}
+
+int pm_repo_begin_upgrade(pmtrans_t *trans, alpm_list_t **dbs) {
+  if (borrow_upgrade_cache(trans, dbs)) return -1;
+  // -Su validates local metadata even if the scan finds no candidates.
+  // Named replacements validate during prepare, with the usual error report.
   pmdb_t *db = alpm_option_get_localdb();
   alpm_list_t *local = alpm_db_get_pkgcache(db);
   if (pm_errno) return -1;
@@ -200,7 +207,6 @@ int pm_repo_begin_upgrade(pmtrans_t *trans, alpm_list_t **dbs) {
     struct pm_deps deps;
     if (pm_db_read_deps(db, local->data, &deps)) return -1;
   }
-  upgrading = trans;
   return 0;
 }
 
@@ -348,7 +354,15 @@ int pm_repo_add(alpm_list_t *targets, int needed) {
     return -1;
   }
   struct plan plan;
-  if (pm_repo_scan(&plan.repo) || start_plan(&plan)) return -1;
+  if (start_plan(&plan)) return -1;
+  if (!targets->next && _alpm_pkg_find(plan.local, targets->data)) {
+    // Seed the same graph as -Su with just this replacement. The common
+    // prepare step may add fresh providers but cannot update other names.
+    alpm_list_t *dbs;
+    if (borrow_upgrade_cache(handle->trans, &dbs)) return -1;
+    plan.repo = alpm_db_get_pkgcache(dbs->data);
+    if (pm_errno) return -1;
+  } else if (pm_repo_scan(&plan.repo)) return -1;
   pmpkg_t *installed[PM_REPO_LIMIT];
   unsigned count = 0;
   for (alpm_list_t *p = targets; p; p = p->next) {
@@ -404,7 +418,7 @@ int pm_repo_add(alpm_list_t *targets, int needed) {
   }
 
   // Defer the upstream --needed notices until all names and dependencies
-  // resolve. A single installed target follows exactly the -U preflight.
+  // resolve. alpm_add_pkg still enforces strictly newer replacements.
   for (unsigned i = 0; i < count; ++i) {
     pmpkg_t *target = installed[i];
     if (!alpm_add_pkg(target)) continue;

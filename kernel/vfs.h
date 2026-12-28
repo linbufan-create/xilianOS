@@ -54,5 +54,6 @@ int ram_installed(const char *path);
 int ram_executable(const char *path);
 void fat_probe(void);
 struct file *fs_file(unsigned fd);
+int fs_positioned(struct file *f, int write, void *buf, unsigned n, unsigned pos);
 int fs_next(unsigned fd, struct xos_dirent *ent, struct listing *extra);
 #endif

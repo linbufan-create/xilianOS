@@ -45,6 +45,8 @@ and accepts the shell commands below.
 | F1 | `ui files` | Resume Files from Notes or System, or show Storage |
 | F2 / F3 | `ui notes` / `ui system` | Switch directly to Notes or System |
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
+| Ctrl+D | HD USB mirror only | Show the desktop or restore the hidden layout |
+| Alt+Left / Right | HD USB mirror only | Focus the left or right window of a split pair |
 | F5 | `ui switch` | Open the wide task switcher or advance to the next card |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | HD USB mirror only | Select Files, Notes or System. Toggle the active task on a fixed panel |
 | Ctrl+Tab / Ctrl+Shift+Tab | HD USB mirror only | Hold Ctrl to preview tasks, release to switch, Esc to cancel |
@@ -125,6 +127,12 @@ landscape. The screen button turns mint and a short mint line marks the
 hidden app. Repeat the action, select that app, click **F4 Restore** in
 the top bar, or press Escape or Enter to restore the same window. Files
 keeps its selected row and preview page, even in a moved window.
+
+In the HD USB viewer, **Ctrl+D** hides the current window or both
+halves of a split pair. Release D and press Ctrl+D again to restore
+the same layout. This shortcut requires the active or hidden stripe
+on the panel. It leaves the task switcher, launcher, confirmation
+cards, program output and unfinished input alone.
 
 In the HD USB viewer, click the task button with the long mint underline
 to hide the active window. A split pair hides together. Click the same
@@ -469,6 +477,18 @@ Click the other half to give it focus, or use **F1** and **F2**. The
 first click on an inactive file list only focuses Files. Click a row
 again to open it.
 
+In the HD USB viewer, use **Alt+Left** to focus the left window or
+**Alt+Right** to focus the right one. For example, read a file on the
+left, press Alt+Right to work in Notes and Alt+Left to return to the
+same preview page. Pressing the direction of the active window does
+nothing. These keys require a visible pair and the active task stripe.
+They cannot move windows, change the selected row or open a file.
+
+Both these shortcuts and Ctrl+D wait for a fresh key press. A held key
+cannot repeat the action after a screen update. During a redraw, drag
+or task switch the viewer discards the shortcut. Use F1 or F2 to switch
+tasks if your host captures Alt+Arrow.
+
 ![Files and Notes side by side, rendered by the i386 kernel under Unicorn](display/snapped-windows.png)
 
 In the USB mirror, drag a floating title bar toward either side between
@@ -673,6 +693,10 @@ pair of scroll events before readback must send exactly one command.
 Nine more frame pairs exercise task button clicks on folders, previews,
 Notes, System and split windows. The replay checks the F4 command before
 readback and suppresses a second click after the new frame arrives.
+The same nine transitions check Ctrl+D, including the hide and restore
+of a split pair. Six more verify Alt+Left and Alt+Right against the
+guest's task keys on split windows, including a round trip from the
+second preview page to Notes and back.
 The launcher replay checks all four navigation keys against the i386
 guest. It covers an empty search, a six-item list and five ranked
 matches. A held key must not skip another page when the next frame arrives.

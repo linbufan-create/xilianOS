@@ -63,6 +63,89 @@ These images replay the board's text memory and wide drawing buffer through
 the Xilian-32 video RTL. The last lines of the shell image are the capture
 commands. These are digital checks, independent of a physical display.
 
+## Build vercmp with Git and makepkg
+
+The PC runs Git and [MSYS2 makepkg](https://www.msys2.org/wiki/Creating-Packages/).
+XilianOS runs the actual i386 pacman client, libalpm and installed program.
+This recipe builds the [upstream version comparator](#version-comparison-utility)
+from pacman 3.5.4. It accepts no external PKGBUILD and does not resolve
+[AUR packages](https://wiki.archlinux.org/title/Arch_User_Repository).
+
+Use a trusted Git checkout on Windows with the normal XilianOS build
+tools, host GCC and MSYS2 makepkg. The [build script](../scripts/makepkg_vercmp.py)
+defaults to `C:/msys64`. Use `--msys PATH` for another installation.
+The first build uses the verified pacman source cache or downloads the
+pinned release. For an offline build supply `--archive PATH` to the same
+tarball. No system packages are installed or upgraded.
+
+```powershell
+python -B scripts/makepkg_vercmp.py
+python -B tests/makepkg_i386.py --check-only
+```
+
+1. Git exports the committed XilianOS port, C library and compiler scripts
+   at HEAD. The builder checks the exported files against the checkout.
+   Commit changes to those inputs before rebuilding this package.
+2. [PKGBUILD](../ports/makepkg/vercmp/PKGBUILD) checks the two source
+   archives and invokes [build_vercmp.ps1](../scripts/build_vercmp.ps1)
+   in its private build tree. The [configuration](../ports/makepkg/vercmp/makepkg.conf)
+   sets the i386 target for this one job. No Windows native executable
+   is shipped as a Linux program.
+3. The build keeps the original MSYS2 archive in the printed private
+   directory under `build/`. It can contain host build information.
+   Only the reviewed `bin/vercmp` payload and board metadata are repacked
+   in ustar format. The adapter rejects unexpected members, changed bytes,
+   dependencies and conflicting metadata. It restores the recipe's `0755`
+   mode after verifying the bytes, since MSYS2 may store the ELF as `0644`.
+4. The [layout checker](uart_elf.md#offline-layout-check) tests the
+   current loader and entry stack without executing the guest. The
+   build publishes `build/makepkg_vercmp.elf`, `build/vercmp-3.5.4-1-i386.pkg.tar`
+   and `build/pm_vercmp.elf`. The last is a UART transport containing the
+   board archive. It also supports byte comparison after installation.
+
+### Install in the current session
+
+With the current pacman already staged and no file at `/ram/local.pkg.tar`,
+close the terminal and send the package. The transfer refuses to overwrite
+an existing file.
+
+```powershell
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_vercmp.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+In the board shell run the following commands. The comparison prints `-1`.
+
+```text
+pacman -Qpil /ram/local.pkg.tar
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Qkk vercmp
+linux /ram/bin/vercmp 1.9-1 1.10-1
+```
+
+The installed program stays in RAMFS until removal or restart.
+`pacman -R --noconfirm vercmp` removes it and its records. The input
+archive stays in place.
+
+### Check without changing the installed package set
+
+After building the package and the full kernel, run the following tests.
+The emulated test needs Unicorn. The live test expects an idle board
+with a staged client and an available serial port.
+
+```powershell
+pwsh -NoProfile -File scripts/stage_pacman.ps1 -BuildOnly
+python -B tests/makepkg_adapter.py
+python -B tests/makepkg_i386.py build/XilianOS.bin
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4
+```
+
+The board test runs the freshly built client via UART against a new,
+private RAMFS root. It checks the installed file list and fingerprint,
+compares the complete program against the archive, executes three version
+comparisons from the installed path, then removes the test package and
+its private directory. The resident executable and database stay in place.
+
 ## Local transactions
 
 With the current client staged, close the terminal, then build and transfer
@@ -655,11 +738,30 @@ nothing and exits with 1. The upgraded application reads `news.txt`
 from the data package. The client looks up the name in the validated
 directory, so the archive filename can differ from the package name.
 
-A named `-S` upgrade needs all its new dependencies installed in advance.
-Each upgrade holds its own lock and commits only the named change.
-If you stop between these commands, the old application can still read
-the upgraded data. For a fresh installation `-S` can also install new
-dependencies. Neither operation replaces an installed provider implicitly.
+A named upgrade replaces at most one installed package. It can install
+new dependencies recursively under the same lock. If a requirement would
+force another installed package to change version, `-Sp` and `-S` reject
+the plan. Upgrade the provider separately if that leaves the old consumer
+working. Use [`-Su`](#offline-system-upgrade) for interdependent updates.
+An archive supplied to `-U` never pulls packages from the repository.
+
+For example, use the original pair with the three [split
+archives](#new-dependencies-during-upgrades) in the repository. Preview
+and apply only the data update.
+
+```text
+pacman -Sp --print-format=%n-%v motd-data
+pacman -S --noconfirm motd-data
+pacman -Qu
+pacman -Qdq
+pacman -Qqkk
+```
+
+The preview lists `motd-news-1.0-1` before `motd-data-1.12-1`. Both
+are dependencies after the update and `-Qu` still lists `motd`. The
+old application remains installed until you request it separately.
+Use `pacman -S --noconfirm motd` to update it, then run
+`linux /ram/bin/motd -n` to read the newly installed news file.
 
 When you repeat a command with `--needed` and the versions match,
 libalpm warns that it is skipping the package and
@@ -1190,8 +1292,11 @@ keeps libalpm's version comparison and `PM_TRANS_FLAG_NEEDED` branch
 from `add.c`. The [frontend](../ports/pacman/frontend_port.py) uses the
 upstream option parser and the empty transaction exit in `sync.c`.
 A comparison error fails the transaction before it can be treated as
-an equal version. Upgrades by name and path share the same preflight,
-snapshot, commit and rollback code.
+an equal version. Named replacements borrow candidates from the same
+kind of sync cache as `-Su`. Only the requested replacement seeds the
+graph. Both paths use the same dependency, snapshot and rollback code.
+Reason overrides apply to the incoming records, leaving the snapshots
+intact. Explicit archive upgrades keep the separate `-U` path.
 
 For `-Su` the [libalpm source selection](../ports/pacman/alpm_port.py)
 keeps the same-name branch of `alpm_sync_sysupgrade` in upstream `sync.c`.
@@ -1458,12 +1563,17 @@ On a running board use
 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -AutoDeps`.
 This uses a private root without filling RAMFS. It checks the missing
 dependency first, then supplies it and verifies the plan, owner, all
-three payloads, application output and recursive removal.
+three payloads, application output and recursive removal. Add `-ByName`
+to `-AutoDeps` to upgrade in two separate transactions. The test verifies
+the old executable and pending update between transactions. For the
+emulated counterpart use `python -B tests/pacman_autodeps.py --named`.
+It also forces a late failure while writing the data package record,
+then checks the original state and retries.
 
 The [named upgrade tests](../tests/pacman_named_upgrade_wsl.py) check
 changed file sets, version skips, held locks, malformed repositories,
-dependency constraints and recovery from a short write under a Linux
-file size limit.
+transitive dependencies, reverse version constraints, conflicting paths
+and recovery from short writes under a Linux file size limit.
 The pending update list must survive this rollback. The [filter tests](../tests/pacman_updates_wsl.py)
 cover locked databases, version and release ordering, dependency cycles,
 empty and damaged repositories, the eight-archive limit and output failures.

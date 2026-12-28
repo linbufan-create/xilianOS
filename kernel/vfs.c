@@ -101,8 +101,7 @@ int fs_lseek(unsigned fd, int offset, unsigned whence) {
   return (int)next;
 }
 
-int fs_read(unsigned fd, void *buf, unsigned n) {
-  struct file *f = fs_file(fd);
+static int read_file(struct file *f, void *buf, unsigned n) {
   if (!f || (f->flags & 3) == XOS_O_WRONLY) return -9;
   if (f->flags == XOS_O_DIRECTORY) return -21;
   unsigned size = f->ops->size(f);
@@ -114,8 +113,7 @@ int fs_read(unsigned fd, void *buf, unsigned n) {
   return rc;
 }
 
-int fs_write(unsigned fd, const void *buf, unsigned n) {
-  struct file *f = fs_file(fd);
+static int write_file(struct file *f, const void *buf, unsigned n) {
   if (!f || !(f->flags & 3) || !f->ops->write) return -9;
   if (!n) return 0;
   unsigned old = f->pos;
@@ -124,6 +122,26 @@ int fs_write(unsigned fd, const void *buf, unsigned n) {
   if (rc > 0 && (f->ops != &dev_ops || dev_identity(NULL, f) != DEV_CONSOLE))
     f->pos += rc;
   else f->pos = old;
+  return rc;
+}
+
+int fs_read(unsigned fd, void *buf, unsigned n) {
+  return read_file(fs_file(fd), buf, n);
+}
+
+int fs_write(unsigned fd, const void *buf, unsigned n) {
+  return write_file(fs_file(fd), buf, n);
+}
+
+// Position is private to this call, even while the backend is running.
+// Keep the original object and any cumulative sector-read budget. FatFs
+// already repositions its FIL on the next read when the offsets differ.
+int fs_positioned(struct file *f, int write, void *buf, unsigned n, unsigned pos) {
+  struct file at;
+  memcpy(&at, f, sizeof at);
+  at.pos = pos;
+  int rc = write ? write_file(&at, buf, n) : read_file(&at, buf, n);
+  f->budget = at.budget;
   return rc;
 }
 

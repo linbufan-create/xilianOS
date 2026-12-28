@@ -162,7 +162,9 @@ class SystemUpgrade(unittest.TestCase):
         plugin = self.bundle("plugin", "codec", version="1.10-2", gzip=True, stem="z")
         codec = self.bundle("codec", "core>=2", stem="a")
         self.query("-Quq", output="reader\nwriter\n")
-        self.install("reader", reject=True)  # Named upgrades still take one target.
+        # A named upgrade includes new dependencies, not the other upgrade.
+        self.plan("-Sp", "reader", output=f"{codec}\n{plugin}\n{reader}\n")
+        self.install("reader", "writer", reject=True)
         self.lock.write_bytes(b"held")
         self.plan("-Sup", output=f"{codec}\n{plugin}\n{reader}\n{writer}\n")
         self.plan("--sync", "--sysupgrade", "--print", "--print-format=%r/%n-%v",

@@ -365,6 +365,26 @@ static void advance(struct description *o) {
   if (++o->cookie > o->high_water) o->high_water = o->cookie;
 }
 
+// Linux v6.12 fs/read_write.c, ksys_pread64 and ksys_pwrite64.
+// A NULL buffer here denotes a failed guest range check, except at size 0.
+int linux_positioned(unsigned fd, int write, void *buf, unsigned n, unsigned lo, unsigned hi) {
+  if (hi > INT32_MAX) return -22;
+  int raw = linux_resolve(fd);
+  if (raw < 0) return raw;
+  if (raw < 3) return -29;
+  struct file *f = fs_file(raw);
+  if (!f) return -9;
+  if (f->ops == &dev_ops && dev_identity(NULL, f) == DEV_CONSOLE) return -29;
+  if (write ? !(f->flags & 3) : (f->flags & 3) == XOS_O_WRONLY) return -9;
+  if (f->flags == XOS_O_DIRECTORY) return -21;
+  if (n && !buf) return -14;
+  if (hi == INT32_MAX && n > UINT32_MAX - lo) return -22;
+  // No backend can hold more than UINT32_MAX bytes. Saturate, never wrap:
+  // reads past EOF return 0, large writes fail for space, and Linux
+  // O_APPEND still selects EOF inside write_file even for pwrite64.
+  return fs_positioned(f, write, buf, n, hi ? UINT32_MAX : lo);
+}
+
 int linux_seek(unsigned fd, int offset, unsigned whence) {
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;

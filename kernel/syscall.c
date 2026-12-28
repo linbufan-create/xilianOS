@@ -273,6 +273,8 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         return get_limit(b, d, 1);
       case 91: return linux_munmap(heap_end, a, b);
       case 192: return linux_mmap2(heap_end, a, b, c, d, (int)e, f);
+      case 180: case 181: // pread64/pwrite64 use ESI:low, EDI:high on i386.
+        return linux_positioned(a, nr == 181, valid(b, c) ? (void *)b : NULL, c, d, e);
       case 145: case 146: return vector_io(nr == 146, a, b, c);
       case 41: case 63: case 330: return linux_dup(a, b, c, nr);
       case 55: case 221: return linux_fcntl(a, b, c);

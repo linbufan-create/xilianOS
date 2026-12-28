@@ -42,6 +42,12 @@ search packages available in the offline repository instead. Use the
 current client throughout the session. Older clients can reject records
 that contain the new description field.
 
+To [build a package with Git and makepkg](docs/pacman.md#build-vercmp-with-git-and-makepkg),
+run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
+[vercmp recipe](ports/makepkg/vercmp/PKGBUILD) to compile Arch's version
+comparator into a static i386 executable. The board's pacman installs the
+adapted archive. Git and makepkg run on the PC. There is no AUR client.
+
 Before installation, [inspect the archive](docs/pacman.md#inspecting-an-archive)
 with `pacman -Qpil /ram/local.pkg.tar`. This shows the package name,
 version, requirements and destination paths without touching the database.
@@ -144,8 +150,10 @@ No network refresh is involved.
 To [upgrade by name](docs/pacman.md#upgrading-by-name), put the new versions
 in the offline repository. Run `pacman -S --needed --noconfirm motd-data`
 before `pacman -S --needed --noconfirm motd`. Each command replaces one
-package, skips an equal version and rejects a downgrade. Install any new
-requirements separately before upgrading a program.
+installed package, skips an equal version and rejects a downgrade.
+Preview `pacman -Sp motd-data` to see any new dependencies that will
+be installed with it. If an existing provider needs a different version,
+upgrade it separately or use `-Su` to check the whole group.
 
 To [upgrade from an archive](docs/pacman.md#upgrading-a-local-package),
 use `pacman -U --noconfirm` with a newer archive of the same name. The
@@ -194,6 +202,8 @@ Maximized Files shows eight rows with sizes and previews two pages side by side.
 To [read and take notes side by side](docs/desktop.md#working-side-by-side),
 press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.
 Only one app accepts input at a time. The other shows its last view.
+In the HD USB viewer, **Alt+Left** and **Alt+Right** focus the corresponding
+tiled window. Use **Ctrl+D** to show the desktop and again to restore it.
 
 In the HD USB viewer, press **Alt+F2** and start typing an application
 name. Press **Enter** when Apps appears to filter the list. **Esc** drops
@@ -448,6 +458,12 @@ beyond mount policy and descriptor mode. Only run trusted applications.
 
 ## ELF32 applications
 
+[Check the Linux ELF layout](docs/uart_elf.md#offline-layout-check) before
+uploading. For example, `python -B scripts/check_elf.py build/makepkg_vercmp.elf`
+uses the kernel loader on the PC. It checks the memory layout and initial
+stack without running the file. Instructions and system calls still need
+runtime testing.
+
 With a full kernel running, [send a trusted Linux i386 ELF over USB](docs/uart_elf.md)
 without installing it or restarting XilianOS. Close the interactive connection first.
 
@@ -608,6 +624,7 @@ file with that name is left untouched and the test stops. Expect
 |---|---|---|
 | 192 | mmap2 | Private anonymous read/write memory only. Use prot 3, flags 0x22, fd -1 and page offset 0 |
 | 91 | munmap | Page-aligned start and a nonzero length rounded up to 4 KiB. A partial unmap preserves both neighbors |
+| 180, 181 | pread64, pwrite64 | Use an explicit 64-bit byte offset without moving the shared file position |
 | 145, 146 | readv, writev | Up to 1024 i386 pointer/length pairs. Skip empty buffers, stop on short transfers and return bytes already transferred on a later error |
 | 20, 64, 224 | getpid, getppid, gettid | One task with PID and TID 1, parent 0 |
 | 65, 132, 147 | getpgrp, getpgid, getsid | Group and session 1. PID arguments accept 0 or 1 |
@@ -671,6 +688,13 @@ synthetic, timestamps are zero and FAT inode numbers are path hashes.
 Aliases may differ and collisions are possible. Modes are descriptive,
 without multi-user permission enforcement.
 
+[Positioned I/O](tests/linux_positioned.c) takes the low and high words
+of the offset in ESI and EDI. A read beyond EOF returns zero even if
+the high word is set. Negative offsets fail with `EINVAL`. On RAMFS,
+`O_APPEND` sends `pwrite64` to the end of the file, as on Linux.
+Neither call changes the offset seen through `dup`. The SD mount stays
+read-only and the console does not support positioned I/O.
+
 Each Linux program starts with a file creation mask of `0022`.
 [`umask`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807)
 returns the old mask and keeps the low nine bits of the new one.
@@ -720,19 +744,22 @@ pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_umask.
 python -B tests/linux_umask.py build/XilianOS.bin build/UMASK.ELF
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chmod.c -Output build/CHMOD.ELF
 python -B tests/linux_chmod.py build/XilianOS.bin build/CHMOD.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_positioned.c -Output build/POSITION.ELF
+python -B tests/linux_positioned.py build/XilianOS.bin build/POSITION.ELF
 ```
 
 For a live comparison on an idle board with the corresponding kernel
 and `ABI.ELF`, run the following from the repository root. It checks the
-same five freshly built probes on WSL Ubuntu and in private RAMFS directories.
+same six freshly built probes on WSL Ubuntu and in private RAMFS directories.
 For an older kernel, `-LegacyDirFd` requires `ENOSYS` on all five directory-relative
 calls. `-LegacyFchdir`, `-LegacyAccess` and `-LegacyUmask` require `ENOSYS`
 on `fchdir`, all three access calls and `umask` respectively. `-LegacyChmod`
-checks for `ENOSYS` on all three mode changes. Each switch applies
+checks for `ENOSYS` on all three mode changes. `-LegacyPositioned` requires
+both `pread64` and `pwrite64` to return `ENOSYS`. Each switch applies
 only to its matching probe. These controls verify the older kernel's refusal.
 
 ```powershell
-pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access -Umask -Chmod
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access -Umask -Chmod -Positioned
 ```
 
 The [rename probe](tests/linux_rename.c) uses raw i386 system calls to

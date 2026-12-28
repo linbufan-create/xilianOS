@@ -731,13 +731,16 @@ static int rollback_batch(pmdb_t *db, unsigned count, enum _pmerrno_t cause) {
 // Stage all old bytes before the first unlink. Free old versions in
 // reverse order so growing replacements can use space from the group.
 // Each failed member cleans up its own partial write or removal.
-static int commit_upgrades(pmdb_t *db) {
+static int commit_upgrades(pmdb_t *db, pmtrans_t *trans) {
   unsigned first = batch_count;
   while (first) {
     if (replaced[first - 1] && remove_files(db, replaced[first - 1])) goto restore;
     --first;
   }
   for (unsigned i = 0; i < batch_count; ++i) {
+    // Apply named --asdeps/--asexplicit only to incoming records.
+    // The snapshots retain their old reasons if a later write fails.
+    pm_apply_reason(trans, batch[i]->pkg);
     if (install_files(db, batch[i])) {
       rollback_batch(db, i, pm_errno);
       goto restore;
@@ -758,7 +761,7 @@ restore:
 int pm_commit_local(pmtrans_t *trans) {
   pmdb_t *db = alpm_option_get_localdb();
   if (previous.pkg && check_restore_mode()) return -1;
-  if (pm_repo_upgrading(trans)) return commit_upgrades(db);
+  if (pm_repo_upgrading(trans)) return commit_upgrades(db, trans);
   if (trans->remove) {
     if (!trans->remove->next) batch[batch_count++] = &previous;
     for (unsigned i = 0; i < batch_count; ++i) {

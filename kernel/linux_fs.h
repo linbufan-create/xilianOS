@@ -17,6 +17,7 @@ int linux_close(unsigned fd);
 int linux_dup(unsigned oldfd, unsigned newfd, unsigned flags, unsigned nr);
 int linux_fcntl(unsigned fd, unsigned cmd, unsigned arg);
 int linux_seek(unsigned fd, int offset, unsigned whence);
+int linux_positioned(unsigned fd, int write, void *buf, unsigned n, unsigned lo, unsigned hi);
 int linux_access(const char *path, unsigned fd, unsigned mode);
 int linux_stat(const char *path, unsigned fd, void *buf, int wide);
 int linux_dents(unsigned fd, void *buf, unsigned count, int wide);

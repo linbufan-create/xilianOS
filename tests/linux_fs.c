@@ -10,7 +10,7 @@
 
 extern void set_board(unsigned version);
 
-// Model the stat-only FAT path, with a size that overflows narrow stat.
+// Model a read-only FAT file whose size overflows narrow stat.
 static int fat_lookup(const char *path, struct xos_stat *st) {
   int root = !strcmp(path, "/");
   if (!root && strcmp(path, "/large")) return -2;
@@ -18,7 +18,28 @@ static int fat_lookup(const char *path, struct xos_stat *st) {
   st->size = root ? 0 : UINT32_MAX;
   return 0;
 }
-const struct fs_ops fat_ops = {.stat = fat_lookup};
+static int fat_open(struct file *f, const char *path) {
+  if (strcmp(path, "/large")) return -2;
+  f->budget = 4;
+  return 0;
+}
+
+static int fat_close(struct file *f) { (void)f; return 0; }
+static unsigned fat_size(struct file *f) { (void)f; return UINT32_MAX; }
+
+static int fat_read(struct file *f, void *buf, unsigned n) {
+  // During every callback even a second descriptor still sees offset 7.
+  assert(fs_file(3)->pos == 7 && f->budget > 1);
+  --f->budget;
+  if (f->pos == 11) return -5;
+  assert(f->pos == UINT32_MAX - 2 || f->pos == 7);
+  memset(buf, (unsigned char)f->pos, n);
+  return n;
+}
+
+const struct fs_ops fat_ops = {
+  .stat = fat_lookup, .open = fat_open, .close = fat_close, .size = fat_size, .read = fat_read
+};
 static unsigned word(const unsigned char *p) {
   unsigned value;
   memcpy(&value, p, 4);
@@ -247,6 +268,65 @@ static void access_checks(void) {
   assert(!linux_access(NULL, output, 2) && !linux_close(output));
 }
 
+static void positioned_io(void) {
+  unsigned char buf[4101];
+  linux_fd_begin();
+  assert(linux_positioned(0, 0, buf, 1, 0, 0) == -29);
+  assert(linux_positioned(1, 1, buf, 1, 0, 0) == -29);
+  assert(linux_positioned(3, 0, buf, 1, 0, 0) == -9);
+  int fd = linux_open("/ram/image", XOS_O_CREAT | XOS_O_RDWR, 0755);
+  int alias = linux_dup(fd, 0, 0, 63);
+  assert(fd == 3 && alias == 0 && linux_seek(alias, 27, 0) == 27);
+  memset(buf, 'a', sizeof buf);
+  assert(linux_positioned(alias, 1, buf, sizeof buf, 0, 0) == sizeof buf);
+  struct file *f = fs_file(linux_resolve(fd));
+  ram_mark_installed(f);
+  // No error, zero-length call or out-of-range request may write a byte
+  // or invalidate the XPM marker. A real write must invalidate it.
+  assert(linux_positioned(fd, 0, NULL, 1, 0, 0) == -14);
+  assert(linux_positioned(fd, 1, NULL, 1, 0, 0) == -14);
+  assert(linux_positioned(fd, 1, buf, 1, 42, 1) == -28);
+  assert(linux_positioned(fd, 1, buf, 1, UINT32_MAX, 0) == -28);
+  assert(linux_positioned(fd, 1, buf, 1, 0, UINT32_MAX) == -22);
+  assert(linux_positioned(fd, 1, buf, 2, UINT32_MAX - 1, INT32_MAX) == -22);
+  assert(!linux_positioned(fd, 1, NULL, 0, UINT32_MAX, INT32_MAX));
+  assert(!linux_positioned(fd, 0, buf, 1, 42, 1));
+  assert(ram_installed("/ram/image") && f->pos == 27);
+  memset(buf, 0, sizeof buf);
+  assert(linux_positioned(fd, 0, buf, sizeof buf, 1, 0) == 4096);
+  assert(buf[0] == 'a' && buf[4095] == 'a' && !buf[4096]);
+  assert(!linux_fcntl(alias, 4, XOS_O_APPEND));
+  assert(linux_positioned(fd, 1, "b", 1, 0, 1) == 1);
+  assert(!ram_installed("/ram/image") && f->pos == 27);
+  assert(linux_positioned(alias, 0, buf, 8, sizeof buf - 1, 0) == 2);
+  assert(!memcmp(buf, "ab", 2) && f->pos == 27);
+  assert(!linux_close(fd) && !linux_close(alias) && !ram_unlink("/image"));
+
+  linux_fd_begin();
+  fd = linux_open("/sd/large", 0, 0);
+  alias = linux_dup(fd, 0, 0, 41);
+  assert(fd == 3 && alias == 4 && linux_seek(fd, 7, 0) == 7);
+  assert(linux_positioned(fd, 1, buf, 1, 0, 0) == -9);
+  assert(linux_positioned(alias, 0, buf, 4, UINT32_MAX - 2, 0) == 2);
+  assert(buf[0] == 253 && buf[1] == 253);
+  assert(!linux_positioned(fd, 0, buf, 4, 7, 1));
+  assert(linux_positioned(fd, 0, buf, 4, 11, 0) == -5);
+  assert(linux_seek(alias, 0, 1) == 7 && fs_file(3)->budget == 2);
+  assert(fs_read(3, buf, 1) == 1 && buf[0] == 7 && fs_file(3)->budget == 1);
+  assert(linux_seek(alias, 0, 1) == 8 && !linux_close(alias) && !linux_close(fd));
+
+  set_board(2);
+  video_init();
+  fd = linux_open("/dev/console", XOS_O_WRONLY, 0);
+  assert(fd == 3 && linux_positioned(fd, 1, "!", 1, 0, 0) == -29 && !linux_close(fd));
+  fd = linux_open("/dev/fb0", XOS_O_RDWR, 0);
+  assert(fd == 3 && linux_seek(fd, 10, 0) == 10);
+  assert(linux_positioned(fd, 1, "xy", 2, FB_SIZE - 1, 0) == 1);
+  assert(linux_positioned(fd, 0, buf, 2, FB_SIZE - 1, 0) == 1 && buf[0] == 'x');
+  assert(linux_positioned(fd, 1, "z", 1, FB_SIZE, 0) == -28);
+  assert(linux_seek(fd, 0, 1) == 10 && !linux_close(fd));
+}
+
 int main(void) {
   unsigned char data[513], *p = data + 1;
   linux_fd_begin();
@@ -321,6 +401,8 @@ int main(void) {
   creation_masks();
   change_modes();
   access_checks();
+  positioned_io();
+  puts("XILIANOS LINUX POSITIONED HOST PASS");
   puts("XILIANOS LINUX CHMOD HOST PASS");
   puts("XILIANOS LINUX UMASK HOST PASS");
   puts("XILIANOS LINUX ACCESS HOST PASS");

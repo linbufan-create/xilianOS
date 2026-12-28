@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check conversion of a makepkg archive without running its contents."""
+from io import BytesIO
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from makepkg_vercmp import convert
+
+PROGRAM = b"unchanged compiler output"
+META = b"""pkgname = vercmp
+pkgbase = vercmp
+pkgver = 3.5.4-1
+pkgdesc = Compare two package versions with libalpm
+size = 25
+arch = i386
+license = GPL-3.0-only
+xdata = pkgtype=pkg
+"""
+
+
+def archive(path, meta=META, program=PROGRAM, extra=None, link=False):
+    with tarfile.open(path, "w") as tar:
+        parts = [(".BUILDINFO", b"host info"), (".MTREE", b"host hashes"),
+                 (".PKGINFO", meta), ("bin", b""), ("bin/vercmp", program)]
+        if extra:
+            parts.append((extra, b"extra"))
+        for name, data in parts:
+            entry = tarfile.TarInfo(name)
+            if name == "bin":
+                entry.type = tarfile.DIRTYPE
+            elif link and name == "bin/vercmp":
+                entry.type = tarfile.SYMTYPE
+                entry.linkname = "other"
+                data = b""
+            entry.size = len(data)
+            tar.addfile(entry, BytesIO(data))
+
+
+def test(path):
+    archive(path)
+    blob, offsets = convert(path, PROGRAM)
+    with tarfile.open(fileobj=BytesIO(blob), mode="r:") as output:
+        assert output.getnames() == [".PKGINFO", "bin/vercmp"]
+        entry = output.getmember("bin/vercmp")
+        assert entry.mode == 0o755 and output.extractfile(entry).read() == PROGRAM
+        assert offsets == [("bin/vercmp", entry.offset_data, len(PROGRAM))]
+    for case in [
+        dict(extra=".INSTALL"), dict(extra="bin/second"), dict(extra=".PKGINFO"),
+        dict(link=True), dict(program=b"changed"), dict(program=b"x" * 65537),
+        dict(meta=META + b"depend = bash\n"), dict(meta=META + b"pkgver = 4-1\n"),
+        dict(meta=META.replace(b"i386", b"x86_64")), dict(meta=META.replace(b"25", b"24")),
+        dict(meta=META.replace(b"pkgtype=pkg", b"pkgtype=debug")),
+        dict(meta=META + b"#" * 4096),
+    ]:
+        archive(path, **case)
+        try:
+            convert(path, PROGRAM)
+        except ValueError:
+            continue
+        raise AssertionError(f"Accepted unexpected package with {list(case)}")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="adapter_", dir=ROOT / "build") as work:
+        test(Path(work) / "makepkg.tar")
+    print("XILIANOS MAKEPKG ADAPTER PASS")

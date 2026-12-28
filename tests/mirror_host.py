@@ -1383,6 +1383,145 @@ def check_placement_keys(viewer, desktop, legacy):
         expect("RightArrow", "RightArrow", "UpArrow", "LeftArrow")
 
 
+def check_workspace_keys(viewer, desktop, legacy):
+    pair = panel("Preview 2/2 @left+Notes", 0)
+    hidden = panel("Desktop Files", 0, hidden=True)
+    out = StringIO()
+
+    def press(symbol, state, stamp=0):
+        event = SimpleNamespace(keysym=symbol, state=state, time=stamp)
+        assert viewer.key(event) == "break"
+
+    def release(symbol, stamp=0):
+        viewer.key_release(SimpleNamespace(keysym=symbol, time=stamp))
+
+    def tap(symbol, state):
+        press(symbol, state)
+        release(symbol)
+
+    def expect(*keys):
+        assert out.getvalue().splitlines() == list(keys), out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
+                                            return_value=viewer.root) as focus:
+        viewer.wide_scale = 1
+        viewer.draw(pair)
+        assert "Ctrl+D" in viewer.hint.cget("text") and "Alt+Left/Right" in viewer.last
+        viewer.key(SimpleNamespace(keysym="Control_R"))
+        press("d", 0)
+        release("Control_R")
+        viewer.draw(hidden)
+        press("D", 0)
+        release("d", 91)
+        press("d", 4, 91)  # X11 auto-repeat across the reply.
+        release("d", 92)
+        expect("F4")
+        tap("D", 6)  # Caps Lock
+        viewer.draw(pair)
+        expect("F4")
+        for page, slot, symbol, alt, target in (
+                ("Folder 2/9 @left+Notes", 0, "Right", 8, "F2"),
+                ("Notes @right+Files", 1, "Left", 0x20000, "F1"),
+                ("Notes @left+System", 1, "Right", 0x20000, "F3"),
+                ("System @right+Notes", 2, "Left", 8, "F2")):
+            viewer.draw(panel(page, slot))
+            tap("Left" if symbol == "Right" else "Right", alt)
+            assert not viewer.busy
+            press(symbol, alt)
+            viewer.draw(pair)
+            press(symbol, 0)
+            release(symbol)
+            expect(target)
+
+        # No command into a missing half or a duplicate, unmarked or
+        # legacy frame. Never fall back to a plain D or Left/Right.
+        for page in ("Notes", "Notes @right", "Notes @max"):
+            viewer.draw(panel(page, 1))
+            tap("Left", 8)
+            tap("Right", 8)
+            expect()
+        for frame in (legacy, desktop, panel("Home Notes", 1), panel("Switcher System", 2),
+                      panel("Apps 1/3", 0), panel("Confirm id", 0), panel("Clear Recent", 0),
+                      panel("Output wc 1/1", 0), panel("Notes @right+Notes", 1),
+                      panel("Notes @right+Files", 1, tag="W0"), panel("Desktop Notes", 1),
+                      panel("Notes @right+Files", 1, torn=True)):
+            viewer.draw(frame)
+            assert "Ctrl+D" not in viewer.hint.cget("text")
+            press("d", 4)
+            press("Left", 8)
+            viewer.draw(pair)
+            tap("d", 0)
+            tap("Left", 0)
+            expect()
+
+        viewer.draw(panel("Apps 1/3", 0))
+        tap("d", 0)
+        tap("d", 4)
+        tap("Right", 8)
+        assert viewer.filter_text == "d"
+        tap("Escape", 0)
+        expect()
+
+        viewer.draw(pair)
+        for state in (5, 8 | 4):
+            tap("d", state)
+        for state in (9, 8 | 4):
+            tap("Right", state)
+        viewer.inbox.put(hidden)
+        tap("d", 4)
+        tap("Right", 8)
+        viewer.inbox.get_nowait()
+        focus.return_value = None
+        tap("d", 4)
+        tap("Right", 8)
+        focus.return_value = viewer.root
+        viewer.open_window_menu()
+        tap("d", 4)
+        tap("Right", 8)
+        assert viewer.window_menu
+        viewer.dismiss_window_menu()
+        viewer.busy = True  # Redraw or modal note editor.
+        press("d", 4)
+        press("Right", 8)
+        viewer.draw(pair)
+        tap("d", 0)
+        tap("Right", 0)
+        expect()
+
+        viewer.draw(panel("System", 2))
+        viewer.click(SimpleNamespace(x=60*3, y=30*3))
+        assert viewer.drag
+        tap("d", 4)
+        viewer.focus_out(None)
+        viewer.draw(pair)
+        tap("F2", 8)
+        tap("d", 4)
+        tap("Right", 8)
+        viewer.draw(panel("Apps 1/4", 0))
+        assert viewer.filter_text == ""
+        tap("Escape", 0)
+        expect("F9")
+        viewer.draw(pair)
+
+        # Modifier changes midway through ordinary navigation cannot
+        # trigger a workspace shortcut. Plain navigation still repeats.
+        for key, modifier, token in (("d", 4, "D"), ("Right", 8, "RightArrow")):
+            press(key, 0)
+            viewer.draw(pair)
+            press(key, 0)
+            viewer.draw(pair)
+            tap(key, modifier)
+            expect(token, token)
+            press(key, 0)
+            release(key, 123)
+            viewer.draw(pair)
+            press(key, modifier, 123)
+            release(key, 124)
+            expect(token)
+
+
 def check_launcher_keys(viewer, desktop, legacy):
     viewer.wide_scale = 1
     home = panel("Home Shell", 0)
@@ -2143,6 +2282,7 @@ def run(root, hardware):
     check_alt_drag(viewer)
     check_window_menu(viewer)
     check_placement_keys(viewer, desktop, frame)
+    check_workspace_keys(viewer, desktop, frame)
     check_launcher_keys(viewer, desktop, frame)
     check_quick_search(viewer, frame)
     check_inline_filter(viewer, frame)

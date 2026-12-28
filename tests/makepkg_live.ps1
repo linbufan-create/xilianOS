@@ -1,0 +1,85 @@
+#requires -Version 7.2
+# SPDX-License-Identifier: GPL-3.0-only
+# Attach to an idle, already staged session. Use only this run's private root.
+param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$pm = "$root/build/pacman.elf"
+$carrier = "$root/build/pm_vercmp.elf"
+$homeView = 'UI GUI Home Files [HD]'
+$token = [guid]::NewGuid().ToString('N').Substring(0,8)
+$base = "/ram/t$token"
+$tool = "$base/bin/vercmp"
+
+function Invoke-XosShell([string]$Command) {
+  if ($Command.Length -gt 63) { throw "Shell command too long: $Command" }
+  $lines = @($Command | & pwsh -NoProfile -File "$root/scripts/boot.ps1" -Port $Port -Attach)
+  if ($LASTEXITCODE -or $lines.Count -lt 4 -or
+      $lines[0] -cne 'XilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM' -or
+      $lines[1] -cne 'Type help for commands. Ctrl+C detaches.' -or $lines[2] -cne $Command) {
+    throw 'Expected an idle XilianOS shell.'
+  }
+  return $lines[3..($lines.Count-1)] -join "`n"
+}
+
+function Test-XosShell([string]$Command, [string]$Expected) {
+  $reply = Invoke-XosShell $Command
+  Write-Output "$Command`n$reply"
+  if ($reply -cne $Expected) { throw "Expected [$Expected] for $Command" }
+}
+
+function Test-XosGuest([string]$File, [string]$Words, [string]$Expected) {
+  if ((Get-FileHash -LiteralPath $File).Hash -cne $hashes[$File]) {
+    throw "Guest changed: $File"
+  }
+  Write-Output "$([IO.Path]::GetFileName($File)) $Words"
+  $reply = & "$root/scripts/run_elf.ps1" -Port $Port -File $File -Arguments $Words
+  Write-Output $reply
+  if ($reply -isnot [string] -or $reply -cne $Expected) { throw "Expected [$Expected]" }
+}
+
+$hashes = @{}
+foreach ($file in $pm, $carrier) {
+  $hashes[$file] = (Get-FileHash -LiteralPath $file).Hash
+  Write-Output "$file SHA256 $($hashes[$file])"
+}
+& python -B "$PSScriptRoot/makepkg_i386.py" --check-only
+if ($LASTEXITCODE) { throw 'makepkg archive verification failed' }
+$view = Invoke-XosShell 'ui status'
+if ($view -cnotin @('UI Shell', $homeView)) { throw 'Expected idle shell or HD Files home' }
+$created = $installed = $false
+try {
+  Test-XosShell 'cat /ram/pm.conf' '[options]'
+  Test-XosShell "ls $base" 'Not found'
+  Test-XosGuest $carrier "init $token" "Archive ready`r`nExit 0"
+  $created = $true
+  Test-XosGuest $pm "-U --noconfirm -r $base $base/a" "installed vercmp 3.5.4-1`r`nExit 0"
+  $installed = $true
+  Test-XosGuest $pm "-Q -r $base" "vercmp 3.5.4-1`r`nExit 0"
+  Test-XosGuest $pm "-Ql -r $base vercmp" "vercmp $tool`r`nExit 0"
+  Test-XosGuest $pm "-Qkk -r $base vercmp" "vercmp: 1 total file, 0 altered files`r`nExit 0"
+  Test-XosGuest $carrier "check $token" "Payload verified`r`nExit 0"
+  Test-XosShell "linux $tool 1.9-1 1.10-1" "-1`nExit 0"
+  Test-XosShell "linux $tool 3.5.4 3.5.4-1" "0`nExit 0"
+  Test-XosShell "linux $tool 1:1.0-1 9.9-9" "1`nExit 0"
+} finally {
+  try {
+    # Only remove positively acknowledged installations and unchanged payloads.
+    if ($installed) {
+      Test-XosGuest $carrier "check $token" "Payload verified`r`nExit 0"
+      Test-XosGuest $pm "-R --noconfirm -r $base vercmp" "removed vercmp 3.5.4-1`r`nExit 0"
+      Test-XosGuest $pm "-Q -r $base vercmp" "error: package `"vercmp`" not found`r`nExit 1"
+    }
+    if ($created) {
+      Test-XosShell "ls $base/bin" '(empty)'
+      Test-XosShell "ls $base/db/local" '(empty)'
+      Test-XosShell "ls $base/db/db.lck" 'Not found'
+      Test-XosGuest $carrier "clean $token" "Fixture removed`r`nExit 0"
+      Test-XosShell "ls $base" 'Not found'
+    }
+  } finally {
+    if ($view -ceq $homeView) { Test-XosShell 'gui' $homeView }
+    Test-XosShell 'ui status' $view
+  }
+}
+Write-Output 'XILIANOS LIVE MAKEPKG I386 PASS'
