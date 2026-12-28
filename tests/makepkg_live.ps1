@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Attach to an idle, already staged session. Use only this run's private root.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
-      [ValidateSet('vercmp','xostext','hello','xdump','urlencode','grepcidr','ddate','pmclient','aur')][string]$Package = 'vercmp')
+      [ValidateSet('vercmp','xostext','hello','xdump','urlencode','grepcidr','ddate','minised','pmclient','aur')][string]$Package = 'vercmp')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pm = "$root/build/pacman.elf"
@@ -22,12 +22,13 @@ if ($batch) {
   $label = 'vercmp 3.5.4-1'
   $listing = "vercmp $base/bin/vercmp"
   $integrity = 'vercmp: 1 total file, 0 altered files'
-} elseif ($Package -cin @('pmclient','hello','xdump','urlencode','grepcidr','ddate')) {
+} elseif ($Package -cin @('pmclient','hello','xdump','urlencode','grepcidr','ddate','minised')) {
   $label = switch ($Package) {
     'hello' { 'hello 2.12.3-1' }
     'xdump' { 'xdump 1.0.0-1' }
     'urlencode' { 'urlencode 1.6.0-1' }
     'ddate' { 'ddate 0.2.2-3' }
+    'minised' { 'minised 1.16-2' }
     'grepcidr' { 'grepcidr 2.0-1' }
     'pmclient' { 'pmclient 3.5.4-1' }
   }
@@ -107,6 +108,16 @@ try {
     Test-XosShell "linux $base/bin/vercmp 1:1.0-1 9.9-9" "1`nExit 0"
   } elseif ($Package -ceq 'pmclient') {
     Test-XosShell "linux $base/bin/pmclient -Q pacman" "pacman 3.5.4-1`nExit 0"
+  } elseif ($Package -ceq 'minised') {
+    Test-XosShell "ls $base/i" 'Not found'
+    Test-XosShell "write $base/i red-red" 'OK'
+    try {
+      Test-XosShell "linux $base/bin/minised s/red/blue/g $base/i" "blue-blue`nExit 0"
+      Test-XosShell "linux $base/bin/minised s/red/blue/ $base/i" "blue-red`nExit 0"
+    } finally {
+      Test-XosShell "cat $base/i" 'red-red'
+      Test-XosShell "rm $base/i" 'OK'
+    }
   } elseif ($Package -ceq 'ddate') {
     Test-XosShell "linux $base/bin/ddate 1 1 2026" "Sweetmorn, Chaos 1, 3192 YOLD`nExit 0"
     Test-XosShell "linux $base/bin/ddate 29 2 2024" "St. Tib's Day, 3190 YOLD`nExit 0"

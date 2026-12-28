@@ -52,12 +52,20 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-The [AUR source adapter](docs/aur.md) cross-builds five reviewed programs.
-Run `python -B scripts/xaur.py -S ddate grepcidr hello urlencode xdump --repo` on the PC.
+The [AUR source adapter](docs/aur.md) cross-builds six reviewed programs.
+Run `python -B scripts/xaur.py -S ddate grepcidr hello minised urlencode xdump --repo` on the PC.
 It verifies the pinned recipes and sources, then uses local build scripts.
 [Transfer the bundle](docs/aur.md#install-by-name) to populate the offline
-repository in RAMFS. Use `pacman -S --noconfirm ddate grepcidr hello urlencode xdump`
-to install the five programs by name. Try `linux /ram/bin/ddate 29 2 2024`
+repository in RAMFS. Install in two groups to fit the shell's eight-word limit.
+
+```text
+pacman -S --noconfirm ddate grepcidr hello
+pacman -S --noconfirm minised urlencode xdump
+linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
+```
+
+The editor sends the transformed text to stdout and leaves the source file
+unchanged. Try `linux /ram/bin/ddate 29 2 2024`
 to convert a Gregorian leap day to the Discordian calendar. The other
 tools print a greeting, filter local files by IP address, encode or decode
 URL data and display file bytes. `-Si BASE` on the PC only reads metadata. There is
@@ -230,7 +238,9 @@ from a preview or up a directory. **Ctrl+R** refreshes the folder.
 
 In the HD USB viewer, press **Alt+F2** and start typing an application
 name. Press **Enter** when Apps appears to filter the list. **Esc** drops
-the draft. You still need to review a program and press **F10** to run it.
+the draft. Use Left/Right, Home/End or a click to move the caret, and
+Backspace or Delete to edit either side. The viewer keeps the caret while
+waiting for Apps. You still need to review a program and press **F10** to run it.
 
 Press F9 to open the [application launcher](docs/desktop.md#finding-and-launching-applications).
 F11 filters built-in apps and executables in `/ram/bin`. Exact names
@@ -478,6 +488,9 @@ copy on error. Applications can also create files in /ram, exit, and leave them
 for the shell or the next program. Closing an open file releases its descriptor.
 Removing an open object returns EBUSY. Nonempty directories return ENOTEMPTY.
 
+The full kernel indexes each file in groups of 16 blocks. A shared table
+provides space for every full group plus one partial group per file.
+The C2 recovery build uses a direct map to keep the compressed code small.
 The 640 KiB data pool uses 160 blocks of 4096 bytes at [0x60000, 0x100000),
 between ELF staging and the app arena. Kernel BSS holds metadata for 63 files
 and directories plus the mount root. Empty files consume no blocks. A write
@@ -650,6 +663,12 @@ or wait4. The [spawn example](apps/tools/spawn.c) combines these calls with
 execve to run a RAMFS program. A child waiting for its parent cannot make
 progress. There is no concurrent scheduler.
 
+The [pipeline runner](docs/pipes.md) passes up to 4096 bytes from one
+program to the next using `pipe2`, `fork`, `dup2` and `execve`. For example,
+in `/ram/bin` it can run `pacman -Q minised | minised s/minised/XOS/`.
+The runner interprets the pipe character. When an operation would block,
+the kernel returns -EAGAIN. No SIGPIPE is delivered.
+
 Use a little-endian i386 static ET_EXEC or a supported static PIE.
 After applying any fixed load bias, PT_LOAD segments must fit
 `[0x100000, 0x780000)` and one must include the entire file-backed program
@@ -674,6 +693,7 @@ file with that name is left untouched and the test stops. Expect
 | 2 | fork | One suspended parent, one child. Requires a free 2 MiB snapshot window |
 | 7, 114 | waitpid, wait4 | Reap a normal exit. Use a null rusage pointer for wait4 |
 | 11 | execve | Replace the active image on full kernels. The C2 recovery shell returns -ENOSYS |
+| 42, 331 | pipe, pipe2 | One 4096-byte FIFO on full kernels. Supports O_CLOEXEC and O_NONBLOCK |
 | 192 | mmap2 | Private anonymous read/write memory only. Use prot 3, flags 0x22, fd -1 and page offset 0 |
 | 91 | munmap | Page-aligned start and a nonzero length rounded up to 4 KiB. A partial unmap preserves both neighbors |
 | 180, 181 | pread64, pwrite64 | Use an explicit 64-bit byte offset without moving the shared file position |

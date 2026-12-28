@@ -40,7 +40,12 @@ VERCMP = Recipe(
 TEXT = Recipe(
     "xostext", "1.0-1", "Read regular files with cat and head", ("cat", "head"),
     ("scripts/build_app.ps1", "apps/tools/tool.h", "apps/tools/cat.c", "apps/tools/head.c"))
-# xaur supplies the checked C file, never a remote shell recipe.
+# xaur supplies verified C sources or a pinned tarball, never a remote shell recipe.
+MINISED = Recipe(
+    "minised", "1.16-2", "Smaller, faster sed implementation", ("minised",),
+    ("scripts/build_minised.ps1", "ports/aur/minised", "ports/pacman/entry.s",
+     "ports/pacman/posix.c", "ports/pacman/include", "libc", "apps/syscall.h",
+     "apps/fileabi.h", "apps/xos.h"))
 DDATE = Recipe(
     "ddate", "0.2.2-3", "PERPETUAL DATE CONVERTER FROM GREGORIAN TO POEE CALENDAR", ("ddate",),
     ("scripts/build_ddate.ps1", "ports/aur/ddate", "ports/pacman/entry.s",
@@ -99,7 +104,8 @@ def makepkg(work, msys, recipe, archive):
             raise ValueError(f"Uncommitted makepkg input in {rel}")
         (work / path.name).write_bytes(pinned)
     if archive is not None:
-        shutil.copyfile(archive, work / (prepare_pacman.ARCHIVE if recipe == VERCMP else recipe.name + ".c"))
+        inputs = {VERCMP: prepare_pacman.ARCHIVE, MINISED: "minised-1.16.tar.gz"}
+        shutil.copyfile(archive, work / inputs.get(recipe, recipe.name + ".c"))
     epoch = subprocess.check_output([*git, "show", "-s", "--format=%ct", commit], text=True).strip()
     env = dict(os.environ, XOS_PORT_SHA256=digest, SOURCE_DATE_EPOCH=epoch,
                MSYSTEM="MSYS", LC_ALL="C")

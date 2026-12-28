@@ -91,6 +91,11 @@ static int input(char *buf, unsigned count) {
 }
 
 static int transfer(unsigned nr, unsigned fd, uint32_t buf, unsigned len) {
+  if (linux_mode && linux_pipe_end(fd)) {
+    if (linux_pipe_check(fd, nr == XOS_WRITE, 0)) return -9;
+    if (!valid(buf, len)) return -14;
+    return linux_pipe_io(fd, nr == XOS_WRITE, (void *)buf, len);
+  }
   if (fd < 3 && closed[fd]) return -9;
   if (nr == XOS_WRITE && (!fd || (fd >= 3 && !fs_active(fd)))) return -9;
   if (nr == XOS_READ && fd && !fs_active(fd)) return -9;
@@ -115,7 +120,9 @@ static int vector_io(int write, unsigned fd, uint32_t addr, unsigned count) {
   struct iovec32 *vec = (struct iovec32 *)FILE_BASE;
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
-  if (raw < 3) {
+  if (linux_pipe_end(raw)) {
+    if (linux_pipe_check(raw, write, 0)) return -9;
+  } else if (raw < 3) {
     if ((write && raw == 0) || (!write && raw != 0)) return -9;
   } else {
     struct file *file = fs_file(raw);
@@ -132,6 +139,21 @@ static int vector_io(int write, unsigned fd, uint32_t addr, unsigned count) {
   for (unsigned i = 0; i < count; ++i) {
     if (vec[i].len > INT32_MAX - total) return -22;
     total += vec[i].len;
+  }
+  if (linux_pipe_end(raw)) {
+    for (unsigned i = 0; i < count; ++i)
+      if (!valid(vec[i].base, vec[i].len)) return -14;
+    int rc = linux_pipe_check(raw, write, total);
+    if (rc) return rc;
+    // A large writev may be short. Clip the prefix as a single request
+    // so an iovec boundary never turns it into two atomic writes.
+    if (write && total > LINUX_PIPE_SIZE) {
+      unsigned room = LINUX_PIPE_SIZE - linux_pipe_bytes();
+      for (unsigned i = 0; i < count; ++i) {
+        if (vec[i].len > room) vec[i].len = room;
+        room -= vec[i].len;
+      }
+    }
   }
   int done = 0;
   for (unsigned i = 0; i < count; ++i) {
@@ -405,6 +427,10 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     volatile unsigned legacy_nr = nr;
     if (legacy_nr == 24) return LINUX_ID;
 #ifndef XOS_NO_EXECVE
+    if (legacy_nr == 42 || legacy_nr == 331) {
+      if (!valid(a, 2 * sizeof(int))) return -14;
+      return linux_pipe((void *)a, nr == 331 ? b : 0);
+    }
     if (legacy_nr == 2) return fork32(a, d, e);
     if (legacy_nr == 7) return wait32((int)a, b, c, 0);
     if (legacy_nr == 114) return wait32((int)a, b, c, d);
@@ -503,6 +529,13 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     case XOS_IOCTL: {
       int raw = linux_mode ? linux_resolve(a) : (int)a;
       if (raw < 0 || (raw < 3 && closed[raw])) return -9;
+      if (linux_mode && linux_pipe_end(raw)) {
+        if (b != 0x541b) return -25; // FIONREAD
+        if (!valid(c, sizeof(int))) return -14;
+        int available = linux_pipe_bytes();
+        memcpy((void *)c, &available, sizeof available);
+        return 0;
+      }
       if (raw < 3) return -25;
       struct file *file = fs_file(raw);
       if (!file) return -9;

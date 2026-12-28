@@ -93,6 +93,10 @@ Add `--execve` after building the [replacement probes](execve.md) and
 `--grepcidr` after building [the fourth port](aur.md). Together they
 also replace a running program with pacman and the installed filter.
 The latter flag includes the package tests, so build xostext as well.
+Use [PIPE.ELF and PIPELINE.ELF](pipes.md) with `--pipe --ddate` and
+the xostext, ddate and minised carriers to check two-program pipes after
+a CD boot. A standalone `--pipe` tests the pipe system calls alone.
+
 With [FORK.ELF and SPAWN.ELF](fork.md), add `--fork` to check the child
 and restored parent. Use `--ddate` with the xostext and ddate carriers to
 test installation of the calendar port. Together these options launch

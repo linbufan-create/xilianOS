@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Build the audited sources only. Avoid the upstream Makefile and test scripts.
+pkgname=minised
+pkgver=1.16
+pkgrel=2
+pkgdesc='Smaller, faster sed implementation'
+arch=('i386')
+url='https://exactcode.com/site/open_source/minised/'
+# Original license and attribution in ports/aur/minised. The runtime is GPL.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'minised-1.16.tar.gz')
+noextract=('minised-1.16.tar.gz')
+sha256sums=("$XOS_PORT_SHA256"
+            '46e072d5d45c9fd3d5b268523501bbea0ad016232b2d3f366a7aad0b1e7b3f71')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_minised.ps1 -Source minised-1.16.tar.gz
+}
+
+package() {
+  install -Dm755 xos/build/minised.elf "$pkgdir/bin/minised"
+}

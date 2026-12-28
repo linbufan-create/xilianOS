@@ -10,7 +10,12 @@
 #define CAPACITY (APP_BASE - BASE)
 #define BLOCKS (CAPACITY / BLOCK)
 #define NODES 64
+#define GROUP_SIZE 16u
+// Each non-root node, including an unlinked open file, has at most one
+// partial group. Full groups together cannot exceed BLOCKS / GROUP_SIZE.
+#define GROUPS (NODES - 1 + BLOCKS / GROUP_SIZE)
 _Static_assert(BLOCKS <= 256 && BLOCKS * BLOCK == CAPACITY, "RAM block indices");
+_Static_assert(GROUPS <= 256, "RAM block group indices");
 // On a PC, the original low-memory range crosses the VGA/firmware hole.
 #if defined(XOS_HOST_TEST) || defined(XOS_PC)
 static uint8_t pool[CAPACITY];
@@ -22,9 +27,17 @@ struct node {
   unsigned parent, type, refs, size, mode;
   unsigned installed;
   char name[64];
+#ifdef XOS_RAMFS_DIRECT
   uint8_t map[BLOCKS];
+#else
+  uint8_t groups[(BLOCKS + GROUP_SIZE - 1) / GROUP_SIZE];
+#endif
 };
 static struct node nodes[NODES];
+#ifndef XOS_RAMFS_DIRECT
+static uint8_t block_map[GROUPS][GROUP_SIZE];
+static uint8_t group_used[GROUPS];
+#endif
 static uint8_t used[BLOCKS];
 static unsigned allocated;
 
@@ -93,11 +106,21 @@ static int lookup(const char *path, unsigned create, int exclusive) {
 
 static unsigned blocks(unsigned n) { return (n + BLOCK - 1) / BLOCK; }
 
+static uint8_t *block_entry(struct node *p, unsigned i) {
+#ifdef XOS_RAMFS_DIRECT
+  return &p->map[i];
+#else
+  return &block_map[p->groups[i / GROUP_SIZE]][i % GROUP_SIZE];
+#endif
+}
+
 static void truncate_node(struct node *p) {
-  for (unsigned i = 0; i < blocks(p->size); ++i) {
-    used[p->map[i]] = 0;
-    --allocated;
-  }
+  unsigned count = blocks(p->size);
+  for (unsigned i = 0; i < count; ++i) used[*block_entry(p, i)] = 0;
+#ifndef XOS_RAMFS_DIRECT
+  for (unsigned i = 0; i < count; i += GROUP_SIZE) group_used[p->groups[i / GROUP_SIZE]] = 0;
+#endif
+  allocated -= count;
   p->size = p->installed = 0;
 }
 
@@ -265,7 +288,7 @@ static int ram_next(struct file *f, struct xos_dirent *ent, struct listing *extr
 }
 
 static uint8_t *address(struct node *p, unsigned pos) {
-  return pool + BLOCK * p->map[pos / BLOCK] + pos % BLOCK;
+  return pool + BLOCK * *block_entry(p, pos / BLOCK) + pos % BLOCK;
 }
 
 static unsigned chunk(unsigned pos, unsigned left) {
@@ -288,12 +311,23 @@ static int ram_write(struct file *f, const void *buf, unsigned n) {
   unsigned end = f->pos + n;
   // Preflight the entire allocation. ENOSPC leaves data and cursor untouched.
   if (blocks(end) > BLOCKS - allocated + blocks(p->size)) return -28;
+  // The group bound guarantees an index for every preflighted data block.
   unsigned b = 0;
+#ifndef XOS_RAMFS_DIRECT
+  unsigned group = 0;
+#endif
   for (unsigned i = blocks(p->size); i < blocks(end); ++i) {
+#ifndef XOS_RAMFS_DIRECT
+    if (!(i % GROUP_SIZE)) {
+      while (group_used[group]) ++group;
+      group_used[group] = 1;
+      p->groups[i / GROUP_SIZE] = group++;
+    }
+#endif
     while (used[b]) ++b;
     used[b] = 1;
     ++allocated;
-    p->map[i] = b++;
+    *block_entry(p, i) = b++;
   }
   for (unsigned i = p->size; i < f->pos;) {
     unsigned k = chunk(i, f->pos - i);

@@ -9,7 +9,87 @@ const struct fs_ops fat_ops = {0};
 enum { CAP = 640 * 1024, PAGE = 4096 };
 #define CREATE (XOS_O_CREAT | XOS_O_RDWR)
 
+// With 63 nonempty files, each additional group needs 16 more blocks.
+// Six 17-block files, one 2-block file and 56 singletons fill all 160
+// blocks while attaining the maximum of 69 simultaneously live groups.
+static unsigned pages(unsigned id) {
+  return id < 6 ? 17 : id == 6 ? 2 : 1;
+}
+
+static void fragmented(void) {
+  char path[32];
+  unsigned char data[PAGE+2], expected[PAGE];
+  assert(!ram_used_kib());
+  for (unsigned page = 0; page < 17; ++page) {
+    // Interleave allocations so consecutive logical pages are not neighbors.
+    for (unsigned id = 0; id < 63; ++id) {
+      if (page >= pages(id)) continue;
+      snprintf(path, sizeof path, "/ram/f%u", id);
+      int fd = fs_open(path, CREATE);
+      assert(fd == 3 && fs_lseek(fd, 0, 2) == (int)page * PAGE);
+      memset(data, 1 + id + page * 7, PAGE);
+      assert(fs_write(fd, data, PAGE) == PAGE && !fs_close(fd));
+    }
+  }
+  assert(ram_used_kib() == CAP / 1024);
+  // One free block cannot satisfy a two-block extension. Even the portion
+  // inside the last existing page must stay unchanged on ENOSPC.
+  assert(!fs_remove("/ram/f62", 0));
+  int fd = fs_open("/ram/f0", XOS_O_RDWR);
+  assert(fd == 3 && fs_lseek(fd, -1, 2) == 17 * PAGE - 1);
+  memset(data, 0xff, sizeof data);
+  assert(fs_write(fd, data, sizeof data) == -28);
+  assert(fs_lseek(fd, 0, 1) == 17 * PAGE - 1 && !fs_close(fd));
+  assert(ram_used_kib() == (CAP - PAGE) / 1024);
+  fd = fs_open("/ram/f62", CREATE);
+  memset(data, 63, PAGE);
+  assert(fd == 3 && fs_write(fd, data, PAGE) == PAGE && !fs_close(fd));
+  assert(ram_used_kib() == CAP / 1024);
+
+  for (unsigned id = 0; id < 63; ++id) {
+    snprintf(path, sizeof path, "/ram/f%u", id);
+    fd = fs_open(path, 0);
+    assert(fd == 3 && fs_lseek(fd, 0, 2) == (int)pages(id) * PAGE);
+    for (unsigned page = pages(id); page-- > 0;) {
+      assert(fs_lseek(fd, page * PAGE, 0) == (int)page * PAGE);
+      memset(expected, 1 + id + page * 7, PAGE);
+      assert(fs_read(fd, data, PAGE) == PAGE && !memcmp(data, expected, PAGE));
+    }
+    if (pages(id) == 17) {
+      assert(fs_lseek(fd, 16 * PAGE - 1, 0) == 16 * PAGE - 1);
+      assert(fs_read(fd, data, 2) == 2);
+      assert(data[0] == 1 + id + 15 * 7 && data[1] == 1 + id + 16 * 7);
+    }
+    assert(!fs_close(fd));
+    if (!(id % 2)) assert(!fs_remove(path, 0));
+  }
+
+  // Reuse noncontiguous data blocks and group indices in one sparse write.
+  int bytes = CAP - (int)ram_used_kib() * 1024;
+  fd = fs_open("/ram/reuse", CREATE);
+  assert(fd == 3 && fs_lseek(fd, bytes - 1, 0) == bytes - 1);
+  assert(fs_write(fd, "Z", 1) == 1 && ram_used_kib() == CAP / 1024);
+  assert(!fs_lseek(fd, 0, 0));
+  memset(expected, 0, PAGE);
+  for (int end = PAGE; end <= bytes; end += PAGE) {
+    if (end == bytes) expected[PAGE-1] = 'Z';
+    assert(fs_read(fd, data, PAGE) == PAGE && !memcmp(data, expected, PAGE));
+  }
+  assert(!ram_unlink("/reuse") && ram_used_kib() == CAP / 1024 && !fs_close(fd));
+  for (unsigned id = 1; id < 63; id += 2) {
+    snprintf(path, sizeof path, "/ram/f%u", id);
+    fd = fs_open(path, 0);
+    assert(fd == 3 && fs_lseek(fd, -1, 2) == (int)pages(id) * PAGE - 1);
+    assert(fs_read(fd, data, 1) == 1 && data[0] == 1 + id + (pages(id) - 1) * 7);
+    assert(!fs_close(fd) && !fs_remove(path, 0));
+  }
+  assert(!ram_used_kib());
+}
+
 int main(void) {
+  // Even a single leaked group per round would exhaust the spare entries.
+  for (int i = 0; i < 6; ++i) fragmented();
+  puts("XILIANOS RAMFS FRAGMENTATION PASS");
   char buf[PAGE + 1];
   memset(buf, 'M', sizeof buf);
   struct xos_stat st;

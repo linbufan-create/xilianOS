@@ -65,9 +65,10 @@ commands. These are digital checks, independent of a physical display.
 
 ## Build GNU Hello and test larger packages
 
-The [AUR host adapter](aur.md) builds GNU Hello, urlencode, xdump, grepcidr and ddate.
-Use its [offline repository](aur.md#install-by-name) to install all five
-by name with one pacman transaction.
+The [AUR host adapter](aur.md) builds GNU Hello, urlencode, xdump, grepcidr,
+ddate and minised. The [offline repository](aur.md#install-by-name) can
+hold all six. Use two install commands to fit the shell's argument limit.
+The [pipeline example](pipes.md) filters pacman query output with minised.
 To exercise the payload limit with a real executable, use a freshly built
 client in a separate test package called `pmclient`. It contains a second
 copy of the client under a different name. The live test sends a current

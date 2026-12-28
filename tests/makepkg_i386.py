@@ -9,6 +9,7 @@ import tarfile
 BUILD = Path(__file__).resolve().parents[1] / "build"
 # Independent expectations for makepkg ports and one locally packed size probe.
 RECIPES = {
+    "minised": ("1.16-2", "Smaller, faster sed implementation", ("minised",)),
     "ddate": ("0.2.2-3", "PERPETUAL DATE CONVERTER FROM GREGORIAN TO POEE CALENDAR", ("ddate",)),
     "grepcidr": ("2.0-1", "Filter IPv4 and IPv6 addresses matching CIDR patterns", ("grepcidr",)),
     "urlencode": ("1.6.0-1", "base64-like encoder/decoder for URL percent-encoding", ("urlencode",)),
@@ -93,6 +94,14 @@ def run(kernel, name, carrier):
             (f"linux {tool} 3.5.4 3.5.4-1", "0\r\nExit 0"),
             (f"linux {tool} 1:1.0-1 9.9-9", "1\r\nExit 0"),
         ])
+    elif name == "minised":
+        cases.extend([
+            (f"write {base}/i red-red", "OK"),
+            (f"linux {base}/bin/minised s/red/blue/g {base}/i", "blue-blue\r\nExit 0"),
+            (f"linux {base}/bin/minised s/red/blue/ {base}/i", "blue-red\r\nExit 0"),
+            (f"cat {base}/i", "red-red"),
+            (f"rm {base}/i", "OK"),
+        ])
     elif name == "ddate":
         cases.extend([
             (f"linux {base}/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\r\nExit 0"),
@@ -154,6 +163,8 @@ def run(kernel, name, carrier):
     ])
     if name == "vercmp":
         cases.append(("linux /ram/bin/vercmp 1.9-1 1.10-1", "-1\r\nExit 0"))
+    elif name == "minised":
+        cases.append(("linux /ram/bin/minised s/options/XOS/ /ram/pm.conf", "[XOS]\r\nExit 0"))
     elif name == "ddate":
         cases.append(("linux /ram/bin/ddate 1 1 2026", "Sweetmorn, Chaos 1, 3192 YOLD\r\nExit 0"))
     elif name == "grepcidr":

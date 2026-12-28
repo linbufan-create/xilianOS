@@ -31,7 +31,15 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-目前有五个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S ddate grepcidr hello urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，便可用 `pacman -S --noconfirm ddate grepcidr hello urlencode xdump` 一次按名称安装五个程序。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。`grepcidr` 可筛选本地文本里的 IPv4 和 IPv6 地址。运行 `linux /ram/bin/ddate 29 2 2024` 可以把公历闰日换算成 Discordian 历日期。板上缺少可用的实时时钟，日期需要手动指定。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
+目前有六个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S ddate grepcidr hello minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把六个程序分成两批。
+
+```text
+pacman -S --noconfirm ddate grepcidr hello
+pacman -S --noconfirm minised urlencode xdump
+linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
+```
+
+`minised` 会把替换结果写到标准输出，保留原文件。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。`grepcidr` 可筛选本地文本里的 IPv4 和 IPv6 地址。运行 `linux /ram/bin/ddate 29 2 2024` 可以把公历闰日换算成 Discordian 历日期。板上缺少可用的实时时钟，日期需要手动指定。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
 
 在仓库根目录运行 `python -B scripts/makepkg_xos.py xostext` 可将 [cat 和 head](docs/pacman.md#build-cat-and-head) 打包。安装后，`linux /ram/bin/cat /ram/pm.conf` 会执行软件包里的程序。`linux /ram/bin/head -n 1 /ram/pm.conf` 只读取第一行。`cat` 这个 Shell 内置命令仍然保留。
 
@@ -115,7 +123,7 @@ pacman -R --noconfirm machine
 
 [紧凑任务栏](docs/desktop.md#compact-hd-panel) 在 1080p 输出下高 60 像素，应用图标为 36×36，点击区域为 60×54。USB 镜像下在文件管理器中按 **Alt+Up** 退出预览或返回上级目录，按 **Ctrl+R** 刷新目录。
 
-在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。应用列表出现后按 **Enter** 筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
+在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。用左右键、Home、End 或鼠标点击定位光标，按 Backspace 或 Delete 删除光标两边的字符。等待应用列表时会保留光标位置。按 **Enter** 提交筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
 
 按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。搜索忽略英文字母大小写，依次显示名称完全匹配、开头匹配和其他包含关键词的结果，同组保留原顺序，绿色下划线标出匹配位置。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。宽屏列表中，Home 和 End 选中首项和末项，Page Up 和 Page Down 每次移动四项，到头即停。跳转保留筛选条件，不会启动程序。按 **Insert** 可[收藏或取消收藏](docs/desktop.md#launcher-favorites)选中项，最多收藏 8 个应用。搜索框为空时，带金色星标的收藏排在前面。收藏保存在本次系统会话中，重启后清除。
 
@@ -274,6 +282,8 @@ rmdir /ram/work
 
 卡上有受信任的 HELLO.ELF 时，尝试 `cp /sd/HELLO.ELF /ram/demo` 和 `run /ram/demo World`。复制需要新目标，出错时删除不完整的副本。应用程序也可以在 /ram 中创建文件，退出，并将它们留给 shell 或下一个程序。关闭打开的文件会释放其描述符。删除打开的对象返回 EBUSY。非空目录返回 ENOTEMPTY。
 
+完整内核每 16 个块组成一组，所有文件共用一张二级索引表。即使 63 个文件都只占用一部分索引组，也有足够的索引可用。C2 恢复版保留直接索引，节省压缩镜像空间。
+
 640 KiB 数据池使用 160 个 4096 字节的块，位于 [0x60000, 0x100000)，在 ELF 暂存和应用区之间。内核 BSS 保存 63 个文件和目录的元数据，加上挂载根。空文件不消耗块。超出 EOF 的写入用零填充间隙。每次写入在分配前检查总空间，因此 ENOSPC 保留该调用的文件和光标。之前成功的截断或写入是独立的。没有所有权检查或权限，除了挂载策略和描述符模式。只运行受信任的应用程序。
 
 ## ELF32 应用程序
@@ -362,7 +372,9 @@ linux /sd/ABI.ELF alpha "two words"
 
 完整内核支持 [execve](docs/execve.md)。运行中的 Linux 程序可以用 RAMFS 里的另一个可执行文件替换自身，成功后直接进入新程序的入口。调用者最多可传入 16 个参数和 16 条环境字符串，连同路径、指针和 auxv 一起放入 4 KiB 初始栈页。PID、当前目录、umask 和共享文件偏移保持不变。
 
-完整内核的 [fork 和 wait](docs/fork.md) 支持一次创建一个子进程。父进程暂停，子进程可以调用 `execve` 启动已安装的程序。子进程退出后，内核恢复父进程，父进程通过 `waitpid` 或 `wait4` 取得退出状态。[spawn 示例](apps/tools/spawn.c)展示了整个调用过程。父子进程不能并行，子进程如果依赖父进程继续运行，会一直阻塞。
+完整内核的 [fork 和 wait](docs/fork.md) 支持一次创建一个子进程。父进程暂停，子进程可以调用 `execve` 启动已安装的程序。子进程退出后，内核恢复父进程，父进程通过 `waitpid` 或 `wait4` 取得退出状态。[spawn 示例](apps/tools/spawn.c)展示了整个调用过程。父子进程不能并行。
+
+[管道程序](docs/pipes.md)通过 `pipe2`、`fork`、`dup2` 和 `execve` 把前一个程序的标准输出送到后一个程序的标准输入。例如，在 `/ram/bin` 目录下给管道程序传入 `pacman -Q minised | minised s/minised/XOS/`，会得到 `XOS 1.16-2`。竖线由管道程序解析。两个程序依次运行，最多传递 4096 字节。遇到需要等待对端的操作，内核返回 `-EAGAIN`，读端关闭后写入会得到 `-EPIPE`，没有信号投递。
 
 程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。父进程暂停期间，子进程装入的新映像不能越过 `0x400000`。当前没有地址重映射、动态链接或进程隔离。默认紧凑核拒绝 PT_TLS。可选 `-GsTls` 配置为单任务提供一个 GS 基址，使用 `set_thread_area` 和 `get_thread_area` 管理。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
 
@@ -375,6 +387,7 @@ linux /sd/ABI.ELF alpha "two words"
 | 2 | fork | 暂停父进程，子进程先运行。需要空闲的 2 MiB 快照区 |
 | 7、114 | waitpid、wait4 | 回收正常退出的子进程。wait4 的 rusage 参数必须为空 |
 | 11 | execve | 完整内核可替换当前程序。C2 恢复版返回 -ENOSYS |
+| 42、331 | pipe、pipe2 | 完整内核提供一条 4096 字节的匿名管道，支持 O_CLOEXEC 和 O_NONBLOCK |
 | 192 | mmap2 | 仅支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
 | 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
 | 180、181 | pread64、pwrite64 | 按指定的 64 位字节偏移读写，不移动共享文件位置 |

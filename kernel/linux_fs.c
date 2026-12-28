@@ -24,6 +24,16 @@ static unsigned creation_mask;
 static struct descriptor parent_fds[FD_COUNT];
 static unsigned parent_mask;
 static int parent_active;
+
+// Only one runnable process, so both endpoints can use one bounded FIFO.
+// All aliases of an endpoint share its status, including across fork.
+enum { NONBLOCK = 0x800 };
+static struct {
+  uint8_t data[LINUX_PIPE_SIZE];
+  unsigned head, count, serial, flags[2];
+  int open[2];
+} fifo;
+_Static_assert((LINUX_PIPE_SIZE & (LINUX_PIPE_SIZE - 1)) == 0, "FIFO wrap");
 #endif
 // One canonical directory path per VFS slot, shared by all dup aliases.
 // RAMFS cannot move directories or unlink an open directory. The other
@@ -36,6 +46,7 @@ void linux_fd_begin(void) {
   creation_mask = 0022;
 #ifndef XOS_NO_FORK
   parent_active = 0;
+  fifo.open[0] = fifo.open[1] = 0;
 #endif
   memset(open_files, 0, sizeof open_files);
   for (int i = 0; i < FD_COUNT; ++i)
@@ -89,6 +100,66 @@ static int free_fd(unsigned first) {
   return -24;
 }
 
+#ifndef XOS_NO_FORK
+int linux_pipe(void *pair, unsigned flags) {
+  if (flags & ~(O_CLOEXEC | NONBLOCK)) return -22;
+  int rd = free_fd(0);
+  if (rd < 0) return rd;
+  int wr = free_fd(rd + 1);
+  if (wr < 0) return wr;
+  if (fifo.open[0] || fifo.open[1]) return -23; // ENFILE
+  fifo.head = fifo.count = 0;
+  if (!++fifo.serial) ++fifo.serial;
+  fifo.open[0] = fifo.open[1] = 1;
+  fifo.flags[0] = flags & NONBLOCK;
+  fifo.flags[1] = fifo.flags[0] | XOS_O_WRONLY;
+  unsigned close = (flags & O_CLOEXEC) != 0;
+  fds[rd] = (struct descriptor){LINUX_PIPE_R, close};
+  fds[wr] = (struct descriptor){LINUX_PIPE_W, close};
+  int result[2] = {rd, wr};
+  memcpy(pair, result, sizeof result);
+  return 0;
+}
+
+int linux_pipe_bytes(void) { return (int)fifo.count; }
+
+// Called once on the combined writev length before touching the ring.
+// A blocked peer cannot run until we return. Report EAGAIN on a stall
+// even on a blocking descriptor, and EPIPE without signal delivery.
+int linux_pipe_check(unsigned raw, int write, unsigned len) {
+  if (raw != (unsigned)(write ? LINUX_PIPE_W : LINUX_PIPE_R)) return -9;
+  if (!len) return 0;
+  if (!write) return fifo.count || !fifo.open[1] ? 0 : -11;
+  if (!fifo.open[0]) return -32;
+  unsigned space = LINUX_PIPE_SIZE - fifo.count;
+  if (!space || (len <= LINUX_PIPE_SIZE && len > space)) return -11;
+  return 0;
+}
+
+int linux_pipe_io(unsigned raw, int write, void *buf, unsigned len) {
+  int rc = linux_pipe_check(raw, write, len);
+  if (rc) return rc;
+  unsigned available = write ? LINUX_PIPE_SIZE - fifo.count : fifo.count;
+  if (len > available) len = available;
+  unsigned at = (fifo.head + (write ? fifo.count : 0)) & (LINUX_PIPE_SIZE - 1);
+  unsigned first = LINUX_PIPE_SIZE - at;
+  if (first > len) first = len;
+  if (!len) return 0;
+  uint8_t *bytes = buf;
+  if (write) {
+    memcpy(fifo.data + at, bytes, first);
+    memcpy(fifo.data, bytes + first, len - first);
+    fifo.count += len;
+  } else {
+    memcpy(bytes, fifo.data + at, first);
+    memcpy(bytes + first, fifo.data, len - first);
+    fifo.head = (fifo.head + len) & (LINUX_PIPE_SIZE - 1);
+    fifo.count -= len;
+  }
+  return (int)len;
+}
+#endif
+
 int linux_close(unsigned fd) {
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
@@ -100,6 +171,10 @@ int linux_close(unsigned fd) {
   if (parent_active)
     for (unsigned i = 0; i < FD_COUNT; ++i)
       if (parent_fds[i].raw == raw) return 0;
+  if (linux_pipe_end(raw)) {
+    fifo.open[raw - LINUX_PIPE_R] = 0;
+    return 0;
+  }
 #endif
   return fs_close(raw);
 }
@@ -150,7 +225,19 @@ int linux_dup(unsigned oldfd, unsigned newfd, unsigned flags, unsigned nr) {
 int linux_fcntl(unsigned fd, unsigned cmd, unsigned arg) {
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
-  struct description *o = open_files + raw;
+#ifndef XOS_NO_FORK
+  if (linux_pipe_end(raw)) {
+    unsigned *status = fifo.flags + (raw - LINUX_PIPE_R);
+    if (cmd == 1032) return LINUX_PIPE_SIZE; // F_GETPIPE_SZ
+    if (cmd == 3) return (int)*status;
+    if (cmd == 4) {
+      unsigned allowed = NONBLOCK | XOS_O_APPEND;
+      if (arg & ~(allowed | 3u | O_LARGEFILE)) return -22;
+      *status = (*status & 3) | (arg & allowed);
+      return 0;
+    }
+  }
+#endif
   switch (cmd) {
     case 0: case 1030: { // F_DUPFD, F_DUPFD_CLOEXEC
       if (arg >= FD_COUNT) return -22;
@@ -159,8 +246,9 @@ int linux_fcntl(unsigned fd, unsigned cmd, unsigned arg) {
     }
     case 1: return fds[fd].cloexec;
     case 2: fds[fd].cloexec = arg & 1; return 0;
-    case 3: return (int)o->flags;
+    case 3: return (int)open_files[raw].flags;
     case 4: {
+      struct description *o = open_files + raw;
       if (arg & ~(3u | O_LARGEFILE | XOS_O_DIRECTORY | XOS_O_APPEND)) return -22;
       unsigned append = arg & XOS_O_APPEND;
       struct file *f = fs_file(raw);
@@ -213,7 +301,7 @@ int linux_chmod(const char *path, unsigned fd, unsigned mode) {
   }
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
-  if (raw < 3) return -1;
+  if (raw < 3 || linux_pipe_end(raw)) return -1;
   struct file *f = fs_file(raw);
   if (!f) return -9;
   if (f->ops != &ram_ops) return f->ops == &dev_ops ? -1 : -30;
@@ -285,6 +373,13 @@ static int file_info(const char *path, unsigned fd, struct file_info *out) {
   unsigned dev, ino, links = 1, mode, size = 0, perm = 0, rdev = 0;
   int raw = path ? -1 : linux_resolve(fd);
   if (!path && raw < 0) return raw;
+#ifndef XOS_NO_FORK
+  if (linux_pipe_end(raw)) {
+    dev = 5;
+    ino = fifo.serial;
+    mode = 0010600;
+  } else
+#endif
   if (!path && raw < 3) {
     dev = 3;
     ino = 1;
@@ -416,7 +511,7 @@ int linux_positioned(unsigned fd, int write, void *buf, unsigned n, unsigned lo,
   if (hi > INT32_MAX) return -22;
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
-  if (raw < 3) return -29;
+  if (raw < 3 || linux_pipe_end(raw)) return -29;
   struct file *f = fs_file(raw);
   if (!f) return -9;
   if (f->ops == &dev_ops && dev_identity(NULL, f) == DEV_CONSOLE) return -29;
@@ -433,7 +528,7 @@ int linux_positioned(unsigned fd, int write, void *buf, unsigned n, unsigned lo,
 int linux_seek(unsigned fd, int offset, unsigned whence) {
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
-  if (raw < 3) return -29;
+  if (raw < 3 || linux_pipe_end(raw)) return -29;
   struct file *f = fs_file(raw);
   if (f->flags != XOS_O_DIRECTORY) return fs_lseek(raw, offset, whence);
   struct description *o = open_files + raw;
@@ -456,7 +551,7 @@ int linux_seek(unsigned fd, int offset, unsigned whence) {
 int linux_dents(unsigned fd, void *buf, unsigned count, int wide) {
   int raw = linux_resolve(fd);
   if (raw < 0) return raw;
-  if (raw < 3 || fs_file(raw)->flags != XOS_O_DIRECTORY) return -20;
+  if (raw < 3 || linux_pipe_end(raw) || fs_file(raw)->flags != XOS_O_DIRECTORY) return -20;
   struct description *o = open_files + raw;
   unsigned used = 0;
   while (used < count || !used) {

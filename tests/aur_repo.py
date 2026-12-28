@@ -62,12 +62,13 @@ def negative(recipes):
 
 TRIO = ["hello", "urlencode", "xdump"]
 QUARTET = ["grepcidr", *TRIO]
-ALL_PORTS = ["ddate", *QUARTET]
-VERSIONS = dict(zip(ALL_PORTS, ("0.2.2-3", "2.0-1", "2.12.3-1", "1.6.0-1", "1.0.0-1")))
+QUINTET = ["ddate", *QUARTET]
+ALL_PORTS = ["ddate", "grepcidr", "hello", "minised", "urlencode", "xdump"]
+VERSIONS = dict(zip(ALL_PORTS, ("0.2.2-3", "2.0-1", "2.12.3-1", "1.16-2", "1.6.0-1", "1.0.0-1")))
 
 
 def exercise_bundle(kernel, guest, desktop, preview, ports):
-    """One transaction under /ram, within the 63-byte shell command limit."""
+    """Use at most five -S or -R targets to fit the eight-word launch ABI."""
     from boot_i386 import boot
     from uart_elf import cases, packets, transfer
 
@@ -77,8 +78,8 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
         cases.append((line, reply.replace("\n", "\r\n")))
         return len(cases)
 
-    def expect(prefix):
-        return "".join(f"{prefix} {name} {VERSIONS[name]}\n" for name in ports) + "Exit 0"
+    def expect(prefix, selected):
+        return "".join(f"{prefix} {name} {VERSIONS[name]}\n" for name in selected) + "Exit 0"
 
     names = " ".join(ports)
     bootstrap = (BUILD / "pacman_bootstrap.elf").read_bytes()
@@ -86,12 +87,18 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
         raise AssertionError("Stale pacman bootstrap")
     transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
     transfer(guest, "ELF OK\r\nRepository ready\r\nExit 0", " sync")
-    command("pacman -Sl", expect("offline"))
-    command("pacman -S --noconfirm " + names, expect("installed"))
+    command("pacman -Sl", expect("offline", ports))
+    groups = [ports[:3], ports[3:]] if ports == ALL_PORTS else [ports]
+    for group in groups:
+        command("pacman -S --noconfirm " + " ".join(group), expect("installed", group))
     command("pacman -Qkk " + names, "".join(
         f"{n}: 1 total file, 0 altered files\n" for n in ports) + "Exit 0")
     if "ddate" in ports:
         command("linux /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\nExit 0")
+    if "minised" in ports:
+        command("write /ram/msg red-red", "OK")
+        command("linux /ram/bin/minised s/red/blue/g /ram/msg", "blue-blue\nExit 0")
+        command("cat /ram/msg", "red-red")
     command("write /ram/ip 192.0.2.7", "OK")
     command("linux /ram/bin/grepcidr -c 192.0.2.8 /ram/ip", "0\nExit 1")
     video = None
@@ -100,13 +107,20 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
         video = Wide()
         command("gui", "UI GUI Home Files [HD]")
         if "ddate" in ports:
-            command("ui apps", "UI GUI Apps 1/9 [HD]")
+            command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
             command("ui find ddate", "UI GUI Apps 1/1 [HD]")
             command("ui open", "UI GUI Confirm ddate Args [HD]")
             date_review = command("ui args 1 1 2026", "UI GUI Confirm ddate Args 1 1 2026 [HD]")
             date_out = command("ui launch", "Sweetmorn, Chaos 1, 3192 YOLD\nExit 0\nUI GUI Output ddate 1/1 [HD]")
             command("ui back", "UI GUI Home Files [HD]")
         command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
+        if "minised" in ports:
+            command("ui find minised", "UI GUI Apps 1/1 [HD]")
+            command("ui open", "UI GUI Confirm minised Args [HD]")
+            edit = command("ui args s/red/blue/g /ram/msg", "UI GUI Confirm minised Args s/red/blue/g /ram/msg [HD]")
+            edited = command("ui launch", "blue-blue\nExit 0\nUI GUI Output minised 1/1 [HD]")
+            command("ui back", "UI GUI Home Files [HD]")
+            command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
         command("ui find grep", "UI GUI Apps 1/1 [HD]")
         command("ui open", "UI GUI Confirm grepcidr Args [HD]")
         review = command("ui args -c 192.0.2.7 /ram/ip",
@@ -114,7 +128,8 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
         result = command("ui launch", "1\nExit 0\nUI GUI Output grepcidr 1/1 [HD]")
         command("ui back", "UI GUI Home Files [HD]")
         command("ui exit", "UI Shell")
-    command("pacman -R --noconfirm " + names, expect("removed"))
+    for group in groups:
+        command("pacman -R --noconfirm " + " ".join(group), expect("removed", group))
     command("pacman -Q", "pacman 3.5.4-1\nExit 0")
     for name in ports:
         command("ls /ram/bin/" + name, "Not found")
@@ -128,12 +143,16 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
             from desktop_i386 import save_frames
             items = [(tag, tag + ".png", video.frames[i][0]) for tag, i in (
                 ("grepcidr-review", review), ("grepcidr-output", result))]
+            if "minised" in ports:
+                items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
+                    ("minised-review", edit), ("minised-output", edited)))
             if "ddate" in ports:
                 items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
                     ("ddate-review", date_review), ("ddate-output", date_out)))
             save_frames(items, preview, hd={item[1] for item in items})
             save_frames(items, preview)
-    print("XILIANOS FIVE AUR PORTS PASS" if "ddate" in ports else "XILIANOS FOUR AUR PORTS PASS")
+    size = {4: "FOUR", 5: "FIVE", 6: "SIX"}[len(ports)]
+    print(f"XILIANOS {size} AUR PORTS PASS")
 
 
 def exercise(kernel, guest, desktop=False, preview=None):
@@ -287,8 +306,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.preview and not args.desktop:
         parser.error("Use --preview with --desktop")
-    if not args.check_only and args.ports not in (TRIO, QUARTET, ALL_PORTS):
-        parser.error("Guest transaction test expects [[ddate] grepcidr] hello urlencode xdump in order")
+    if not args.check_only and args.ports not in (TRIO, QUARTET, QUINTET, ALL_PORTS):
+        parser.error("Expected a sorted trio, quartet, quintet or the full six-port set")
     selected = [xaur.PORTS[name].recipe for name in args.ports]
     carrier = validate(selected)
     if not args.check_only:

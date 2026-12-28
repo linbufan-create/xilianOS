@@ -23,8 +23,9 @@ class Port:
     source: str
     download: str
     arch: str
-    members: tuple[str, str]
+    members: tuple[str, ...]
     digests: dict[str, str]
+    build_archive: bool = False
 
     @property
     def archive(self):
@@ -34,6 +35,18 @@ class Port:
 # Pin every input independently of each AUR recipe and its choice of digest.
 GNU = "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
 PORTS = {
+    "minised": Port(xos.MINISED, "bea88586546a2d036829c4b7724ad4e60cca7bd6",
+                    "minised-1.16.tar.gz::https://dl.exactcode.de/oss/minised/minised-1.16.tar.gz",
+                    "https://dl.exactcode.de/oss/minised/minised-1.16.tar.gz",
+                    "x86_64", ("sedcomp.c", "sedexec.c", "sed.h", "LICENSE"), {
+        ".SRCINFO": "72d0f27581abce6204f1617182d762e2f82ea82390307c120e2a3598a5c48e4a",
+        "PKGBUILD": "0ecbb3e9841a624ff327b65ea8039e15df920b04abb38056227231681f20f284",
+        "minised-1.16.tar.gz": "46e072d5d45c9fd3d5b268523501bbea0ad016232b2d3f366a7aad0b1e7b3f71",
+        "sedcomp.c": "18706782e259058055d2cf9cab21a81000df93bf26d0600fc14096b8810ab16d",
+        "sedexec.c": "7aaa6da093560969ba3f08e0cf17a97a73476effc2c1dae8ac8623e9f4ab77a1",
+        "sed.h": "3ec7d410bc56e0f03fcb71e8156d4b7409fe68d5db1396533fe6747f225b9b53",
+        "LICENSE": "37c538d88dec586750e4123cb9d38976ad5838c9507d2da34db04ec212b4c407",
+    }, build_archive=True),
     "ddate": Port(xos.DDATE, "247e7574b2ecb651a06b0b9b137e57fc89bf8e54",
                   "ddate-0.2.2.tar.gz::https://github.com/bo0ts/ddate/archive/v0.2.2.tar.gz",
                   "https://codeload.github.com/bo0ts/ddate/tar.gz/v0.2.2",
@@ -178,6 +191,8 @@ def prepare(port, cache, offline):
                 raise ValueError("Expected an HTTPS download")
             files[archive] = download.read(MAX_ARCHIVE + 1)
     release_data = verify(port, archive, files[archive])
+    if "sha256sums" in fields and fields["sha256sums"] != [sha256(release_data).hexdigest()]:
+        raise ValueError("AUR SHA256 mismatch")
     if "sha512sums" in fields and fields["sha512sums"] != [sha512(release_data).hexdigest()]:
         raise ValueError("AUR SHA512 mismatch")
     with tarfile.open(fileobj=BytesIO(release_data), mode="r:gz") as tar:
@@ -185,7 +200,9 @@ def prepare(port, cache, offline):
             item = tar.getmember(f"{name}-{version}/{filename}")
             if not item.isreg():
                 raise ValueError("Expected regular upstream source files")
-            key = name + ".c" if filename == port.members[0] else Path(filename).name
+            key = Path(filename).name
+            if not port.build_archive and filename == port.members[0]:
+                key = name + ".c"
             files[key] = verify(port, key, tar.extractfile(item).read())
     cache.mkdir(parents=True, exist_ok=True)
     files["commit"] = (rev + "\n").encode("ascii")
@@ -200,7 +217,7 @@ def prepare(port, cache, offline):
             with target.open("xb") as handle:
                 handle.write(data)
     print("Verified", name, port.digests[archive], flush=True)
-    return cache / (name + ".c")
+    return cache / (archive if port.build_archive else name + ".c")
 
 
 def main():

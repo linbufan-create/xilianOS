@@ -5,6 +5,21 @@
 
 #define LINUX_AT_FDCWD ((unsigned)-100)
 
+// Private open descriptions after the three console and four VFS slots.
+// These are internal numbers, never imposed on userspace.
+enum { LINUX_PIPE_R = 7, LINUX_PIPE_W, LINUX_PIPE_SIZE = 4096 };
+static inline int linux_pipe_end(unsigned raw) {
+#if defined(XOS_NO_FORK) || defined(XOS_NO_EXECVE)
+  (void)raw;
+  return 0;
+#else
+  return raw == LINUX_PIPE_R || raw == LINUX_PIPE_W;
+#endif
+}
+int linux_pipe(void *pair, unsigned flags);
+int linux_pipe_bytes(void);
+int linux_pipe_check(unsigned raw, int write, unsigned len);
+int linux_pipe_io(unsigned raw, int write, void *buf, unsigned len);
 void linux_fd_begin(void);
 void linux_fds_fork(void);
 void linux_fds_resume(void);

@@ -4,7 +4,8 @@ The full Tang and PC kernels implement a bounded subset of
 [fork](https://man7.org/linux/man-pages/man2/fork.2.html) and
 [waiting for a child](https://man7.org/linux/man-pages/man2/waitpid.2.html).
 The child runs to completion first. Use this for a command that can finish
-without any help from its parent. There is no time slicing. A child that
+without any help from its parent. The [pipeline example](pipes.md) can pass up to 4096 bytes from a
+producer to a later consumer. There is no time slicing. A child that
 requires the parent to produce input can block indefinitely.
 
 The [spawn tool](../apps/tools/spawn.c) makes the system calls directly.

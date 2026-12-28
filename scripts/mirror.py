@@ -521,6 +521,7 @@ class Viewer:
         self.launcher_keys = False
         self.opening_search = False  # Alt+F2 is waiting for the first Apps frame.
         self.filter_text = None  # An empty draft is a request to clear the filter.
+        self.filter_cursor = 0
         self.argument_history = {}  # Exact basenames, confined to this viewer.
         self.pending_arguments = None
         self.window_menu = None
@@ -881,8 +882,8 @@ class Viewer:
                 if not state & 1 and self.filter_text is None:
                     self.send("APP RECENT")
                 return True
-            if list_key:
-                if (not ctrl and not state & 1 and self.filter_text is None
+            if list_key and self.filter_text is None:
+                if (not ctrl and not state & 1
                         and (symbol != "Delete" or self.view.recent)
                         and (self.view.rows or symbol == "Tab")):
                     self.send(APP_LIST_KEYS[symbol])
@@ -961,12 +962,14 @@ class Viewer:
         self.opening_search = False
         if self.filter_text is not None:
             self.filter_text = None
+            self.filter_cursor = 0
             self.panel.delete("app-filter")
             self.status.config(text=self.last)
             self.panel.configure(cursor="")
 
-    def edit_filter(self, text):
+    def edit_filter(self, text, cursor=0):
         self.filter_text = text
+        self.filter_cursor = cursor
         self.cancel_click = True
         self.panel.configure(cursor="")
         self.panel.delete("app-filter")
@@ -981,34 +984,46 @@ class Viewer:
         font = ("Consolas", -8*s, "bold")
         self.panel.create_text(37*s, 48*s, text=">", anchor="w", fill="#9be9d8",
                                font=font, tags="app-filter")
-        label = self.panel.create_text(48*s, 48*s, text=text, anchor="w", fill="#fffaff",
-                                       font=font, tags=("app-filter", "filter-value"))
-        caret = self.panel.bbox(label)[2] if text else 48*s
+        self.panel.create_text(48*s, 48*s, text=text, anchor="w", fill="#fffaff",
+                               font=font, tags=("app-filter", "filter-value"))
+        caret = 48*s + self.root.tk.call("font", "measure", font, text[:cursor])
         self.panel.create_line(caret, 43*s, caret, 53*s, fill="#ffcbeb", width=s,
                                tags=("app-filter", "filter-caret"))
         if self.opening_search:
             self.status.config(text="Opening Apps   /   Type to search, Esc to cancel")
         else:
-            self.status.config(text=f"Local filter   /   {len(text)}/22   /   Enter to apply, Esc to cancel")
+            self.status.config(text=f"Local filter   /   {len(text)}/22   /   Left/Right to edit, Enter to apply, Esc to cancel")
 
     def filter_key(self, event):
         symbol = event.keysym
         if symbol in ("F9", "F11"):
             return False  # Preserve the launcher toggle and search dialog.
         text = self.filter_text
+        i = self.filter_cursor
         char = getattr(event, "char", symbol)
         if len(char) == 1 and APP_QUERY.fullmatch(char):
-            query = (text or "") + char
+            draft = text or ""
+            query = draft[:i] + char + draft[i:]
             if APP_QUERY.fullmatch(query):
-                self.edit_filter(query)
+                self.edit_filter(query, i+1)
         elif text is None:
             # Unsupported input from a different layout must not fall
             # through to a physical letter or digit shortcut (Q, 3, ...).
             return len(symbol) == 1 or key_name(symbol) in TASK_DIGITS
         elif symbol == "Escape":
             self.cancel_filter()
-        elif symbol == "BackSpace":
-            self.edit_filter(text[:-1])
+        elif symbol == "Home":
+            self.edit_filter(text, 0)
+        elif symbol == "End":
+            self.edit_filter(text, len(text))
+        elif symbol == "Left" and i:
+            self.edit_filter(text, i-1)
+        elif symbol == "Right" and i < len(text):
+            self.edit_filter(text, i+1)
+        elif symbol == "BackSpace" and i:
+            self.edit_filter(text[:i-1] + text[i:], i-1)
+        elif symbol == "Delete" and i < len(text):
+            self.edit_filter(text[:i] + text[i+1:], i)
         elif symbol in ("Return", "KP_Enter"):
             self.cancel_filter()
             self.send("FIND " + text if text else "FIND")
@@ -1141,8 +1156,8 @@ class Viewer:
         if self.busy or not self.view:
             return
         if self.filter_text is not None:
-            clear = self.view.key(*self.position(event)) == "FIND"
-            self.panel.configure(cursor="hand2" if clear else "")
+            key = self.view.key(*self.position(event))
+            self.panel.configure(cursor={"FIND": "hand2", "F11": "xterm"}.get(key, ""))
             return
         if self.window_menu:
             self.highlight_window_menu(self.window_menu.hit(*self.position(event)))
@@ -1192,7 +1207,11 @@ class Viewer:
             key = self.view.key(*self.position(event))
             if key == "FIND":
                 self.edit_filter("")
-            elif key != "F11":
+            elif key == "F11":
+                # Map the entire field height to the text baseline for hit testing.
+                y = 48 * (self.picture.width() // 320)
+                self.edit_filter(self.filter_text, self.panel.index("filter-value", f"@{event.x},{y}"))
+            else:
                 self.cancel_filter()  # Never pick a stale result.
             return
         if self.stale_menu:
@@ -1410,6 +1429,7 @@ class Viewer:
 
     def draw(self, line):
         draft = self.filter_text if self.opening_search else None
+        draft_cursor = self.filter_cursor
         self.cancel_filter()
         self.dismiss_window_menu(stale=True)
         tag, encoded, status = line.split(" ", 2)
@@ -1497,7 +1517,7 @@ class Viewer:
         if (draft is not None and self.launcher_keys and self.view.page == "Apps"
                 and re.fullmatch(r"UI GUI Apps 1/[1-9][0-9]? \[HD\]", status)
                 and not self.closing and self.inbox.empty() and self.root.focus_displayof() is not None):
-            self.edit_filter(draft)
+            self.edit_filter(draft, draft_cursor)
         if self.check:
             pixels = self.root.tk.call(photo, "data", "-format", "PPM")
             if frame != pixels:

@@ -95,6 +95,13 @@ def run(directory, opts):
         command("write /ram/ip 192.0.2.7", "OK")
         upload("makepkg_grepcidr.elf", " -c 192.0.2.0/24 /ram/ip", "1")
         upload("makepkg_grepcidr.elf", " -c 192.0.2.8 /ram/ip", "0\r\nExit 1", success=False)
+    if opts.pipe:
+        upload("PIPE.ELF", "", "i386 pipe OK")
+    if opts.minised:
+        command("write /ram/msg red-red", "OK")
+        upload("makepkg_minised.elf", " s/red/blue/g /ram/msg", "blue-blue")
+        upload("makepkg_minised.elf", " s/red/blue/ /ram/msg", "blue-red")
+        command("cat /ram/msg", "red-red")
     if opts.fork:
         upload("FORK.ELF", "", "i386 fork wait OK")
         command("ls /ram/.fork-data", "Not found")
@@ -105,6 +112,16 @@ def run(directory, opts):
         upload("EXEC.ELF", " /ram", "i386 execve OK")
         command("rm /ram/child", "OK")
         command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
+    if opts.pipe_packages:
+        upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
+        upload("pm_minised.elf", " put", "Saved /ram/local.pkg.tar")
+        command("pacman -U --noconfirm /ram/local.pkg.tar", "installed minised 1.16-2\r\nExit 0")
+        command("pacman -Qkk minised", "minised: 1 total file, 0 altered files\r\nExit 0")
+        command("cd /ram/bin", "OK")
+        upload("PIPELINE.ELF", " pacman -Q minised | minised s/minised/XOS/", "XOS 1.16-2")
+        command("cd /ram", "OK")
+        command("pacman -R --noconfirm minised", "removed minised 1.16-2\r\nExit 0")
+        command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     if opts.fork_packages:
         upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
         upload("pm_ddate.elf", " put", "Saved /ram/local.pkg.tar")
@@ -153,10 +170,14 @@ if __name__ == "__main__":
     parser.add_argument("--urlencode", action="store_true", help="encode and decode a RAMFS file")
     parser.add_argument("--ddate", action="store_true", help="run the calendar port on explicit dates")
     parser.add_argument("--grepcidr", action="store_true", help="test the offline text filter")
+    parser.add_argument("--pipe", action="store_true", help="exercise Linux pipes, I/O and fork")
+    parser.add_argument("--minised", action="store_true", help="exercise the text editor on RAMFS")
     parser.add_argument("--fork", action="store_true", help="exercise i386 fork, exit and wait")
     parser.add_argument("--execve", action="store_true", help="replace a running guest via int 80h")
     package_mode = parser.add_mutually_exclusive_group()
     package_mode.add_argument("--repo", action="store_true", help="stage and remove the reviewed repository")
+    package_mode.add_argument("--pipe-packages", action="store_true",
+                              help="pipe a pacman query to the installed minised program")
     package_mode.add_argument("--fork-packages", action="store_true",
                               help="fork pacman and the installed calendar program")
     package_mode.add_argument("--exec-packages", action="store_true",
@@ -167,7 +188,8 @@ if __name__ == "__main__":
     parser.add_argument("--embedded", action="store_true", help="boot the compressed C2 shell instead")
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     opts = parser.parse_args()
-    if opts.embedded and (opts.fork_packages or opts.fork or opts.ddate or opts.relative or opts.gs_tls or opts.legacy_tls or opts.hello or opts.xdump
+    if opts.embedded and (opts.pipe or opts.pipe_packages or opts.minised or opts.fork_packages or opts.fork
+                          or opts.ddate or opts.relative or opts.gs_tls or opts.legacy_tls or opts.hello or opts.xdump
                           or opts.urlencode or opts.repo or opts.grepcidr or opts.execve or opts.exec_packages):
         parser.error("the embedded shell does not provide the UART ELF transfer command")
     work = Path(tempfile.mkdtemp(dir=BUILD, prefix="obj_compact_"))

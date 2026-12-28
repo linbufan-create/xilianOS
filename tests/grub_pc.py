@@ -61,7 +61,7 @@ class Serial:
         print("ok", expected, flush=True)
 
 
-def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate):
+def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -111,6 +111,8 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
             serial.upload("FORK.ELF", "", "i386 fork wait OK")
             serial.command("ls /ram/.fork-data", "Not found")
         serial.upload("SPAWN.ELF", " /ram/missing", "spawn: cannot execute\r\nchild exit 127", 127)
+    if pipe:
+        serial.upload("PIPE.ELF", "", "i386 pipe OK")
     if packages or aur or grepcidr or ddate:
         serial.upload("pacman_bootstrap.elf", "", "pacman 3.5.4-1 staged in RAMFS")
         serial.upload("pm_xostext.elf", " put", "Saved /ram/local.pkg.tar")
@@ -181,6 +183,16 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
             serial.upload("SPAWN.ELF", " /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\r\nchild exit 0")
             serial.upload("SPAWN.ELF", " /ram/bin/ddate 29 2 2023",
                           "Invalid date -- out of range\r\nchild exit 255", 255)
+        if pipe:
+            serial.command("rm /ram/local.pkg.tar", "OK")
+            serial.upload("pm_minised.elf", " put", "Saved /ram/local.pkg.tar")
+            serial.command("pacman -U --noconfirm /ram/local.pkg.tar", "installed minised 1.16-2\r\nExit 0")
+            serial.command("pacman -Qkk minised", "minised: 1 total file, 0 altered files\r\nExit 0")
+            serial.command("cd /ram/bin", "OK")
+            serial.upload("PIPELINE.ELF", " ddate 1 1 2026 | minised s/Chaos/XOS/", "Sweetmorn, XOS 1, 3192 YOLD")
+            serial.upload("PIPELINE.ELF", " pacman -Q minised | minised s/minised/XOS/", "XOS 1.16-2")
+            serial.command("cd /ram", "OK")
+            serial.command("pacman -R --noconfirm minised", "removed minised 1.16-2\r\nExit 0")
         serial.command("pacman -R --noconfirm ddate", "removed ddate 0.2.2-3\r\nExit 0")
         serial.command("pacman -Q", "pacman 3.5.4-1\r\nExit 0")
     serial.command("cat /ram/pc", "hello")
@@ -195,6 +207,7 @@ def main():
     parser.add_argument("--musl", action="store_true", help="also send the static musl probe")
     parser.add_argument("--gs-tls", action="store_true", help="also run the compact TLS probes")
     parser.add_argument("--execve", action="store_true", help="test Linux process replacement")
+    parser.add_argument("--pipe", action="store_true", help="check pipe I/O and, with --ddate, minised pipelines")
     parser.add_argument("--fork", action="store_true", help="test i386 fork and wait")
     parser.add_argument("--ddate", action="store_true", help="test the calendar port via pacman")
     parser.add_argument("--grepcidr", action="store_true", help="test grepcidr via pacman")
@@ -209,7 +222,7 @@ def main():
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
         try:
             test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls, args.relative,
-                 args.execve, args.grepcidr, args.fork, args.ddate)
+                 args.execve, args.grepcidr, args.fork, args.ddate, args.pipe)
         finally:
             if vm.poll() is None:
                 vm.terminate()

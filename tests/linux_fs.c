@@ -404,6 +404,26 @@ static void fork_descriptors(void) {
   assert(linux_dents(dir, entry, sizeof entry, 1) == 24 && !strcmp((char *)entry+19, ".."));
   assert(!linux_close(fd) && !linux_close(31) && !linux_close(dir) && !ram_used_kib());
 
+  // Close-on-exec drops only this table's aliases. The suspended parent
+  // keeps its reader alive and sees child output after resumption.
+  linux_fd_begin();
+  int pair[2];
+  assert(!linux_pipe(pair, 0x80000) && pair[0] == 3 && pair[1] == 4);
+  linux_fds_fork();
+  assert(linux_dup(4, 1, 0, 63) == 1);
+  linux_fs_exec();
+  assert(linux_resolve(3) == -9 && linux_resolve(4) == -9);
+  assert(linux_resolve(1) == LINUX_PIPE_W && linux_pipe_io(LINUX_PIPE_W, 1, "p", 1) == 1);
+  linux_fds_resume();
+  assert(linux_resolve(1) == 1 && linux_resolve(3) == LINUX_PIPE_R);
+  assert(linux_fcntl(4, GETFD, 0) == 1 && !linux_close(4));
+  assert(linux_pipe_io(LINUX_PIPE_R, 0, entry, 2) == 1 && entry[0] == 'p');
+  assert(!linux_pipe_io(LINUX_PIPE_R, 0, entry, 1) && !linux_close(3));
+  assert(!linux_pipe(pair, 0x80000));
+  linux_fs_exec();
+  assert(!linux_pipe(pair, 0) && !linux_pipe_bytes());
+  assert(!linux_close(pair[0]) && !linux_close(pair[1]));
+
   // Starting another application must drop stale suspended references.
   assert(linux_open("/ram", 0, 0) == 3);
   linux_fds_fork();

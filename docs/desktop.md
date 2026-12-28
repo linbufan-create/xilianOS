@@ -59,6 +59,8 @@ and accepts the shell commands below.
 | Ctrl+Space | HD USB mirror only | Open or close the application list |
 | Alt+F2 | HD USB mirror only | Open Apps and start typing a search |
 | Ctrl+F | HD USB mirror only | Search the open application list |
+| Left / Right, Home / End (search draft) | HD USB mirror only | Move the caret one character or jump to the start or end |
+| Backspace / Delete (search draft) | HD USB mirror only | Remove the character before or after the caret |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
 | F10 | `ui launch` | Run the reviewed program once and display its console output |
 | F11 in Apps | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
@@ -210,7 +212,7 @@ reads `ui status` and leaves the list alone.
 
 For a quick search in the HD USB viewer, press **Alt+F2** on Home,
 over a window or with the desktop showing. Start typing immediately.
-The viewer keeps your draft locally while the board opens Apps. Once
+The viewer keeps your draft and caret locally while the board opens Apps. Once
 the results list appears, press **Enter** to apply the filter. An early
 Enter is ignored. **Esc** discards the draft and leaves the list open.
 Press Esc again to return to your previous layout.
@@ -222,10 +224,14 @@ open Apps with **F9** and type in the list.
 
 In the current wide USB viewer, start typing in the Apps list to replace
 the search text. Letters and digits, including WASD, R, Q and 1 to 3,
-type into the field here. Previous results dim during editing. Backspace
-removes one character. Clear empties the draft. Press Enter to send the
-whole filter to the board or Esc to discard it. A blank draft clears the
-filter on submission. Changing focus cancels the draft.
+type into the field here. Previous results dim during editing. To fix a
+typo, move the caret with **Left** or **Right**, or click in the draft
+once Apps opens. **Home** and **End** jump to either end. **Backspace**
+removes the character on the left, **Delete** the one on the right.
+While editing, Delete leaves Recent alone. Clear empties the draft.
+Press Enter to send the whole filter to the board or Esc to discard it.
+A blank draft clears the filter on submission. Changing focus cancels
+the draft.
 
 Wait for the updated list, then press Enter again to select a result.
 Holding Enter through the update cannot open the selected item. Opening a
@@ -775,6 +781,9 @@ The Alt+F2 replay starts five searches from the captured desktop and
 tiled windows, with the first character typed before the launcher frame
 arrives. It checks that only `F9` and the submitted `FIND` reach the
 bridge. A held Enter must never open a result.
+Separate host tests edit a draft before and after a delayed Apps frame,
+click inside the search field at both viewer scales and hold Delete
+across an update to the Recent list.
 The favorites replay pins `uname` and Notes, checks that the same screen
 returns after leaving for the shell, then unpins both and compares the
 restored list to its original frame. Native checks also exercise name

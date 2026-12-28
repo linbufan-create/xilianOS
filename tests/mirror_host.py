@@ -1808,6 +1808,25 @@ def check_quick_search(viewer, legacy):
             tap("Escape")
             expect(None)
 
+            # A slow launcher reply must preserve both halves of the draft.
+            viewer.draw(home)
+            tap("F2", alt)
+            for c in "urxencode":
+                tap(c, char=c)
+            tap("Home")
+            tap("Right")
+            tap("Right")
+            tap("Delete")
+            tap("Return")
+            expect("urencode", "F9\n")
+            x = viewer.panel.coords("filter-caret")[0]
+            viewer.draw(apps)
+            assert viewer.panel.coords("filter-caret")[0] == x
+            tap("l", char="l")
+            expect("urlencode")
+            tap("Return")
+            expect(None, "FIND urlencode\n")
+
         for line in (home, panel("Desktop Notes", 1), panel("Notes @max", 1)):
             viewer.draw(line)
             tap("F2", 8)
@@ -1915,6 +1934,16 @@ def check_inline_filter(viewer, legacy):
             x, top, _, bottom = viewer.panel.coords("filter-caret")
             assert 48*unit < x < 195*unit and 40*unit < top < bottom < 56*unit
             assert "22/22" in viewer.status.cget("text")
+            tap("Left")
+            before = viewer.panel.coords("filter-caret")[0]
+            assert 48*unit < before < x
+            tap("z")  # Inserting in the middle still enforces the limit.
+            expect("WaSdRqETgM12345678._+-")
+            assert viewer.panel.coords("filter-caret")[0] == before
+            tap("End")
+            tap("Right")
+            tap("Delete")
+            assert viewer.panel.coords("filter-caret")[0] == x
             tap("BackSpace")
             for invalid in ("/", "\n", "\u0100", "a\nb"):
                 tap("slash", char=invalid)
@@ -1946,6 +1975,45 @@ def check_inline_filter(viewer, legacy):
             expect(sent="Enter\n")
             viewer.draw(review)
             tap("F10")  # Still held from Apps. Never launch a binary.
+            expect()
+
+            # Delete within Recent edits the draft, never the launch history.
+            viewer.draw(panel("Apps 2/4 Recent", 0))
+            for c in "ddxte":
+                tap(c)
+            tap("Home")
+            tap("Left")
+            tap("BackSpace")
+            expect("ddxte")
+            assert viewer.panel.coords("filter-caret")[0] == 48*unit
+            tap("Right")
+            tap("Right")
+            mid = viewer.panel.coords("filter-caret")[0]
+            tap("End")
+            field = SimpleNamespace(x=int(mid), y=55*unit)
+            viewer.hover(field)
+            assert viewer.panel.cget("cursor") == "xterm"
+            viewer.click(field)
+            assert viewer.panel.coords("filter-caret")[0] == mid
+            tap("Delete")
+            tap("b")
+            tap("BackSpace")
+            tap("a")
+            expect("ddate")
+            viewer.click(SimpleNamespace(x=194*unit, y=40*unit))
+            tap("minus", char="-")
+            expect("ddate-")
+            viewer.click(SimpleNamespace(x=31*unit, y=40*unit))
+            tap("minus", char="-")
+            expect("-ddate-")
+            tap("BackSpace")
+            tap("End")
+            tap("BackSpace")
+            press("Delete")
+            tap("Return")
+            expect(sent="FIND ddate\n")
+            viewer.draw(panel("Apps 1/1 Recent", 0))
+            tap("Delete")  # A repeat after readback must not clear Recent.
             expect()
 
         viewer.draw(panel("Apps 0/0", 0))
