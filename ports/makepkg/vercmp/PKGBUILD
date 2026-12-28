@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# MSYS2 builds a Linux i386 program. Keep the host strip tool away from it.
+pkgname=vercmp
+pkgver=3.5.4
+pkgrel=1
+pkgdesc='Compare two package versions with libalpm'
+arch=('i386')
+url='https://sources.archlinux.org/other/pacman/'
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' "pacman-$pkgver.tar.gz")
+noextract=("pacman-$pkgver.tar.gz")
+sha256sums=("$XOS_PORT_SHA256"
+            '8dae177eaca66a521bbc2582a6919c9682e161b457871d03a340410d50fb7e45')
+
+build() {
+  # prepare_pacman verifies the release again before unpacking regular files.
+  pwsh.exe -NoProfile -File xos/scripts/build_vercmp.ps1 -Archive "pacman-$pkgver.tar.gz"
+}
+
+package() {
+  install -Dm755 xos/build/vercmp.elf "$pkgdir/bin/vercmp"
+}

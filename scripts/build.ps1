@@ -1,29 +1,40 @@
-param([switch]$Pack, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [switch]$ShellOnly)
+param([switch]$Pack, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [switch]$ShellOnly, [switch]$FitProm)
 $ErrorActionPreference = 'Stop'
+if ($FitProm -and !$ShellOnly) { throw 'Use -FitProm only with -ShellOnly' }
 $root = Split-Path -Parent $PSScriptRoot
 & "$PSScriptRoot/fatfs.ps1"
 & "$root/scripts/handoff.ps1"
-& "$root/scripts/demo.ps1"
-& "$root/scripts/demo.ps1" -SysTest
-& "$root/scripts/demo.ps1" -Int80
-& "$root/scripts/demo.ps1" -Idt
-& "$root/scripts/demo.ps1" -LinuxAbi
-& "$root/scripts/demo.ps1" -LinuxFiles
-& "$root/scripts/demo.ps1" -LinuxMemory
-& "$root/scripts/demo.ps1" -LinuxFb
-& "$root/scripts/demo.ps1" -FbDemo
-& "$root/scripts/demo.ps1" -LibDemo
-$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
-             "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
-             "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
-             "$root/kernel/vfs.c", "$root/kernel/ramfs.c", "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
-             "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
-if ($ShellOnly) {
-  $sources += "$root/kernel/ui/none.c"
-} else {
-  $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c")
+# Keep ABI.ELF byte-identical for the live reference check. The C2 pROM
+# profile omits symbol tables from the remaining embedded executables.
+foreach ($kind in 'Demo','SysTest','Int80','Idt','LinuxAbi','LinuxFiles','LinuxCwd',
+                  'LinuxMemory','LinuxFb','FbDemo','LibDemo') {
+  $options = @{ Strip = ($FitProm -and $kind -ne 'LinuxAbi') }
+  if ($kind -ne 'Demo') { $options[$kind] = $true }
+  & "$root/scripts/demo.ps1" @options
 }
-$image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources
+$elfLoader = if ($FitProm) { "$root/kernel/elf32_prom.c" } else { "$root/kernel/elf32.c" }
+$dispatcher = if ($FitProm) { "$root/kernel/syscall_prom.c" } else { "$root/kernel/syscall.c" }
+$app = if ($FitProm) { "$root/kernel/app_prom.c" } else { "$root/kernel/app.c" }
+$ramFs = if ($FitProm) { "$root/kernel/ramfs_prom.c" } else { "$root/kernel/ramfs.c" }
+$memory = if ($FitProm) { "$root/kernel/linux_memory_prom.c" } else { "$root/kernel/linux_memory.c" }
+$linuxFs = if ($FitProm) { "$root/kernel/linux_fs_prom.c" } else { "$root/kernel/linux_fs.c" }
+$sources = @("$root/kernel/main.c", $app, "$root/kernel/idt.c", $dispatcher, $elfLoader,
+             "$root/kernel/linux_stack.c", $linuxFs, $memory,
+             "$root/kernel/compact_tls.c",
+             "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
+             "$root/kernel/path.c", "$root/kernel/vfs.c", $ramFs, "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
+             "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
+if (!$FitProm) { $sources += @("$root/kernel/linux_poll.c", "$root/kernel/linux_filemap.c") }
+if ($ShellOnly) {
+  $sources += @("$root/kernel/ui/none.c", "$root/kernel/pkg_none.c")
+} else {
+  & "$root/scripts/packages.ps1"
+  $sources += @("$root/kernel/pkg.c", "$root/kernel/elf_uart.c")
+  $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/wide.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c")
+}
+$sdkOptions = @{}
+if ($FitProm) { $sdkOptions.SplitSections = $true }
+$image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources @sdkOptions
 if (!$image -or !(Test-Path -LiteralPath $image)) { throw 'No kernel image' }
 # A Clang struct copy can introduce REP MOVS on the compact target.
 $listing = Join-Path (Split-Path $image) 'guest.lst'

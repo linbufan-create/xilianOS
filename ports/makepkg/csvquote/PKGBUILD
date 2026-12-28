@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# C program from the pinned csvquote-git revision. No shell helper.
+pkgname=csvquote
+pkgver=0.r52.baf37fa
+pkgrel=1
+pkgdesc='smart and simple CSV processing on the command line'
+arch=('i386')
+url='https://github.com/dbro/csvquote'
+# The GPL port includes the MIT notice in its ELF.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'csvquote.c')
+sha256sums=("$XOS_PORT_SHA256"
+            'a723211bafd8ac545e4ce1ae72cc06118683466e17ba115cd367f99091a31a84')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_csvquote.ps1 -Source csvquote.c
+}
+
+package() {
+  install -Dm755 xos/build/csvquote.elf "$pkgdir/bin/csvquote"
+}

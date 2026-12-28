@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted build for the exact upstream source selected by AUR urlencode.
+pkgname=urlencode
+pkgver=1.6.0
+pkgrel=1
+pkgdesc='base64-like encoder/decoder for URL percent-encoding'
+arch=('i386')
+url='https://github.com/AquilaIrreale/urlencode'
+# The upstream program is GPL-3.0-or-later, the runtime is GPL-3.0-only.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'urlencode.c')
+sha256sums=("$XOS_PORT_SHA256"
+            '2ca17298eb60f4970e5f809902cf68a672379ab1c2513f3459d06e96e40ec323')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_urlencode.ps1 -Source urlencode.c
+}
+
+package() {
+  install -Dm755 xos/build/urlencode.elf "$pkgdir/bin/urlencode"
+}

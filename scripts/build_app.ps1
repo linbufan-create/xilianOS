@@ -1,9 +1,18 @@
 # Build a statically linked XilianOS ELF32 app. No conversion to a flat binary.
 param([switch]$LinuxAbi, [switch]$Libc, [switch]$Int80, [string]$Source = "$PSScriptRoot/../apps/hello.c",
-      [string]$Output = "$PSScriptRoot/../build/HELLO.ELF")
+      [string]$Output = "$PSScriptRoot/../build/HELLO.ELF", [switch]$Pie, [switch]$Strip, [switch]$SelfReloc)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-if ($LinuxAbi -and !$PSBoundParameters.ContainsKey('Source')) { $Source = "$root/tests/linux_entry.s" }
+if ($SelfReloc -and (!$Pie -or !$PSBoundParameters.ContainsKey('Source'))) {
+  throw 'Self relocation requires -LinuxAbi -Pie and a guest source with _start.'
+}
+if ($Pie) {
+  if (!$LinuxAbi -or !$PSBoundParameters.ContainsKey('Output') -or !$Output) {
+    throw 'Static PIE requires -LinuxAbi and an explicit -Output file.'
+  }
+  if (!$PSBoundParameters.ContainsKey('Source')) { $Source = "$root/tests/linux_pie.s" }
+}
+if ($LinuxAbi -and !$Pie -and !$PSBoundParameters.ContainsKey('Source')) { $Source = "$root/tests/linux_entry.s" }
 if ($LinuxAbi -and !$PSBoundParameters.ContainsKey('Output')) { $Output = "$root/build/ABI.ELF" }
 if ($Libc -and !$PSBoundParameters.ContainsKey('Source')) { $Source = "$root/apps/libdemo.c" }
 if ($Libc -and !$PSBoundParameters.ContainsKey('Output')) { $Output = "$root/build/LIBC.ELF" }
@@ -20,8 +29,9 @@ if ($ld) {
   $argsLd = @('-flavor','gnu')
 }
 $flags = @('--target=i386-none-elf','-march=i386','-std=c11','-Oz','-ffreestanding',
-           '-msoft-float','-mno-sse','-mno-mmx','-fno-pic','-fno-pie','-fno-stack-protector',
+           '-msoft-float','-mno-sse','-mno-mmx','-fno-stack-protector',
            '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-Wall','-Wextra')
+if ($Pie) { $flags += '-fPIE' } else { $flags += @('-fno-pic','-fno-pie') }
 if ($Int80) { $flags += '-DXOS_INT80=1' }
 if ($LinuxAbi) {
   if ($Libc -or $Int80) { throw 'Linux entry cannot use the native runtime' }
@@ -44,9 +54,31 @@ if ($Libc) {
 }
 & clang @flags @includes -c (Resolve-Path -LiteralPath $Source).Path -o "$dir/app.o"
 if ($LASTEXITCODE) { throw 'Application compilation failed' }
-$layout = if ($LinuxAbi) { @('--image-base=0x100000','--fatal-warnings','-e','_start') } else { @('-T',"$root/apps/app.ld") }
+$layout = if ($Pie) {
+  $start = '_start'
+  if ($SelfReloc) {
+    & clang --target=i386-linux-gnu -march=i386 -c "$root/apps/pie_start.s" -o "$dir/pie_start.o"
+    if ($LASTEXITCODE) { throw 'Static PIE startup assembly failed' }
+    $extra += "$dir/pie_start.o"
+    $start = '_xos_pie_start'
+  }
+  @('-pie','--no-dynamic-linker','--fatal-warnings','-e',$start)
+} elseif ($LinuxAbi) {
+  @('--image-base=0x100000','--fatal-warnings','-e','_start')
+} else {
+  @('-T',"$root/apps/app.ld")
+}
+if ($Strip) { $argsLd += '--strip-all' }
 & $linker @argsLd -m elf_i386 -static --gc-sections @layout -o "$dir/app.elf" "$dir/app.o" @extra
 if ($LASTEXITCODE) { throw 'Application link failed' }
-if ((Get-Item "$dir/app.elf").Length -gt 131072) { throw 'ELF exceeds 128 KiB' }
+if ((Get-Item "$dir/app.elf").Length -gt 3145728) { throw 'ELF exceeds 3 MiB' }
+if ($Pie) {
+  # -static -pie can still require runtime relocations, e.g. for a pointer
+  # initializer. Only publish an image accepted by the kernel loader.
+  $policy = @()
+  if ($SelfReloc) { $policy += '--self-reloc' }
+  $report = & python -B "$PSScriptRoot/check_elf.py" @policy "$dir/app.elf"
+  if ($LASTEXITCODE) { throw "Unsupported static PIE: $report" }
+}
 Copy-Item -LiteralPath "$dir/app.elf" -Destination $Output
 Write-Output (Resolve-Path -LiteralPath $Output).Path

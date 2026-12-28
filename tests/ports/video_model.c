@@ -7,10 +7,13 @@
 static unsigned revision, x, y, start, low, active, full, direct, busy;
 static uint8_t attr, ch[30][80], color[30][80], vram[19200];
 unsigned serial_bytes, video_bytes, cursor_on;
+uint8_t wide_frame[28800];
+static unsigned wide_on, wide_full, wide_pos, wide_low;
 int stalled, no_sample;
 
 void set_board(unsigned version) {
   revision = version;
+  wide_on = wide_full = wide_pos = wide_low = 0;
   x = y = start = low = active = full = direct = busy = 0;
   serial_bytes = video_bytes = stalled = no_sample = 0;
   cursor_on = 1;
@@ -33,6 +36,8 @@ uint8_t tn20_in(uint16_t port) {
     case 0x3d9: return ch[y][x];
     case 0x3da: return color[y][x];
     case 0x3db: return vram[start];
+    case 0x3dc: return revision == 3 ? 0xd2 : 0xff;
+    case 0x3dd: return revision == 3 ? 0xe0 | wide_full * 2 | wide_on : 0xff;
     default: assert(0); return 255;
   }
 }
@@ -41,7 +46,25 @@ void tn20_out(uint16_t port, uint8_t data) {
   assert(revision);
   if (revision == 1) assert(port == 0x3d0 || port == 0x3d1);
   switch (port) {
+    case 0x3dd:
+      assert(revision == 3);
+      if (data < 2) { assert(!data || wide_full); wide_on = data; }
+      else if (data == 2) wide_pos = 0;
+      else {
+        assert(wide_full && data >= 128);
+        wide_pos = (data - 128) * 256 + wide_low;
+        assert(wide_pos < sizeof wide_frame);
+      }
+      break;
+    case 0x3de:
+      assert(revision == 3);
+      ++video_bytes;
+      wide_frame[wide_pos++] = data;
+      if (wide_pos == sizeof wide_frame) { wide_pos = 0; wide_full = 1; }
+      break;
+    case 0x3df: assert(revision == 3); wide_low = data; break;
     case 0x3d0:
+      if (data < 2 || data == 4 || data == 5) wide_on = 0;
       switch (data) {
         case 0: active = 0; break;
         case 1: assert(full); active = 1; break;

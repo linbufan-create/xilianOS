@@ -36,16 +36,31 @@ struct fs_ops {
 };
 
 extern const struct fs_ops fat_ops, ram_ops, dev_ops;
-enum { DEV_ROOT = 1, DEV_FB, DEV_CONSOLE };
+enum { DEV_ROOT = 1, DEV_FB, DEV_CONSOLE, DEV_NULL, DEV_ZERO, DEV_FULL };
 unsigned dev_identity(const char *path, const struct file *f);
 int dev_seek(struct file *f, unsigned pos);
+// These devices have st_size == 0 but do not use a file position or EOF
+// derived from that size. Keep the framebuffer's normal bounded I/O.
+static inline int dev_stream(const struct file *f) {
+  if (f->ops != &dev_ops) return 0;
+  unsigned id = dev_identity(0, f);
+  return id == DEV_NULL || id == DEV_ZERO || id == DEV_FULL;
+}
 // RAM node identity and lifetime for Linux status and unlink semantics.
 int ram_identity(const char *path, struct file *file, unsigned *mode, unsigned *links);
 unsigned ram_used_kib(void);
 unsigned ram_parent(struct file *file);
 void ram_set_mode(struct file *file, unsigned mode);
+int ram_chmod(const char *path, struct file *file, unsigned mode);
+int ram_mkdir_mode(const char *path, unsigned mode);
 int ram_unlink(const char *path);
+int ram_rename(const char *from, const char *to);
+void ram_mark_installed(struct file *file);
+int ram_installed(const char *path);
+#define XOS_PACMAN_PATH "/ram/bin/pacman"
+int ram_executable(const char *path);
 void fat_probe(void);
 struct file *fs_file(unsigned fd);
+int fs_positioned(struct file *f, int write, void *buf, unsigned n, unsigned pos);
 int fs_next(unsigned fd, struct xos_dirent *ent, struct listing *extra);
 #endif

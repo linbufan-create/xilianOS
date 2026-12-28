@@ -3,7 +3,7 @@
 #ifndef XOS_SPI_H
 #define XOS_SPI_H
 #include <stdint.h>
-enum { NOR_CMD = 0x9c, NOR_DATA = 0x9d, NOR_SIZE = 0x40000 };
+enum { NOR_CMD = 0x9c, NOR_DATA = 0x9d, NOR_SIZE = 0x40000, HALF_SLOT = NOR_SIZE / 2 };
 
 static void nor_stop(void) { tn20_out(NOR_CMD, 0); }
 

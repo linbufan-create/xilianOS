@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted build for the exact upstream source selected by AUR hexd.
+pkgname=hexd
+pkgver=1.1.0
+pkgrel=1
+pkgdesc='colourful, human-friendly hexdump tool'
+arch=('i386')
+url='https://github.com/FireyFly/hexd'
+# The GPL port includes the MIT notice in its ELF.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'hexd.c')
+sha256sums=("$XOS_PORT_SHA256"
+            '983dcf5fd729bad33d90c9f611cbfdef441e6c77030a7439a6683b459fb9360c')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_hexd.ps1 -Source hexd.c
+}
+
+package() {
+  install -Dm755 xos/build/hexd.elf "$pkgdir/bin/hexd"
+}

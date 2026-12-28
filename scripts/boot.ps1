@@ -7,10 +7,12 @@ param(
   [switch]$Int80,
   [switch]$Idt,
   [switch]$CheckSD,
-  [ValidateSet('TUI')][string]$Desktop,
+  [ValidateSet('Menu','TUI','GUI')][string]$Desktop,
+  [switch]$Mirror,
   [switch]$ShellOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($Mirror -and !$Desktop) { $Desktop = 'Menu' }
 if ($Desktop -and $ShellOnly) { throw 'The shell-only build has no desktop' }
 if ($Desktop -and $Test) { throw 'Choose either -Desktop or -Test' }
 if ($CheckSD -and !$Test) { throw 'Use -CheckSD with -Test' }
@@ -28,12 +30,19 @@ function Read-XosLine([string]$Label) {
   return $text
 }
 function Invoke-XosCommand([string]$Line) {
-  # Pace the short UART FIFO, especially for pasted text.
-  foreach ($ch in $Line.ToCharArray()) {
-    $uart.Write([string]$ch)
-    Start-Sleep -Milliseconds 2
+  # Large static executables and SD boot both include sector reads and SDRAM copies.
+  $uart.ReadTimeout = if ($Line -cin @('sdboot','ui launch') -or $Line -cmatch '^(run|linux|pacman) ') { 120000 } else { 15000 }
+  # The XL33 loader enables a 16-byte FIFO. Fit one key command plus
+  # its terminator in one burst. Longer lines keep the conservative pacing.
+  if ($Line.StartsWith('ui ') -and $Line.Length -lt 16) {
+    $uart.Write($Line + [char]13)
+  } else {
+    foreach ($ch in $Line.ToCharArray()) {
+      $uart.Write([string]$ch)
+      Start-Sleep -Milliseconds 2
+    }
+    $uart.Write([string][char]13)
   }
-  $uart.Write("`r")
   if ($Line -ceq 'halt') {
     return $uart.ReadTo("XL32 READY`r`n").Trim()
   }
@@ -83,8 +92,15 @@ try {
   }
   Write-Output $info
   if ($Test) {
-    $expectedHelp = "help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`nmounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo|dump  clear  cursor X Y  color FG BG`r`nfb demo|show|text|test|dump  run :fb  linux :fb"
-    if (!$ShellOnly) { $expectedHelp += "`r`nui tui|home|prev|next|open|back|refresh|note TEXT|status|exit" }
+    $expectedHelp = "help  info  sd  sdboot  ls [PATH]  cat PATH  run PATH [ARGS]  linux PATH [ARGS]  put TEXT  get  halt`r`npwd  cd [PATH|-]  mounts  mkdir PATH  rmdir PATH  rm PATH  write PATH TEXT  append PATH TEXT  cp SRC DST  save /ram/SRC NAME.EXT`r`nscreen info|test|demo|dump  clear  cursor X Y  color FG BG`r`nfb demo|show|text|test|dump  run :fb  linux :fb"
+    if (!$ShellOnly) { $expectedHelp += "`r`nui menu|tui|gui|toggle|home|prev|next|open|back|refresh|note TEXT|status|exit" }
+    # Earlier 0.3 HD installations use the same banner without cwd support.
+    if ($Attach -and (Invoke-XosCommand 'pwd') -ceq 'Unknown command') {
+      $expectedHelp = $expectedHelp.Replace('pwd  cd [PATH|-]  mounts', 'mounts')
+    }
+    if (!$ShellOnly -and (!$Attach -or (Invoke-XosCommand 'xpm') -cne 'Unknown command')) {
+      $expectedHelp += "`r`nxpm -Ss [TERM] | -Q [NAME] | -S NAME | -R NAME"
+    }
     Assert-XosReply 'help' $expectedHelp
     if (!$Attach) {
       Assert-XosReply 'get' ''
@@ -144,15 +160,24 @@ try {
     }
     Assert-XosReply 'halt' "Returning to ROM`r`nXL32 DONE"
     Write-Output 'XILIANOS BOOT PASS'
-  } elseif ($Desktop) {
-    . "$PSScriptRoot/desktop.ps1"
-    Invoke-XosDesktop $Desktop
   } else {
+    if ($Desktop) {
+      . "$PSScriptRoot/desktop.ps1"
+      if ($Mirror) { . "$PSScriptRoot/mirror.ps1" }
+      Invoke-XosDesktop $Desktop
+    }
     Write-Host 'Type help for commands. Ctrl+C detaches.'
+    if ($Desktop) { Write-Host 'Type ui, tui or gui to return to keyboard navigation.' }
     while ($true) {
       $line = Read-XosLine 'xos>'
       if ($null -eq $line) { break }
       if ($line -cmatch '[^ -~]') { Write-Warning 'Printable ASCII only'; continue }
+      # Only the interactive bridge takes over keys. Plain attach stays line-based.
+      if ($Desktop -and $line -cmatch '^(ui|tui|gui|ui (menu|tui|gui))$') {
+        $mode = if ($line -ceq 'ui') { 'Menu' } else { $line -creplace '^ui ', '' }
+        Invoke-XosDesktop $mode
+        continue
+      }
       Write-Output (Invoke-XosCommand $line)
       if ($line -ceq 'halt') { break }
     }

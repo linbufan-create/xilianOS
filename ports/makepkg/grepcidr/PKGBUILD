@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted build for the exact upstream source selected by AUR grepcidr.
+pkgname=grepcidr
+pkgver=2.0
+pkgrel=1
+pkgdesc='Filter IPv4 and IPv6 addresses matching CIDR patterns'
+arch=('i386')
+url='https://www.pc-tools.net/unix/grepcidr/'
+# Upstream grepcidr.c is GPL-2.0-or-later, linked here with GPL-3.0-only code.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'grepcidr.c')
+sha256sums=("$XOS_PORT_SHA256"
+            '437b694ac7048fd5f340aa06ea8b52b18533be5f703aca9122dd59ad7767ad30')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_grepcidr.ps1 -Source grepcidr.c
+}
+
+package() {
+  install -Dm755 xos/build/grepcidr.elf "$pkgdir/bin/grepcidr"
+}

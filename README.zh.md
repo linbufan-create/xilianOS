@@ -2,11 +2,170 @@
 
 ## XilianOS 0.3-dev (中文)
 
-星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的单任务 32 位操作环境，支持串口和可选的屏幕输出。灵感来自昔涟。
+星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的 32 位操作环境，支持串口和可选的屏幕输出。灵感来自昔涟。
 
-[内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。没有多任务或内存隔离。
+另有独立的 [GNU GRUB 启动版](docs/grub_pc.md)。在 QEMU 中从光盘镜像启动 i386 PC 内核，通过 Multiboot v1 进入 XilianOS。PC 版使用 COM1 串口和临时 RAMFS，保留 Tang Nano 20K 原有启动方式。
 
-[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面，可以只读浏览文件、记录内存便笺和查看系统信息。运行新版 C2 内核时输入 `tui`，或用 `-Attach -Desktop TUI` 连接，通过电脑键盘和 USB 串口操作。
+```powershell
+pwsh -NoProfile -File scripts/build_pc.ps1
+wsl -d Ubuntu --exec python3 -B scripts/grub_iso.py
+wsl -d Ubuntu --exec python3 -B tests/grub_pc.py
+```
+
+[内核](kernel/main.c)运行在 FPGA 的 SDRAM 中。[FAT32 后端](kernel/fs.c)使用板载 microSD 槽。PowerShell 处理终端输入和串口传输。Shell 加载受信任的静态 ELF32 应用。RAMFS 支持 SDRAM 中的写入。SD 文件创建需要单独的显式操作。同一时刻只运行一个任务。父进程可以启动一个子进程并取得退出状态。进程之间没有硬件内存隔离。
+
+用 [xos-cc 编译驱动](docs/compiler.md) 可以把普通 C 程序编译成适合星璃核紧凑版的 i386 ELF。它自动设置目标架构、链接精简 C 运行库，并将部分不支持的指令转换成紧凑核能执行的指令。以下示例需要运行完整版内核，串口号按实际情况选择。
+
+```powershell
+python -B scripts/xos_cc.py -o build/CC.ELF tests/cc/main.c tests/cc/stats.c
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/CC.ELF -Arguments XilianOS
+```
+
+示例统计字符串长度和元音数量，输出 `XilianOS: 8 bytes, 4 vowels`。驱动可处理多份源文件，暂时不能自动补齐缺失的系统调用、库和构建工具。
+
+[离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。XPM 使用独立的内置目录。
+
+[上游 pacman 移植](docs/pacman.md)将 Arch 的 pacman 3.5.4 前端和 libalpm 本地事务、数据库代码编译为同一个 Linux i386 ELF。完整版内核启动后，在空闲串口上运行以下命令，向 RAMFS 写入程序、配置和自身的软件包记录。
+
+```powershell
+pwsh -NoProfile -File scripts/stage_pacman.ps1 -Port COM4
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+在板端输入 `pacman -Q` 查看包名和版本，`pacman -Qq` 只列名称，`pacman -Ql pacman` 列出文件。可用 `pacman -Qo /ram/bin/pacman` [查文件归属](docs/pacman.md#query-semantics)，加上 `-q` 只输出包名。安装欢迎程序后，执行 `pacman -Qi motd-data` 可以看到哪些已安装的程序依赖这个包。桌面 System 页面显示可执行文件是否就绪。本地包数据库与 XPM 分开。每次内核重启后需重新装入。已有 `/ram/db`、`/ram/pm.conf` 或 `/ram/bin/pacman` 时，初始化程序会拒绝覆盖。
+
+[查找已安装的软件包](docs/pacman.md#searching-installed-packages)时，可以用 `pacman -Qs uname` 按描述找到 `machine`。移走原始安装包后仍可搜索。加 `-q` 只列包名。想查离线仓库里有哪些可安装的包，用 `pacman -Ss uname`。同一个数据库请始终使用新版客户端，旧版可能拒绝带有新描述字段的记录。
+
+可以在电脑上[用 Git 和 makepkg 构建软件包](docs/pacman.md#build-vercmp-with-git-and-makepkg)。运行 `python -B scripts/makepkg_vercmp.py`，由 [PKGBUILD](ports/makepkg/vercmp/PKGBUILD) 调用交叉编译工具，生成 Arch 的 `vercmp` 版本比较工具及板端适配包。用 `python -B scripts/check_elf.py build/makepkg_vercmp.elf` 可先[检查 ELF 布局与初始栈](docs/uart_elf.md#offline-layout-check)，不会运行程序。指令集与系统调用还需实测。
+
+在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
+
+目前有十一个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
+
+```text
+pacman -S --noconfirm csvquote ddate grepcidr hello
+pacman -S --noconfirm hexd minised urlencode xdump
+linux /ram/bin/hexd -p -w4 /ram/pm.conf
+linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
+```
+
+在电脑端构建命令末尾加 `--inbox qprint fex bgrep` 可同时构建另外三个软件包。按[单包传输步骤](docs/aur.md#one-extra-package)逐个发送 `pm_qprint.elf`、`pm_fex.elf` 和 `pm_bgrep.elf`。每次用 `pacman -U` 安装并核对成功，再移除自己的传输文件，给下一个包腾出位置。输入文件 `/ram/qp` 中若有 `X=69lian=21`，运行 `linux /ram/bin/qprint -d /ram/qp` 会输出 `Xilian!`。要从 `red:green:blue` 提取第二列，将这段文字存入 `/ram/fields`，再运行 `linux /ram/bin/fex -f /ram/fields :2`，输出为 `green`。`fex` 也能从管道读入，支持负索引、范围和组合选择，单行最多 4096 字节，暂不支持正则表达式。要在包含 `XOS-XOS` 的文件中搜索二进制模式，运行 `linux /ram/bin/bgrep -b 58??53 /ram/bytes`，匹配偏移为 0 和 4。离线仓库仍限八个包，AUR 配方审查和编译在电脑上完成。
+
+电脑端指定 `csvquote-git`，板端的包名和命令名都是 `csvquote`。用 `linux /ram/bin/csvquote -q Q /ram/csv` 可以保护 Q 引号内的分隔符，对输出流使用 `-u` 可还原。只移植了 C 程序，未包含 `csvheader` 脚本。
+
+`hexd` 可以查看文件或标准输入，`-p -w4` 指定纯文本格式和每行四字节。`minised` 会把替换结果写到标准输出，保留原文件。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。`grepcidr` 可筛选本地文本里的 IPv4 和 IPv6 地址。运行 `linux /ram/bin/ddate 29 2 2024` 可以把公历闰日换算成 Discordian 历日期。板上缺少可用的实时时钟，日期需要手动指定。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
+
+在仓库根目录运行 `python -B scripts/makepkg_xos.py xostext` 可将 [cat 和 head](docs/pacman.md#build-cat-and-head) 打包。安装后，`linux /ram/bin/cat /ram/pm.conf` 会执行软件包里的程序。`linux /ram/bin/head -n 1 /ram/pm.conf` 只读取第一行。`cat` 这个 Shell 内置命令仍然保留。
+
+[本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 96 KiB。支持检查已安装的直接依赖，暂不支持联网下载、签名验证或远程软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
+
+```
+python -B scripts/pacman_demo.py
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_deliver.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+若要试用 gzip 版，将传输命令中的 `pm_deliver.elf` 换成 `pm_deliver_gzip.elf`，安装路径换成 `/ram/local.pkg.tar.gz`。板上 pacman 负责解压和 CRC32 校验。`-Qk` 只检查登记的文件是否存在，`-Qqk` 只列出缺失项，发现缺失时返回 1。
+
+用 [`pacman -Qkk`](docs/pacman.md#checking-installed-files) 核对安装时记录的大小、权限和内容校验值。`pacman -Qqkk` 只列出异常文件。新初始化的会话也能检查 pacman 自身和 `pm.conf`。旧记录缺少校验值时会报错，不会当作检查通过。此功能用于发现改动，不能验证软件包来源。
+
+安装前可[直接查看归档](docs/pacman.md#inspecting-an-archive)。`pacman -Qp` 显示包名和版本，加 `i` 查看依赖、架构和大小，加 `l` 查看将要写入的路径。查询支持原始和 gzip 压缩的 ustar 包，不会安装文件或锁定软件包数据库。
+
+在板端查看归档、安装、查询、执行和卸载。程序通过 Linux i386 系统调用读取机器类型，预期输出 `i386`。示例包归档留在 `/ram/local.pkg.tar`，卸载时只移除对应的程序与记录。
+
+```
+pacman -Qpil /ram/local.pkg.tar
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Ql machine
+pacman -Qk machine
+pacman -Qkk machine
+linux /ram/bin/machine -m
+pacman -R --noconfirm machine
+```
+
+用 `python -B scripts/pacman_demo.py --chmod` 构建[数字模式 chmod 软件包](docs/pacman.md#changing-file-modes)。安装后可以对自己创建的 RAMFS 文件执行 `linux /ram/bin/chmod 600 /ram/example`。如果修改的是 pacman 管理的文件，`pacman -Qkk` 会报告权限变化。
+
+[多文件安装示例](docs/pacman.md#installing-multiple-programs)将 `echo`、`id`、`uname` 和 `wc` 四个静态 Linux i386 程序打成一个 `xostools` 包。在未安装同名工具的会话中，使用 `python -B scripts/pacman_demo.py --tools` 构建，再用 `build/pm_tools_gzip.elf` 传输。板端执行 `pacman -U --noconfirm /ram/local.pkg.tar.gz` 安装，`pacman -Qk xostools` 检查文件，`linux /ram/bin/uname -m` 运行其中一个程序。`pacman -R --noconfirm xostools` 卸载前会核对全部文件的路径、大小、权限和内容校验值。任何一个被修改，都将阻止整包卸载。
+
+[版本依赖示例](docs/pacman.md#checking-local-dependencies)把欢迎文字和读取它的 Linux i386 程序分成 `motd-data`、`motd` 两个包。板端执行 `pacman -T motd-data>=1.9`，版本满足时返回 0，缺少依赖时列出未满足的条件并返回 127。每个包可声明最多 8 项直接依赖。用 `-U` 安装单个归档时，需要先装好依赖。如果只卸载 `motd-data`，仍依赖它的程序会阻止卸载。
+
+传入示例中的两个归档后，执行 `pacman -Up /ram/local.pkg.tar.gz /ram/local.pkg.tar` [预览本地安装顺序](docs/pacman.md#previewing-local-archives)。客户端按依赖顺序列出原路径，检查安装位置是否冲突，不获取数据库锁，也不写入文件。
+
+确认计划后，运行 `pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar` [一次安装多个本地软件包](docs/pacman.md#installing-several-local-archives)。即使程序写在前面，客户端也会先装数据包，再装程序。依赖只从已安装的软件包和本次指定的归档中查找。每次用 `-U` 升级时只接受一个新版归档。
+
+用 `pacman -Rp motd-data motd` [预览卸载顺序](docs/pacman.md#previewing-a-removal)。程序依赖数据包，所以 `motd` 排在 `motd-data` 前面。预览会核对文件内容，不获取数据库锁，也不删除文件。用 `pacman -Rp --print-format=%n:%s motd` 可以查看安装后的实际字节数。
+
+[一起卸载](docs/pacman.md#removing-several-packages)时可以用 `pacman -R --noconfirm motd-data motd`。客户端会先核对两个包的文件和安装记录，再先卸载程序，后卸载数据。如果还有其他程序需要这份数据，两个包都会保留。
+
+想[顺带清理不再需要的依赖](docs/pacman.md#removing-unneeded-dependencies)，用 `pacman -Rsp motd` 预览，确认名单后执行 `pacman -Rs --noconfirm motd`。如果 `motd-data` 是自动安装的依赖，且没有其他程序需要它，就会随 `motd` 一起卸载。显式安装的软件包、其他程序需要的依赖和无关的孤立包不会自动加入。
+
+[离线软件仓库](docs/pacman.md#offline-repository)使用 `/ram/repo` 下的受信任归档。`pacman -Sl` 列出仓库内的包和已安装状态。用 `pacman -Ss message` 搜索包名和描述，安装前可用 `pacman -Si motd` 查看依赖和解包后的文件总大小。首次安装时，只需执行 `pacman -S --noconfirm motd`，板上的 i386 客户端就会在同一事务中先安装缺少的 `motd-data`，再安装程序。后续安装失败时会尝试逆序回滚。仓库最多容纳 8 个归档，同名包只保留一个版本。
+
+用 `pacman -Sp motd machine` [预览安装计划](docs/pacman.md#previewing-an-installation)。板上的客户端会按安装顺序列出本地归档，包括缺少的依赖。也可以执行 `pacman -Sp --print-format=%n-%v motd machine` 查看包名和版本。预览不获取数据库锁，也不安装文件。
+
+要[一次安装多个程序](docs/pacman.md#installing-several-targets)，先将 `motd`、`motd-data` 和 `machine` 的归档放进离线仓库，再执行 `pacman -S --noconfirm motd machine`。客户端只获取一次数据库锁，每个归档读取一次，共享依赖只安装一次。加 `--needed` 可跳过同版本的包。指定包名升级时，每次只接受一个目标。
+
+用 [`pacman -Qu`](docs/pacman.md#finding-offline-updates) 对比已安装版本和离线仓库中的新版本。`pacman -Qm` 列出仓库里没有同名归档的已安装包。`pacman -Qt` 列出没有其他已安装包依赖的包，手动安装的程序也会入选。可以组合使用 `-Qut`，加 `-q` 只显示名称。查询不会安装或卸载软件。
+
+用 [`pacman -Qdt`](docs/pacman.md#installation-reasons) 查找标为依赖且不再被其他包需要的包。`-Qd` 列出所有标为依赖的包，`-Qe` 列出显式安装的包。旧记录没有这个字段，按显式安装处理。
+
+按包名执行 `-S` 或按归档执行 `-U` 时加 [`--asdeps` 或 `--asexplicit`](docs/pacman.md#setting-the-installation-reason)，可以将本次实际安装或升级的所有包标为依赖或显式安装，包括自动拉取的新依赖。默认升级保留原来的安装原因。`--needed` 跳过的包始终保留原标记。
+
+对已安装且有文件校验记录的包，可以用 `pacman -D --asdeps --noconfirm machine` 标为依赖，或用 `pacman -D --asexplicit --noconfirm machine` 标为显式安装。[修改安装原因](docs/pacman.md#changing-an-installed-packages-reason)只更新一条数据库记录，无需重装程序。实际改写需要支持 RAMFS `rename` 的内核。
+
+要[一次升级多个已安装包](docs/pacman.md#offline-system-upgrade)，将新归档放进 `/ram/repo`，每个包名只放一个版本。先用 `pacman -Sup` 预览，再用 `pacman -Su --noconfirm` 执行。这样，即使 `motd` 要求特定版本的 `motd-data`，也能在同一笔事务中升级两者。客户端按升级后的版本组合检查依赖，保留每个包原有的安装原因。升级引入的[新依赖](docs/pacman.md#new-dependencies-during-upgrades)会从同一离线仓库递归补齐。`-Qu` 只列出有新版的已安装包，`-Sup` 还能看到将要新装的依赖。
+
+[按包名升级](docs/pacman.md#upgrading-by-name)时，将新版归档放进离线仓库，每个包名只保留一个版本。先运行 `pacman -S --needed --noconfirm motd-data`，再运行 `pacman -S --needed --noconfirm motd`。每条命令只升级指定的包，遇到同版本直接跳过，拒绝降级。用 `pacman -Sp motd-data` 预览将随它一起安装的新依赖。若需要替换另一个已安装的包，先单独升级那个包，或用 `-Sup` 预览整体升级。实板测试用 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -AutoDeps -ByName`。
+
+[从归档升级](docs/pacman.md#upgrading-a-local-package)使用 `pacman -U --noconfirm` 加同名高版本归档。客户端会先检查旧文件是否被修改、新版的依赖是否满足，以及升级会不会破坏依赖它的其他包。若写入失败，会尝试从内存恢复旧文件和数据库记录。运行 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade` 可在已准备好默认配置的空闲板卡上，用独立的临时目录验证两次升级。
+
+[昔涟主题桌面](docs/desktop.md)提供 80×30 文字界面、图形桌面和命令行。可选的 [1080p30 宽屏版](docs/desktop.md#wide-desktop)使用独立的 320×180 索引色显存，放大 6 倍铺满屏幕。其他 C2 配置仍使用 160×120 RGB332。用 `-Attach -Desktop Menu` 连接，通过电脑键盘和 USB 串口操作。Tab 键可在 TUI 和 GUI 之间切换，保留选中的文件、阅读位置和内存便笺。宽屏界面借鉴 KDE Plasma 的布局，左下角可打开启动菜单，底栏有固定应用按钮和 RAMFS 状态区。串口镜像支持拖动标题栏、点击文件和滚轮翻页。阅读时按 F2 切到便笺、F3 切到系统信息，再按 F1 可回到原目录、选中行和预览页。任务栏中 Files 下方的蓝线表示可以恢复之前的阅读位置。宽屏版打开应用后，按 F4 或点击任务栏最右侧的按钮可显示桌面。再按一次即可恢复窗口位置、文件选中行和预览页。
+
+按 F5 或点击顶栏 Cyrene 打开[应用切换器](docs/desktop.md#switching-tasks)。三张卡片显示文件阅读位置、便笺状态和内存盘用量。用方向键、滚轮或 F5 切换选中项，回车确认，Esc 取消。在宽屏 USB 镜像窗口中，按住 Ctrl 并按 Tab 可依次预览卡片，配合 Shift 可反向切换。松开 Ctrl 选中，按 Esc 取消。早期宽屏内核的切换条只在电脑端镜像中显示，切回文件管理器时可能回到存储设备列表。切换到其他应用后，按 F5 再按回车可回到上一个应用。按 F6 或双击标题栏，可最大化或还原当前窗口。
+
+在支持显示桌面的宽屏 USB 镜像中，点击当前任务按钮即可隐藏窗口，左右分屏会一起隐藏。再点一次带薄荷绿色短线的按钮，可以恢复原来的布局和阅读位置。点击其他任务仍可直接切换。
+
+在宽屏 USB 镜像中，**Ctrl+1**、**Ctrl+2**、**Ctrl+3** 分别切到文件、便笺和系统信息。使用固定任务栏时，再按当前窗口的快捷键可显示桌面，松键后再按一次即可还原。早期伸缩式任务栏只支持切换应用。
+
+把指针移到任务栏的 Files、Notes 或 System 按钮上，向下滚动即可从当前窗口切到下一个，向上滚动可反向切换。滚轮会跳过 Shell，避免误退出桌面。文件列表和预览区域仍可正常滚动。
+
+在新版宽屏 USB 镜像中，右击当前窗口的标题栏或按 **Alt+F3** 可以打开[窗口菜单](docs/desktop.md#window-menu)。菜单会根据窗口状态显示最大化、还原、左右贴靠、取消贴靠或显示桌面。用鼠标选择，或按上下方向键再回车。按 Esc 或点菜单外部可以取消。
+
+新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。拖动浮窗标题栏，或按住 **Alt** 用鼠标左键从浮窗内部拖动。靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
+
+在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。在宽屏 USB 镜像中，用 **Alt+左方向键** 和 **Alt+右方向键** 聚焦对应的分屏窗口。按 **Ctrl+D** 显示桌面，再按一次恢复原布局。
+
+[紧凑任务栏](docs/desktop.md#compact-hd-panel) 在 1080p 输出下高 60 像素，任务栏、启动菜单、应用列表和任务切换器的图标统一为 24×24 像素。任务栏按钮仍保留 60×54 像素的点击区域。USB 镜像下在文件管理器中按 **Alt+Up** 退出预览或返回上级目录，按 **Ctrl+R** 刷新目录。
+
+在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。用左右键、Home、End 或鼠标点击定位光标，按 Backspace 或 Delete 删除光标两边的字符。等待应用列表时会保留光标位置。按 **Ctrl+A** 全选，按住 Shift 移动光标或单击可选中部分文字。应用列表打开后，按 **Ctrl+C** 复制选中文字到电脑剪贴板，按 **Ctrl+X** 剪切，剪切可一步撤销。用 **Ctrl+V** 在草稿中插入或替换文字。遇到非法字符或总长超过 22 个字符时，粘贴整段取消。按 **Ctrl+Z** 撤销，按 **Ctrl+Shift+Z** 或 **Ctrl+Y** 重做。用 **Ctrl+左/右方向键** 按片段移动，按住 **Shift** 可扩展选区。在搜索框里拖动可选取文字，按住 Shift 拖动可以从原来的起点扩选，双击后拖动可选中整段字母数字或分隔符。用 **Ctrl+Backspace** 或 **Ctrl+Delete** 按名称片段删除。当前草稿最多保留 32 步编辑记录。按 **Enter** 提交筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
+
+按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。搜索忽略英文字母大小写，依次显示名称完全匹配、开头匹配和其他包含关键词的结果，同组保留原顺序，绿色下划线标出匹配位置。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。宽屏列表中，Home 和 End 选中首项和末项，Page Up 和 Page Down 每次移动四项，到头即停。跳转保留筛选条件，不会启动程序。按 **Insert** 可[收藏或取消收藏](docs/desktop.md#launcher-favorites)选中项，最多收藏 8 个应用。搜索框为空时，带金色星标的收藏排在前面。收藏保存在本次系统会话中，重启后清除。
+
+在宽屏应用列表按 **Tab** 或在 USB 镜像中点击金色 **Pinned** 计数，只查看收藏。再按一次 **Tab** 或点 **Tab All** 回到全部应用。切换时保留搜索条件，取消最后一个可见收藏后，返回全部应用仍可定位到刚取消的项目。
+
+要调整收藏顺序，在收藏视图清空搜索框，按 **Ctrl+Up** 或 **Ctrl+Down**，也可以点击宽屏镜像右侧的 **Up** 或 **Down**。每次移动一行，选中项跟着应用走。全部应用视图会同步显示本次会话的收藏顺序。
+
+![i386 桌面仅显示收藏的 Notes 和 uname](docs/display/launcher-pinned.png)
+
+在应用列表按 **Ctrl+R** 或点宽屏镜像工具栏的 **Ctrl+R Recent**，查看[最近使用的应用](docs/desktop.md#recent-applications)。启动器按打开时间保留最近 8 项。只预览、取消确认或加载失败不会记入。再次按 **Ctrl+R** 返回全部应用。记录在重启后清空。也可以在最近使用列表按 **Delete**，再按 **Y** 清除全部记录，包括当前搜索隐藏的项。按 **Esc** 取消。收藏和文件不受影响。
+
+![i386 桌面启动器中的最近使用列表](docs/display/launcher-recent.png)
+
+**Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。新版宽屏[启动确认框](docs/desktop.md#program-arguments)支持按 F11 或点击 Args 输入本次运行的参数，例如给 `urlencode` 填入 `-f /ram/pm.conf`。在宽屏 USB 镜像的确认框里按 Ctrl+V，可以把符合格式的剪贴板文本填入编辑窗口。按 Ctrl+↑ 可以调出当前镜像会话里同名程序最近一次确认的参数，最多记住 8 个程序。提交空白可忘记该程序的参数。确认后仍须按 F10 或点击 Run 才会启动。最多 7 个单词、共 30 个 ASCII 字符。输入有误时运行按钮会锁定，改正或清空后才能继续。最近使用列表只记录程序名。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
+
+[三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
+
+![昔涟宽屏桌面，内核绘制缓存经 FPGA RTL 回放](docs/display/cyrene-wide.png)
+
+在已运行桌面内核的板子上，可以通过交互式 PowerShell 查看 C2 显存或宽屏桌面的内核绘制缓存。
+
+```powershell
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Mirror
+```
+
+[串口预览窗口](docs/desktop.md#usb-display-without-a-monitor)使用本机 Python、Tk 和配套的 Xilian-32 硬件源码。每次操作后读取一帧，读取期间会忽略重复按键。接 HDMI 显示器时可把 `-Mirror` 换成 `-Desktop Menu`，只传按键。选择 Shell 或按 Q 回到当前串口命令行，输入 `ui`、`tui` 或 `gui` 可以再打开桌面。
+
+![昔涟主题图形界面，从 Tang Nano 20K 帧缓冲读回并经 RTL 回放](docs/display/cyrene-gui.png)
 
 ## 连接已编程的开发板
 
@@ -33,7 +192,13 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | cp /sd/HELLO.ELF /ram/hello | 复制到新 RAM 文件 |
 | rm /ram/note | 删除 RAM 文件 |
 | rmdir /ram/docs | 删除空 RAM 目录 |
-| ls | 列出 SD 根目录 |
+| xpm -Ss | 列出内置软件包，可附加区分大小写的关键词 |
+| xpm -S wc | 将字数统计程序安装到 /ram/bin |
+| xpm -Q | 查询已安装的程序和版本 |
+| xpm -R wc | 卸载由 XPM 管理的 wc |
+| pwd | 查看当前目录，初始为 /sd |
+| cd /ram | 切换到内存盘。单独输入 cd 回到 /ram，cd - 返回上次目录 |
+| ls | 列出当前目录 |
 | ls /DOCS | 列出目录，显示文件大小（字节）和可用的短别名 |
 | cat /DOCS/README.TXT | 打印文件中的文本 |
 | run :demo World | 加载并调用捆绑的 ELF32 演示程序 |
@@ -74,7 +239,9 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 [控制台](kernel/console.c)独立驱动 80×30 个 ASCII 字符单元。命令输入只在屏幕本地回显，标准输出和错误输出同时送往串口。以 O_WRONLY 打开 `/dev/console` 可只写屏幕。支持 CR、LF、退格、制表、换页，以及 CSI H/f（行列从 1 开始）、A/B/C/D、2J、K、?25h/l 和基本 16 色 SGR。C 字符串 `"\033[2J\033[3;5H\033[96mHello\033[0m"` 会清屏、定位并显示亮青色文字。前台程序退出时恢复文本模式、光标显示和进入应用前的 Shell 配色。当前没有本地键盘输入。
 
-[设备节点](kernel/devfs.c)禁止创建、截断和追加。`/dev/fb0` 是可定位的字符设备，160×120，每行 160 字节，共 19,200 字节。左上角为原点，偏移为 `160*y+x`，位 7:5、4:2、1:0 分别表示红、绿、蓝。写入后切换到图形模式。读取使用所有打开实例共享的内核缓存。首次更新初始化整帧，C2 后续只传输修改区间。读写跨过末尾时只传输剩余字节，在末尾读取返回 0，非空写入返回 ENOSPC。越界定位失败。单缓冲更新可能出现撕裂，绕过驱动写端口会导致缓存失配。
+两个平台都提供[字符设备](kernel/devfs.c) `/dev/null`、`/dev/zero` 和 `/dev/full`。从 `null` 读取会立即到达文件尾，从 `zero` 和 `full` 读取会得到零字节序列。写入 `null` 和 `zero` 会丢弃数据，写入 `full` 返回 ENOSPC。
+
+显示设备禁止创建、截断和追加。`/dev/fb0` 是可定位的字符设备，160×120，每行 160 字节，共 19,200 字节。左上角为原点，偏移为 `160*y+x`，位 7:5、4:2、1:0 分别表示红、绿、蓝。写入后切换到图形模式。读取使用所有打开实例共享的内核缓存。首次更新初始化整帧，C2 后续只传输修改区间。读写跨过末尾时只传输剩余字节，在末尾读取返回 0，非空写入返回 ENOSPC。越界定位失败。单缓冲更新可能出现撕裂，绕过驱动写端口会导致缓存失配。
 
 通过 ioctl 54 支持 [Linux fbdev](https://docs.kernel.org/fb/api.html) 的两项只读查询，[结构体](apps/fb.h)采用 i386 布局。暂不支持文件 mmap、设置分辨率、平移或直接访问物理显存。不支持的请求返回 ENOTTY。无视频硬件时打开设备返回 ENODEV。
 
@@ -110,13 +277,16 @@ pwsh -NoProfile -File scripts/capture.ps1 -Port COM4 -Plane Pixels -Demo -Render
 | /dev | [设备文件](kernel/devfs.c)，按硬件能力提供 | 当前内核运行期间 |
 | /ram | [RAMFS](kernel/ramfs.c)，无卡时读写 | 直到内核重启 |
 | /sd | [FAT32](kernel/fs.c)，只读 | 物理 microSD |
-| / 和未加前缀的路径 | FAT32 根的传统别名 | 物理 microSD |
+| / | FAT32 根的传统别名 | 物理 microSD |
 
-绝对挂载名称匹配完整组件，区分大小写。根枚举保留 SD 内容。使用 `ls /ram` 查看易失性文件。使用 `/sd/ram` 或 `/sd/dev` 访问 SD 卡上的同名目录。没有工作目录。RAMFS 接受嵌套目录和区分大小写的可打印 ASCII 名称，每个组件最多 63 字节，排除斜杠、反斜杠、点和点点组件。命令行仍有 63 字节总限制。对于 write、append 和 cp，第一个路径在第一个空格处结束。文本存储时不添加换行符。
+绝对挂载名称匹配完整组件，区分大小写。根枚举保留 SD 内容。使用 `ls /ram` 查看易失性文件。使用 `/sd/ram` 或 `/sd/dev` 访问 SD 卡上的同名目录。[命令行](docs/shell.md)从 `/sd` 开始，按当前目录解析相对路径，包括 `cp` 的两端、`save` 的源文件、`run` 和 `linux` 的程序路径。Linux 程序继承独立的工作目录副本。原生程序的文件调用保留原有规则，无前缀路径仍访问 SD 卡。RAMFS 接受嵌套目录和区分大小写的可打印 ASCII 名称，每个组件最多 63 字节，排除斜杠、反斜杠、点和点点组件。命令行仍有 63 字节总限制。对于 write、append 和 cp，第一个路径在第一个空格处结束。文本存储时不添加换行符。
 
 ```text
-mkdir /ram/work
-write /ram/work/note Xilian
+cd /ram
+linux :cwd /ram
+pwd
+mkdir work
+write work/note Xilian
 append /ram/work/note OS
 cat /ram/work/note
 run :libc /ram/work/note
@@ -126,9 +296,20 @@ rmdir /ram/work
 
 卡上有受信任的 HELLO.ELF 时，尝试 `cp /sd/HELLO.ELF /ram/demo` 和 `run /ram/demo World`。复制需要新目标，出错时删除不完整的副本。应用程序也可以在 /ram 中创建文件，退出，并将它们留给 shell 或下一个程序。关闭打开的文件会释放其描述符。删除打开的对象返回 EBUSY。非空目录返回 ENOTEMPTY。
 
+完整内核每 16 个块组成一组，所有文件共用一张二级索引表。即使 63 个文件都只占用一部分索引组，也有足够的索引可用。C2 恢复版保留直接索引，节省压缩镜像空间。
+
 640 KiB 数据池使用 160 个 4096 字节的块，位于 [0x60000, 0x100000)，在 ELF 暂存和应用区之间。内核 BSS 保存 63 个文件和目录的元数据，加上挂载根。空文件不消耗块。超出 EOF 的写入用零填充间隙。每次写入在分配前检查总空间，因此 ENOSPC 保留该调用的文件和光标。之前成功的截断或写入是独立的。没有所有权检查或权限，除了挂载策略和描述符模式。只运行受信任的应用程序。
 
 ## ELF32 应用程序
+
+在运行完整版内核的开发板上，可以[通过 USB 串口直接运行可信的 Linux i386 ELF](docs/uart_elf.md)。先断开占用串口的终端。无需安装文件或重启内核。
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/ABI.ELF -Arguments 'alpha "two words"'
+```
+
+这个探针预期返回 37。当前支持 Linux i386 ABI 和指令集的一个子集，限符合内存布局的静态程序。上传脚本只支持无需交互输入的程序。
 
 只运行受信任的代码。应用程序与内核共享 SDRAM 和硬件访问。应用程序可以使用原有调用门，也可以在配套位流和内核上使用 `int 0x80`。XilianOS 的程序入口和文件结构有自己的约定，一般的 Linux 二进制程序仍需移植。没有进程隔离或超时。故障或 HLT 返回 ROM，挂起的应用可能需要板复位。
 
@@ -148,8 +329,8 @@ readelf -h -l build/MYAPP.ELF
 ```
 
 - [ABI v1](apps/xos.h) 以 i386 cdecl 调用 ELF 入口，带有 argc、空终止的 argv 向量以及控制台 API。返回带符号的 int 以恢复 shell。[链接器脚本](apps/app.ld)使用 xos_main 作为入口。使用紧凑核心的指令子集。仅 ELF 机器类型不能保证 CPU 兼容性。
-- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 128 KiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。不支持 PT_DYNAMIC、PT_INTERP 和 PT_TLS。
-- 内核在 0x40000 之前结束。文件暂存在 0x40000..0x5ffff。应用区域是 [0x100000, 0x780000)，原生 `run` 的堆栈从 0x7eff00 向下增长。接下来的 256 字节保存原生 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。ELF 读取在打开后有单独的 512 扇区预算。
+- [加载器](kernel/elf32.c)接受小端 i386 ET_EXEC，最大 3 MiB，16 个程序头。它在复制任何段之前验证有序、非重叠的 PT_LOAD 范围和文件支持的可执行入口。它在每次启动时清除 BSS。Linux 入口还接受[静态 PIE](docs/uart_elf.md#static-pie)。完整版和 PC 版会先验证 `R_386_RELATIVE` 表，再由程序自己的启动代码完成相对重定位。C2 精简启动版只接受无需重定位的静态 PIE。[PC 版](docs/grub_pc.md#static-musl)和[启用 GS 扩展的紧凑核](docs/uart_elf.md#compact-static-tls)可为 Linux ET_EXEC 加载静态 TLS 模板。两个平台均不加载动态解释器。
+- 内核在 0x40000 之前结束。不超过 128 KiB 的文件暂存在 0x40000..0x5ffff。更大的文件临时放在应用区高端，加载段和 BSS 必须全部位于暂存文件下方。应用区域是 [0x100000, 0x780000)，原生 `run` 的堆栈从 0x7eff00 向下增长。接下来的 256 字节保存原生 argv 和参数字符串。内核保留顶部 64 KiB。这些是约定，不是硬件保护。打开 FAT 文件后，按 ELF 大小向上取整，每 512 字节最多分配两次扇区读取。
 - 实现使用 [xv6 格式定义](third_party/xv6/README.md)。参考资料包括 [ELF 程序头规范](https://gabi.xinuos.com/elf/07-pheader.html)和 [Linux binfmt_elf](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c)。
 
 ## 使用捆绑的 libc 编写 C 应用程序
@@ -201,9 +382,17 @@ linux /sd/ABI.ELF alpha "two words"
 
 前两条使用[内置的独立 ELF](tests/linux_entry.s)，预期输出 `i386 stack envp auxv regs errno OK` 和 `Exit 37`。`linux :abi wrong` 故意传入错误参数，预期 `Exit 11`。第三条要求卡上已有相应文件。以 `pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi` 生成 `build/ABI.ELF`，也可以用 `-Source` 和 `-Output` 指定自带 `_start` 的无运行库源码和目标文件。
 
-[初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。包含程序名在内最多 8 个参数。环境固定为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
+[初始栈](kernel/linux_stack.c)位于应用栈顶部的 4 KiB 页。ESP 依次指向 argc、argv 指针数组和空指针、envp 指针数组和空指针、auxv 键值对及 AT_NULL。从开发板的 shell 启动时，包含程序名在内最多 8 个参数。默认环境为 `PATH=/ram:/sd`、`HOME=/`、`LANG=C`。auxv 提供映射后的程序头地址、大小、数量、页大小、入口、平台、执行路径及本地身份等信息。没有可用熵源，暂不提供 AT_RANDOM。
 
-程序须为小端 i386 静态 ET_EXEC，所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。当前没有地址重映射、动态链接、TLS 或进程隔离。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
+完整内核支持 [execve](docs/execve.md)。运行中的 Linux 程序可以用 RAMFS 里的另一个可执行文件替换自身，成功后直接进入新程序的入口。调用者最多可传入 16 个参数和 16 条环境字符串，连同路径、指针和 auxv 一起放入 4 KiB 初始栈页。PID、当前目录、umask 和共享文件偏移保持不变。
+
+完整内核的 [fork 和 wait](docs/fork.md) 支持一个前台父进程和一个子进程。子进程先运行。`sched_yield`、阻塞等待和管道读写可以让另一方继续执行。父进程可用 `WNOHANG` 查询子进程是否退出。没有定时抢占，父进程先退出时会结束整个前台任务组。[spawn 示例](apps/tools/spawn.c)展示了如何等待一个 RAMFS 程序。
+
+[管道程序](docs/pipes.md)用 `pipe2`、`fork`、`dup2` 和 `execve` 连接两个程序。默认先检查生产者是否正常结束，输出上限为 4096 字节。在 `/ram/bin` 下可以给它传入 `-s cat /ram/rows | minised -n 600p`，用同一个 4 KiB 缓冲区反复传输，读取长文件的第 600 行。流式模式返回消费者的退出码。两个进程的映像、堆和私有映射按页计，合计最多 1144 KiB 才能切换。没有可唤醒的对端时，阻塞请求返回 `-EAGAIN`。
+
+[实验性动态链接](docs/dynamic.md)支持一个同目录共享库。安装 `xosdyn` 后，运行 `linux /ram/bin/ld-xos /ram/bin/dyn 7`，用户态解释器会加载 `libsum.so`，程序输出 `dynamic 42`。内核仍拒绝直接启动要求 `PT_INTERP` 的程序，普通 glibc 动态程序暂不支持。
+
+直接加载的程序须为小端 i386 静态 ET_EXEC 或受支持的静态 PIE，计入基址后的所有加载段都要落在 `[0x100000, 0x780000)` 内，完整程序头表须由一个 PT_LOAD 的文件数据覆盖。父子进程同时存在期间，任一方装入的新映像不能越过 `0x400000`。所有进程仍共用物理地址空间。默认紧凑核拒绝 PT_TLS。可选 `-GsTls` 配置为每个进程保存一个 GS 基址，使用 `set_thread_area` 和 `get_thread_area` 管理。Linux 模式通过 `int 0x80` 使用六个参数寄存器，返回原始负错误码，`brk` 保留原始断点返回约定。退出状态取低 8 位。未实现的系统调用返回 `-ENOSYS`。原生程序保留已有的文件结构和带符号退出值。
 
 ### Linux i386 内存、向量 I/O 与进程信息
 
@@ -211,16 +400,28 @@ linux /sd/ABI.ELF alpha "two words"
 
 | i386 编号 | 调用 | XilianOS 行为 |
 |---|---|---|
-| 192 | mmap2 | 仅支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
+| 2 | fork | 子进程先运行，可协作切换。需要空闲的 2 MiB 快照区 |
+| 7、114 | waitpid、wait4 | 回收正常退出的子进程。wait4 的 rusage 参数必须为空 |
+| 11 | execve | 完整内核可替换当前程序。C2 恢复版返回 -ENOSYS |
+| 42、331 | pipe、pipe2 | 完整内核提供一条 4096 字节的匿名管道，支持 O_CLOEXEC 和 O_NONBLOCK |
+| 82, 142 | select, _newselect | 完整内核支持每组 32 位的描述符集合 |
+| 158 | sched_yield | 完整内核可切换到能继续执行的另一个进程 |
+| 168, 308, 309, 413, 414 | poll、pselect6、ppoll 及 time64 版本 | 完整内核支持[就绪查询和协作等待](docs/poll.md)。暂不支持定时休眠和临时信号掩码 |
+| 90、192 | mmap、mmap2 | 完整内核可为普通文件建立[私有映射](docs/filemap.md)。旧接口的参数块使用字节偏移，mmap2 使用 4 KiB 页偏移 |
+| 192 | mmap2 | 各配置均支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
+| 163 | mremap | 完整内核支持[私有匿名映射缩放](docs/filemap.md#resize-an-anonymous-mapping)，设置 MREMAP_MAYMOVE 后可迁移到新地址 |
 | 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
+| 180、181 | pread64、pwrite64 | 按指定的 64 位字节偏移读写，不移动共享文件位置 |
 | 145, 146 | readv, writev | 最多 1024 组 i386 地址与长度。跳过空缓冲区，遇到短传输停止，后续出错时返回已传输的字节数 |
-| 20, 64, 224 | getpid, getppid, gettid | 单任务，PID 和 TID 为 1，父进程号为 0 |
-| 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0 或 1 |
+| 20, 64, 224 | getpid, getppid, gettid | 初始进程号为 1，父进程号为 0。子进程号从 2 开始。TID 与 PID 相同 |
+| 258 | set_tid_address | 返回当前 TID，没有共享地址空间的其他任务及退出唤醒 |
+| 243, 244 | set_thread_area, get_thread_area | PC 版有三个 i386 GDT 槽位，启用 GS 的紧凑核有一个槽位 |
+| 65, 132, 147 | getpgrp, getpgid, getsid | 进程组和会话号为 1。PID 参数接受 0、1 和回收前的子进程号 |
 | 24, 47, 49, 50, 199-202 | getuid, getgid, geteuid, getegid 及其 32 位版本 | 均返回 1000，与 auxv 和文件记录一致 |
 | 122 | uname | 返回 6 个各占 65 字节的字段，系统名为 XilianOS，机器类型为 i386 |
 | 76, 191, 340 | getrlimit, ugetrlimit, prlimit64 | 只读查询本任务的栈上限 448 KiB、描述符上限 32 和地址空间上限 0x6f0000 字节 |
 
-[页分配器](kernel/linux_memory.c)使用堆顶与 0x780000 之间的物理 SDRAM。优先尝试按页对齐的建议地址，找不到时从高地址向下搜索。每次分配都会清零。若 `brk` 与映射冲突，返回原堆顶。连续页不足返回 -ENOMEM。暂不支持文件映射、共享映射、MAP_FIXED 和修改保护属性。每次启动 Linux 程序都会重置映射表。内核会检查系统调用缓冲区是否跨入已释放的页，当前精简核无法拦截程序直接访问已释放地址的机器指令。
+[页分配器](kernel/linux_memory.c)使用堆顶与 0x780000 之间的物理 SDRAM。优先尝试按页对齐的建议地址，找不到时从高地址向下搜索。每次分配都会清零。若 `brk` 与映射冲突，返回原堆顶。连续页不足返回 -ENOMEM。私有文件映射在创建时复制 RAMFS 或 FAT32 文件内容，不移动共享文件位置。关闭或删除原文件后映射仍有效，修改不会写回文件。末页文件结尾后补零，超出文件整页的请求会被拒绝。完整内核可用 `MAP_FIXED_NOREPLACE` 请求指定页地址，发生冲突时返回 `-EEXIST` 并保留原有数据。匿名映射扩容时新页清零，迁移失败会保留原映射。暂不支持共享映射、MAP_FIXED 和修改保护属性。每次启动 Linux 程序都会重置映射表。内核会检查系统调用缓冲区是否跨入已释放的页，当前精简核无法拦截程序直接访问已释放地址的机器指令。
 
 [系统调用分发器](kernel/syscall.c)先复制 iovec 表，再向目标缓冲区写入数据，允许目标覆盖后续描述符。总长度超过 INT32_MAX 返回 -EINVAL。串口读取最多取一行。向量调用与普通读写共用文件偏移，dup 得到的描述符也共享偏移。SD 文件保持只读。
 
@@ -234,16 +435,64 @@ linux /sd/ABI.ELF alpha "two words"
 | --- | --- | --- |
 | 3、4、5、6 | read、write、open、close | 每次启动恢复标准输入输出，打开文件时优先使用最低空闲编号 |
 | 19、140 | lseek、_llseek | 常规文件支持 SET、CUR、END，_llseek 写回 8 字节结果。位置仍限 0 至 INT32_MAX |
+| 38 | rename | 在 /ram 内移动或原子替换普通文件，保留源文件的 inode，暂不支持移动目录 |
+| 15、94、306 | chmod、fchmod、fchmodat | 按路径或描述符修改 RAMFS 文件与目录权限 |
+| 39、60 | mkdir、umask | 创建 RAMFS 目录，或设置当前程序的创建掩码并返回旧值 |
+| 295、296 | openat、mkdirat | 相对目录描述符打开文件或创建目录。新建 RAMFS 对象会应用创建掩码 |
+| 300 | fstatat64 | 96 字节状态记录，支持 AT_SYMLINK_NOFOLLOW 和显式空字符串的 AT_EMPTY_PATH |
+| 301、302 | unlinkat、renameat | 用 AT_REMOVEDIR 删除目录。改名时可在 /ram 内分别指定源目录与目标目录 |
 | 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
 | 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
+| 33、307、439 | access、faccessat、faccessat2 | 检查文件是否存在，以及所有者的读、写和执行权限 |
+| 12、133、183 | chdir、fchdir、getcwd | Linux 程序可切换工作目录，返回长度包含末尾的 NUL |
 | 141、220 | getdents、getdents64 | 按 4 或 8 字节对齐的变长记录，包含点目录、类型和下一项位置 |
 | 41、63、330 | dup、dup2、dup3 | 复制的描述符共享偏移和追加状态。独立 open 各有偏移 |
 | 54 | ioctl | /dev/fb0 支持 FBIOGET_VSCREENINFO 和 FBIOGET_FSCREENINFO |
 | 55、221 | fcntl、fcntl64 | 支持 F_DUPFD、F_DUPFD_CLOEXEC、F_GETFD、F_SETFD、F_GETFL 和 F_SETFL 的追加标志 |
 
-每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。CLOEXEC 按描述符保存，目前没有 execve。RAMFS 文件在 unlink 后仍可通过已有描述符读写，最后一个打开实例关闭时回收数据。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
+每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。execve 成功时只关闭带 CLOEXEC 标记的描述符，失败时所有描述符保留。RAMFS 文件被 unlink 或被改名操作替换后，仍可通过已有描述符读写原文件，最后一个打开实例关闭时回收数据。跨挂载点改名返回 `-EXDEV`。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
 
 目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
+
+[定位读写](tests/linux_positioned.c)使用 ESI 和 EDI 分别传入偏移的低、高 32 位。读取位置超过文件末尾时返回 0，高位不会被截掉。负偏移返回 `EINVAL`。与 Linux 一样，在 RAMFS 上以 `O_APPEND` 打开文件时，`pwrite64` 会追加到末尾。两个调用都不会改变 `dup` 共享的位置。SD 挂载保持只读，控制台不支持定位读写。
+
+每次启动 Linux 程序，文件创建掩码都从 `0022` 开始。[`umask`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807) 返回旧掩码并保留新值的低 9 位。[i386 测试程序](tests/linux_umask.c)会检查默认掩码下请求 `0666` 得到 `0644` 文件，设置 `0027` 后请求 `0777` 得到 `0750` 目录。已存在的对象再次打开时权限不变。这些权限位用于单用户 VFS 的元数据和查询。
+
+[修改权限](tests/linux_chmod.c)时只保留低 9 位，`umask` 不参与。`fchmod` 操作的是已打开的对象，删除后用同名路径创建的新文件不受影响。原始 `fchmodat` 接受三个参数。SD 卷保持只读，RAMFS 挂载根目录、设备、标准流及由 XPM 标记为已安装的文件拒绝修改。添加执行位不会把文件登记到 XPM。
+
+[权限查询](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L439-L520)沿用 `stat` 的所有者权限位。原始 `faccessat` 只取三个参数。`faccessat2` 接受 `AT_EACCESS` 和 `AT_SYMLINK_NOFOLLOW`。在单用户、无符号链接的 VFS 中，这两个标志不改变结果。`AT_EMPTY_PATH` 配合空字符串还能[检查已删除但仍打开的文件](tests/linux_access.c)。在只读 SD 卷查询写权限返回 `EROFS`。这些调用只提供查询，不引入用户隔离。
+
+[`fchdir`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L547-L566) 可以通过已打开的目录或它的描述符副本切换程序的工作目录。随后关闭或复用该描述符，工作目录仍保持不变。已关闭的描述符和 `AT_FDCWD` 返回 `EBADF`，普通文件返回 `ENOTDIR`。[i386 测试程序](tests/linux_chdir.c)还会验证后续的相对路径访问是否落在新目录下。
+
+[目录相对路径调用](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_32.tbl#L309-L316)使用绝对路径时忽略目录描述符。相对路径可使用 [AT_FDCWD](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fcntl.h#L84-L135) 指定程序当前目录，也可使用打开的目录及其描述符副本。[独立测试程序](tests/linux_at.c)检查跨目录替换、无效描述符和已移除文件的状态。下面的[模拟回放](tests/linux_at.py)连续执行两次同一份 ELF，并核对 shell 的工作目录和无关文件。
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_at.c -Output build/DIRFD.ELF
+python -B tests/linux_at.py build/XilianOS.bin build/DIRFD.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chdir.c -Output build/FCHDIR.ELF
+python -B tests/linux_chdir.py build/XilianOS.bin build/FCHDIR.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_access.c -Output build/ACCESS.ELF
+python -B tests/linux_access.py build/XilianOS.bin build/ACCESS.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_umask.c -Output build/UMASK.ELF
+python -B tests/linux_umask.py build/XilianOS.bin build/UMASK.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chmod.c -Output build/CHMOD.ELF
+python -B tests/linux_chmod.py build/XilianOS.bin build/CHMOD.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_positioned.c -Output build/POSITION.ELF
+python -B tests/linux_positioned.py build/XilianOS.bin build/POSITION.ELF
+```
+
+实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。六份新编译的 ELF 会分别在 WSL Ubuntu 的临时目录和实板的独立 RAMFS 目录内执行。只有验证旧内核时才加相应的参数。`-LegacyDirFd` 要求五个目录相对路径调用都返回 `ENOSYS`，`-LegacyFchdir` 要求 `fchdir` 返回 `ENOSYS`，`-LegacyAccess` 要求三个权限查询都返回 `ENOSYS`，`-LegacyUmask` 要求 `umask` 返回 `ENOSYS`，`-LegacyChmod` 要求三个权限修改调用都返回 `ENOSYS`，`-LegacyPositioned` 要求 `pread64` 和 `pwrite64` 都返回 `ENOSYS`。这些选项只验证旧内核拒绝调用的行为。
+
+```powershell
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access -Umask -Chmod -Positioned
+```
+
+[改名测试](tests/linux_rename.c)直接调用 i386 系统调用，检查 inode、无效指针，以及目标文件被替换后旧描述符副本的读操作。构建当前内核后，用 Python Unicorn 运行[串口回放](tests/linux_rename.py)，同一个 ELF 会在模拟器内执行两次。在支持 i386 的 Linux 上，可以把新建的可写空目录作为唯一参数传给同一份 `RENAME.ELF`，对照运行结果。
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_rename.c -Output build/RENAME.ELF
+python -B tests/linux_rename.py build/XilianOS.bin build/RENAME.ELF
+```
 
 [独立文件测试](tests/linux_files.c)在私有目录中以排他方式创建 stage2，测试成功后删除。常规内核可运行 `linux :files /ram`，成功时输出 `i386 files OK` 和 `Exit 0`。使用 `linux :files /sd/XOSTEST.TXT readonly` 仅检查已有文件的元数据、定位和读取。以下板级测试从 XL32 READY 开始，使用合成 FAT32 卷，不改写实卡。WSL Ubuntu 和开发板执行相同的 FILES.ELF。
 
@@ -345,11 +594,15 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4
 
 ## SPI Flash 独立内核区
 
-[独立内核启动方案](docs/spi_boot.md)将引导程序和串口 ROM 保留在 FPGA 配置中，从外部 Flash 的 `0x400000` 读取 XOS1 镜像。内核上限为 192 KiB，加载前检查地址、长度和 CRC32。读取或校验失败会尝试 SD 卡根目录的 `XOSBOOT.BIN`，两者均失败则返回串口。进入系统后可用 `sdboot` 手动切换到 SD 卡，或用 `halt` 回到串口加载器。临时安装器仅允许写入全空的内核区，不支持擦除或原地更新。
+[独立内核启动方案](docs/spi_boot.md)把引导程序和串口 ROM 放在 FPGA 配置里，内核从外部 Flash 读入 SDRAM。单镜像方案从 `0x400000` 读取 XOS1，内核上限为 192 KiB。
+
+[双镜像方案](docs/spi_boot.md#pair-layout-for-the-cyrene-desktop)优先启动 `0x420000` 的桌面内核 B，保留 `0x400000` 的恢复内核 A。每个区域为 128 KiB，包含 16 字节头。引导程序会检查地址、长度和 CRC32，两份内核均无效时尝试 SD 卡，再回到 USB 串口。启动时可通过[选择脚本](scripts/select_boot.ps1)发送 A、S、U，分别进入恢复内核、SD 卡或串口加载器。进入系统后可以用 `sdboot` 或 `halt`。临时安装器会先核对 A 的完整内容，只允许向全空的 B 写入一次，不支持原地更新。
+
+开发板已经运行桌面内核时，用 `pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Desktop Menu` 接入电脑键盘，按 1 进入 TUI、2 进入 GUI、3 回到命令行。请按实际情况替换 COM4。
 
 ## 内置内核的 Flash 启动
 
-此配置把 C2 显示控制器、启动程序和压缩内核一起放入 FPGA 配置。上电直接启动内置系统，无需从串口上传，也不依赖 SD 上的启动文件。以下命令只构建文件。写外部 Flash 会替换启动配置，应先保留已核验的旧配置，再用 SRAM 测试同一份新位流。
+此构建自动使用 `-ShellOnly -FitProm`，把 C2 显示控制器、启动程序和压缩内核一起放入 FPGA 配置。链接时移除未引用的内核段，并去掉内嵌程序的符号表，保留用于逐字节比对的 ABI.ELF。保留控制台和帧缓冲功能，使用昔涟桌面请选独立 SPI 内核或串口加载版。上电直接启动内置系统，无需从串口上传，也不依赖 SD 上的启动文件。以下命令只构建文件。写外部 Flash 会替换启动配置，应先保留已核验的旧配置，再用 SRAM 测试同一份新位流。
 
 ```powershell
 pwsh -NoProfile -File scripts/build_flash.ps1
@@ -357,7 +610,7 @@ pwsh -NoProfile -File tests/embedded.ps1
 pwsh -NoProfile -File C:/Tools/x86_cpu_from_scratch/scripts/build_tn20.ps1 -Video -SdWrite -BootImage ./build/embedded.bin
 ```
 
-需要带扩展 pROM 计数器的[硬件分支](https://github.com/linbufan-create/xilian32/tree/feat/video-console)。[构建脚本](scripts/build_flash.ps1)使用 WSL Ubuntu 中的 Python 3 和 liblz4 将 XOS1 压成单个 [LZ4 块](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md)。ROM 校验 XL33 后，[引导程序](boot/embedded.c)将内核解压到 SDRAM 的 0x40000，验证长度、地址及 CRC32，再由 0x80000 的交接代码复制到 0x2000 执行。校验失败则返回串口加载器。C2 配置下压缩内核与引导程序合计最多 50 KiB，每次构建均应核查资源和时序。
+需要支持 `-SplitSections` 和扩展 pROM 计数器的[硬件分支](https://github.com/linbufan-create/xilian32/tree/feat/hd-scanout)。构建后可运行 `python -B tests/compact_uart.py --embedded`，在紧凑核 RTL 中验证解压、CRC、内核交接和 Linux ABI，无需写入 Flash。[构建脚本](scripts/build_flash.ps1)使用 WSL Ubuntu 中的 Python 3 和 liblz4 将 XOS1 压成单个 [LZ4 块](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md)。ROM 校验 XL33 后，[引导程序](boot/embedded.c)将内核解压到 SDRAM 的 0x40000，验证长度、地址及 CRC32，再由 0x80000 的交接代码复制到 0x2000 执行。校验失败则返回串口加载器。C2 配置下压缩内核与引导程序合计最多 50 KiB，每次构建均应核查资源和时序。
 
 - `halt` 返回 XL32 READY。重新加载 FPGA 配置或断电重启即可再次启动 Flash 内的系统。
 - `sdboot` 从卡上读取受信任的 /XOSBOOT.BIN。加载成功会替换当前会话和 RAMFS，文件无效则留在原 Shell。此命令不改写 SD 文件或 Flash。

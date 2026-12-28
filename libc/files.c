@@ -14,6 +14,15 @@ static int result(int rc) {
   return -1;
 }
 int open(const char *path, int flags, ...) {
+#ifdef XLC_LINUX_FS
+  if (flags & O_CREAT) {
+    va_list args;
+    va_start(args, flags);
+    unsigned mode = va_arg(args, unsigned);
+    va_end(args);
+    return result(xos_call(xlc_api, XOS_OPEN, (uintptr_t)path, flags, mode));
+  }
+#endif
   return result(xos_open(xlc_api, path, flags));
 }
 int ioctl(int fd, unsigned request, void *arg) {
@@ -35,6 +44,11 @@ off_t lseek(int fd, off_t offset, int whence) {
 int mkdir(const char *path, unsigned mode) {
   return result(xos_mkdir(xlc_api, path, mode));
 }
+#ifdef XLC_LINUX_FS
+int rename(const char *oldpath, const char *newpath) {
+  return result(xos_call(xlc_api, 38, (uintptr_t)oldpath, (uintptr_t)newpath, 0));
+}
+#endif
 int unlink(const char *path) {
   return result(xos_unlink(xlc_api, path));
 }
@@ -42,6 +56,8 @@ int rmdir(const char *path) {
   return result(xos_rmdir(xlc_api, path));
 }
 
+// Linux guests need Linux stat and variable-length directory records.
+#ifndef XLC_LINUX_FS
 int stat(const char *path, struct stat *st) {
   struct xos_stat info;
   if (!st) return result(-EFAULT);
@@ -79,3 +95,4 @@ int closedir(DIR *d) {
   free(d);
   return rc;
 }
+#endif

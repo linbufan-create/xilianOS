@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Static, freestanding i386 tools built entirely from this Git checkout.
+pkgname=xostext
+pkgver=1.0
+pkgrel=1
+pkgdesc='Read regular files with cat and head'
+arch=('i386')
+url='https://github.com/linbufan-create/xilianOS'
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar')
+sha256sums=("$XOS_PORT_SHA256")
+
+build() {
+  local tool
+  for tool in cat head; do
+    pwsh.exe -NoProfile -File xos/scripts/build_app.ps1 -LinuxAbi \
+      -Source "xos/apps/tools/$tool.c" -Output "xos/build/$tool.elf"
+  done
+}
+
+package() {
+  install -Dm755 xos/build/cat.elf "$pkgdir/bin/cat"
+  install -Dm755 xos/build/head.elf "$pkgdir/bin/head"
+}

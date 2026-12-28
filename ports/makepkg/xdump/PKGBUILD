@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted build for the exact upstream source selected by AUR xdump.
+pkgname=xdump
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Display file contents in hexadecimal and ASCII'
+arch=('i386')
+url='https://github.com/xfgusta/xdump'
+# The GPL port includes the MIT notice in its ELF.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'xdump.c')
+sha256sums=("$XOS_PORT_SHA256"
+            '93106c3b4b7bb4f0608bd3308621eca30d8ab7c4c7883b23f54d3c7fe0309253')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_xdump.ps1 -Source xdump.c
+}
+
+package() {
+  install -Dm755 xos/build/xdump.elf "$pkgdir/bin/xdump"
+}

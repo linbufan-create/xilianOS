@@ -25,6 +25,24 @@ static void start(unsigned version) {
   assert(video_type() == (int)version);
 }
 
+static char output[16];
+static unsigned received;
+static void collect(char c) {
+  assert(received < sizeof output);
+  output[received++] = c;
+}
+
+static void prompt(void) {
+  start(0);
+  console_capture(collect);
+  con_puts("a");
+  console_read_prompt();
+  con_puts("read> b");
+  console_capture(NULL);
+  con_putc('c');
+  assert(serial_bytes == 16 && received == 8 && !memcmp(output, "aread> b", 8));
+}
+
 static void fallback(void) {
   start(0);
   con_puts("serial");
@@ -32,7 +50,13 @@ static void fallback(void) {
   assert(fs_open("/dev/fb0", 0) == -19 && fs_open("/dev/console", 1) == -19);
   int fd = fs_open("/dev", XOS_O_DIRECTORY);
   struct xos_dirent ent;
-  assert(fd == 3 && !fs_getdents(fd, &ent) && !fs_close(fd));
+  assert(fd == 3);
+  const char *names[] = {"null", "zero", "full"};
+  for (unsigned i = 0; i < 3; ++i) {
+    assert(fs_getdents(fd, &ent) == 1);
+    assert(ent.type == XOS_DT_CHR && !strcmp(ent.name, names[i]));
+  }
+  assert(!fs_getdents(fd, &ent) && !fs_close(fd));
   start(1);
   uint8_t b;
   assert(!screen_at(1, 1) && !screen_color(5, 3));
@@ -144,11 +168,18 @@ static void descriptors(void) {
   int fd = linux_open("/dev", 0, 0);
   assert(fd == 3 && linux_dents(fd, p, 1, 1) == -22);
   int n = linux_dents(fd, p, 240, 1);
-  assert(n == 24 + 24 + 24 + 32);
+  assert(n == 24 + 24 + 24 + 32 + 24 * 3);
   assert(p[48+18] == 2 && !strcmp((char *)p+48+19, "fb0"));
   assert(p[72+18] == 2 && !strcmp((char *)p+72+19, "console"));
+  assert(p[104+18] == 2 && !strcmp((char *)p+104+19, "null"));
+  assert(p[128+18] == 2 && !strcmp((char *)p+128+19, "zero"));
+  assert(p[152+18] == 2 && !strcmp((char *)p+152+19, "full"));
   unsigned fb = word(p + 48);
-  assert(!linux_seek(fd, 0, 0) && linux_dents(fd, p, 240, 0) > 0);
+  assert(!linux_dents(fd, p, 240, 1));
+  assert(!linux_seek(fd, 0, 0) && linux_dents(fd, p, 240, 0) == 116);
+  assert(p[83] == 2 && !strcmp((char *)p+78, "null"));
+  assert(p[99] == 2 && !strcmp((char *)p+94, "zero"));
+  assert(p[115] == 2 && !strcmp((char *)p+110, "full"));
   assert(!linux_close(fd) && !linux_stat("/dev/fb0", 0, p, 1));
   assert(word(p+12) == fb && word(p+32) == 0x1d00 && word(p+44) == FB_SIZE);
   fd = linux_open("/dev/fb0", 2, 0);
@@ -168,6 +199,7 @@ static void descriptors(void) {
 }
 
 int main(void) {
+  prompt();
   fallback();
   terminal();
   files();

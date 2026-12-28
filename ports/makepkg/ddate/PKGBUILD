@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Adapted build for the exact upstream source selected by AUR ddate.
+pkgname=ddate
+pkgver=0.2.2
+pkgrel=3
+pkgdesc='PERPETUAL DATE CONVERTER FROM GREGORIAN TO POEE CALENDAR'
+arch=('i386')
+url='https://github.com/bo0ts/ddate'
+# The ddate.c header states public domain. The local runtime is GPL-3.0-only.
+license=('GPL-3.0-only')
+options=('!strip' '!debug' '!autodeps' '!lto')
+source=('xos.tar' 'ddate.c')
+sha256sums=("$XOS_PORT_SHA256"
+            '62bbbc20376043f03b6ef67cc4d80f944c53ebd5e47bd9e929aea7fcbd7d23bd')
+
+build() {
+  pwsh.exe -NoProfile -File xos/scripts/build_ddate.ps1 -Source ddate.c
+}
+
+package() {
+  install -Dm755 xos/build/ddate.elf "$pkgdir/bin/ddate"
+}

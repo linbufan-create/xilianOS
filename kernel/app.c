@@ -7,6 +7,7 @@
 #include "syscall.h"
 #include "elf32.h"
 #include "linux_stack.h"
+#include "linux_tls.h"
 #include "fs.h"
 #include "../apps/xos.h"
 
@@ -20,6 +21,10 @@ static const uint8_t fb_probe[] = {
 
 static const uint8_t memory_demo[] = {
 #include "../build/linux_memory.inc"
+};
+
+static const uint8_t cwd_demo[] = {
+#include "../build/linux_cwd.inc"
 };
 
 static const uint8_t files_demo[] = {
@@ -52,7 +57,7 @@ static const uint8_t syscheck[] = {
 
 extern uint8_t __bss_end[];
 extern void int80_entry(void);
-_Static_assert(FILE_BASE + ELF_FILE_LIMIT <= APP_BASE, "ELF staging area");
+_Static_assert(FILE_BASE + ELF_STAGE_BYTES <= APP_BASE, "ELF staging area");
 extern int app_enter(uint32_t entry, int argc, const char **argv, const struct xos_api *api,
                      uint32_t linux_sp);
 
@@ -74,6 +79,10 @@ __asm__(
   "  iretl\n"
   ".global syscall_gate\n"
   "syscall_gate:\n"
+#ifdef XOS_PC
+  // Enter C with forward string operations. IRET restores the caller's DF.
+  "  cld\n"
+#endif
   "  cmpl $0, linux_mode\n"
   "  je 2f\n"
   "  cmpl $252, %eax\n"
@@ -82,7 +91,17 @@ __asm__(
   "  jne 1f\n"
   "3:\n"
   "  movzbl %bl, %eax\n"
+#ifndef XOS_NO_FORK
+  "  cmpl $0, linux_child\n"
+  "  je app_done\n"
+  // Leave the child's stack before restoring even the first parent page.
+  "  movl kernel_sp, %esp\n"
+  "  subl $8, %esp\n"
+  "  pushl %eax\n"
+  "  call linux_child_exit\n"
+#else
   "  jmp app_done\n"
+#endif
   "2:\n"
   "  cmpl $1, %eax\n"
   "  jne 1f\n"
@@ -91,6 +110,9 @@ __asm__(
   "1:\n"
   "  pushl %ebp\n"
   "  movl %esp, %ebp\n"
+#ifndef XOS_NO_FORK
+  "  movl %ebp, linux_frame\n"
+#endif
   "  movl kernel_sp, %esp\n"
   // Seven cdecl words align the kernel call site. The saved EBP is arg 6.
   "  pushl (%ebp)\n"
@@ -104,6 +126,19 @@ __asm__(
   "  movl %ebp, %esp\n"
   "  popl %ebp\n"
   "  ret\n"
+#ifndef XOS_NO_FORK
+  // Resume through the suspended task's interrupt frame. The caller's
+  // ECX, EDX, EIP and EFLAGS are already in the restored application stack.
+  "  .global app_resume\n"
+  "app_resume:\n"
+  "  movl 20(%esp), %eax\n"
+  "  movl 16(%esp), %edi\n"
+  "  movl 12(%esp), %esi\n"
+  "  movl 8(%esp), %ebx\n"
+  "  movl 4(%esp), %esp\n"
+  "  popl %ebp\n"
+  "  ret\n"
+#endif
   "app_enter:\n"
   "  pushl %ebp\n"
   "  pushl %ebx\n"
@@ -116,6 +151,10 @@ __asm__(
   // Linux _start sees argc at ESP, without a return PC or XilianOS API.
   "  movl 20(%edx), %eax\n"
   "  movl 36(%edx), %esp\n"
+  "linux_start:\n"
+#ifdef XOS_PC
+  "  cld\n"
+#endif
   "  xorl %ebp, %ebp\n"
   "  xorl %ebx, %ebx\n"
   "  xorl %ecx, %ecx\n"
@@ -123,6 +162,12 @@ __asm__(
   "  xorl %edi, %edi\n"
   "  xorl %edx, %edx\n"
   "  jmp *%eax\n"
+  // execve discards the old interrupt frame. Do not save another kernel_sp.
+  "  .global app_replace\n"
+  "app_replace:\n"
+  "  movl 4(%esp), %eax\n"
+  "  movl 8(%esp), %esp\n"
+  "  jmp linux_start\n"
   "4:\n"
   "  movl $0x7eff00, %esp\n"
   "  pushl %edx\n"
@@ -195,12 +240,20 @@ static int split(char *p, const char **argv) {
   return argc;
 }
 
+static int int80_available(void) {
+#ifdef XOS_PC
+  return idt_available();
+#else
+  return tn20_in(0x99) == 0x80;
+#endif
+}
+
 static int named(const char *a, const char *b) {
   while (*a && *a == *b) { ++a; ++b; }
   return *a == *b;
 }
 
-void run_app(char *args, int linux_abi) {
+int run_app(char *args, int linux_abi, const char *executable) {
   // Native arguments live in the app stack. Keep Linux inputs off the page
   // that linux_stack clears before writing strings and pointer vectors.
   const char *words[9];
@@ -209,32 +262,39 @@ void run_app(char *args, int linux_abi) {
   char *copy = linux_abi ? text : (char *)0x7eff40;
   unsigned i = 0;
   do {
-    if (i == 64) return;
+    if (i == 64) return 0;
     copy[i] = args[i];
   } while (args[i++]);
   int argc = split(copy, argv);
   if (argc <= 0 || !*argv[0]) {
     con_puts(linux_abi ? "Usage: linux PATH [ARG ...] (max 8 words)\r\n" :
               "Usage: run PATH [ARG ...] (max 8 words)\r\n");
-    return;
+    return 0;
   }
+#ifndef XOS_PC
   if ((uintptr_t)__bss_end > FILE_BASE) {
     con_puts("Kernel too large for ELF staging\r\n");
-    return;
+    return 0;
   }
+#endif
   int probe = !linux_abi && named(argv[0], ":idt");
   const uint8_t *image = demo;
   uint32_t size = sizeof demo;
-  if (linux_abi && tn20_in(0x99) != 0x80) {
+  if (linux_abi && !int80_available()) {
     con_puts("INT 80h unavailable on this bitstream\r\n");
-    return;
+    return 0;
   }
   if (named(argv[0], ":fb")) {
     image = linux_abi ? fb_probe : fb_demo;
     size = linux_abi ? sizeof fb_probe : sizeof fb_demo;
+  } else if (linux_abi && named(argv[0], ":uart")) {
+    if (!receive_elf(&image, &size)) return 0;
   } else if (linux_abi && named(argv[0], ":memory")) {
     image = memory_demo;
     size = sizeof memory_demo;
+  } else if (linux_abi && named(argv[0], ":cwd")) {
+    image = cwd_demo;
+    size = sizeof cwd_demo;
   } else if (linux_abi && named(argv[0], ":files")) {
     image = files_demo;
     size = sizeof files_demo;
@@ -244,14 +304,14 @@ void run_app(char *args, int linux_abi) {
   } else if (probe) {
     if (!idt_available()) {
       con_puts("Programmable IDT unavailable on this bitstream\r\n");
-      return;
+      return 0;
     }
     image = idtcheck;
     size = sizeof idtcheck;
   } else if (!linux_abi && named(argv[0], ":int80")) {
-    if (tn20_in(0x99) != 0x80) {
+    if (!int80_available()) {
       con_puts("INT 80h unavailable on this bitstream\r\n");
-      return;
+      return 0;
     }
     image = intcheck;
     size = sizeof intcheck;
@@ -262,23 +322,26 @@ void run_app(char *args, int linux_abi) {
     image = syscheck;
     size = sizeof syscheck;
   } else if (linux_abi || !named(argv[0], ":demo")) {
-    uint8_t *buffer = (uint8_t *)FILE_BASE;
-    if (!fs_read_image(argv[0], buffer, ELF_FILE_LIMIT, &size)) return;
-    image = buffer;
+    // Installed commands keep their short argv[0] but load from a fixed RAM path.
+    if (!fs_read_image(executable ? executable : argv[0], &image, &size)) return 0;
   }
   struct elf32_info info;
-  const char *error = elf32_prepare(image, size, (uint8_t *)APP_BASE, &info, linux_abi);
+  int mode = linux_abi ? ELF32_LINUX : ELF32_NATIVE;
+#ifndef XOS_PC
+  if (linux_abi && compact_tls_available()) mode = ELF32_LINUX_TLS;
+#endif
+  const char *error = elf32_prepare(image, size, (uint8_t *)APP_BASE, &info, mode);
   if (error) {
     con_puts(error);
     con_puts("\r\n");
-    return;
+    return 0;
   }
   uint32_t sp = 0;
   if (linux_abi) {
-    sp = linux_stack((uint32_t *)LINUX_STACK_PAGE, &info, argc, argv);
+    sp = linux_stack((uint32_t *)LINUX_STACK_PAGE, &info, argc, argv, executable);
     if (!sp) {
       con_puts("Invalid Linux initial stack\r\n");
-      return;
+      return 0;
     }
   }
   at_line_start = 1;
@@ -286,8 +349,10 @@ void run_app(char *args, int linux_abi) {
   syscall_begin(info.end, linux_abi);
   idt_begin(int80_entry, probe);
   int status = app_enter(info.entry, argc, argv, &api, sp);
+  linux_tls_reset();
   idt_end();
   fs_cleanup();
   console_resume();
   show_status(status);
+  return 1;
 }

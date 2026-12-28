@@ -7,7 +7,8 @@
 
 struct device { const char *name; unsigned id, size; };
 static struct device nodes[] = {
-  {"", DEV_ROOT, 0}, {"fb0", DEV_FB, FB_SIZE}, {"console", DEV_CONSOLE, 0}
+  {"", DEV_ROOT, 0}, {"fb0", DEV_FB, FB_SIZE}, {"console", DEV_CONSOLE, 0},
+  {"null", DEV_NULL, 0}, {"zero", DEV_ZERO, 0}, {"full", DEV_FULL, 0}
 };
 #define NODE_COUNT (sizeof nodes / sizeof nodes[0])
 
@@ -50,7 +51,11 @@ static int device_open(struct file *f, const char *path) {
     if (i) return -20;
   } else {
     if (!i) return -21;
-    if (f->flags & ~3u) return -22;
+    if (nodes[i].id == DEV_FB || nodes[i].id == DEV_CONSOLE) {
+      if (f->flags & ~3u) return -22;
+    } else if (f->flags & XOS_O_EXCL) {
+      return -17; // Redirection may open these nodes but never create them.
+    }
     if (nodes[i].id == DEV_CONSOLE && f->flags != XOS_O_WRONLY) return -13;
   }
   f->object = nodes + i;
@@ -85,12 +90,22 @@ int dev_seek(struct file *f, unsigned pos) {
 }
 
 static int device_read(struct file *f, void *buf, unsigned count) {
-  return fb_read(f->pos, buf, count);
+  unsigned id = dev_identity(NULL, f);
+  if (id == DEV_FB) return fb_read(f->pos, buf, count);
+  if (id == DEV_NULL) return 0;
+  if (id != DEV_ZERO && id != DEV_FULL) return -9;
+  if (count > INT32_MAX) return -22;
+  memset(buf, 0, count);
+  return (int)count;
 }
 
 static int device_write(struct file *f, const void *buf, unsigned count) {
-  if (dev_identity(NULL, f) == DEV_FB) return fb_write(f->pos, buf, count);
+  unsigned id = dev_identity(NULL, f);
+  if (id == DEV_FB) return fb_write(f->pos, buf, count);
+  if (id == DEV_FULL) return -28;
   if (count > INT32_MAX) return -22;
+  if (id == DEV_NULL || id == DEV_ZERO) return (int)count;
+  if (id != DEV_CONSOLE) return -9;
   const unsigned char *p = buf;
   for (unsigned i = 0; i < count; ++i) screen_putc(p[i]);
   return (int)count;

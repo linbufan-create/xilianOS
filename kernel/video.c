@@ -32,6 +32,9 @@ static void fill(unsigned command) {
 int video_init(void) {
   type = VIDEO_NONE;
   initialized = 0;
+#ifdef XOS_PC
+  return type; // COM1 only. Do not probe VGA ports as Xilian video hardware.
+#endif
   if ((tn20_in(MODE) & 0xfc) != 0xb0) return type;
   type = VIDEO_MIRROR;
   tn20_out(MODE, TEXT);
@@ -45,7 +48,12 @@ int video_init(void) {
 }
 
 int video_type(void) { return type; }
-int video_showing(void) { return type && (tn20_in(MODE) & 1); }
+int video_wide(void) {
+  return type == VIDEO_DIRECT && (tn20_in(0x3dc) & 0xfb) == 0xd2 &&
+         (tn20_in(0x3dd) & 0xfc) == 0xe0;
+}
+int video_wide_showing(void) { return video_wide() && (tn20_in(0x3dd) & 1); }
+int video_showing(void) { return type && ((tn20_in(MODE) & 1) || video_wide_showing()); }
 void video_shutdown(void) {
   if (type) tn20_out(MODE, type == VIDEO_DIRECT ? MIRROR : TEXT);
   type = VIDEO_NONE;
@@ -165,4 +173,33 @@ int fb_query(unsigned request, void *arg) {
   else if (request == FBIOGET_FSCREENINFO) memcpy(arg, &fix, sizeof fix);
   else return -25;
   return 0;
+}
+
+static void send_byte(uint8_t value) {
+  static const char digits[] = "0123456789ABCDEF";
+  tn20_putc(digits[value >> 4]);
+  tn20_putc(digits[value & 15]);
+}
+
+// T and P contain hardware samples. W carries the packed desktop shadow.
+static void serial_string(const char *s) {
+  while (*s) tn20_putc(*s++);
+}
+
+void video_snapshot(char tag, const uint8_t *buf, unsigned n) {
+  serial_string("XOSRAM1 ");
+  tn20_putc(tag);
+  serial_string("\r\n");
+  uint32_t sum = 0;
+  for (unsigned i = 0; i < n; ++i) {
+    sum = sum * 33u + buf[i];
+    send_byte(buf[i]);
+    if (i % 160 == 159) serial_string("\r\n");
+  }
+  serial_string("END ");
+  send_byte(sum >> 24);
+  send_byte(sum >> 16);
+  send_byte(sum >> 8);
+  send_byte(sum);
+  serial_string("\r\n");
 }
