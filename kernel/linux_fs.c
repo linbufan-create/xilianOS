@@ -2,6 +2,7 @@
 // Linux i386 wire layouts. Keep native VFS records and the four hardware-backed
 // VFS slots separate from per-process descriptor numbers and descriptor flags.
 #include "linux_fs.h"
+#include "linux_poll.h"
 #include "linux_abi.h"
 #include "path.h"
 #include "vfs.h"
@@ -122,6 +123,14 @@ int linux_pipe(void *pair, unsigned flags) {
 }
 
 int linux_pipe_bytes(void) { return (int)fifo.count; }
+
+unsigned linux_pipe_events(void) {
+  unsigned events = fifo.count ? LP_READ : 0;
+  if (fifo.count < LINUX_PIPE_SIZE) events |= LP_WRITE;
+  if (!fifo.open[0]) events |= LP_ERR;
+  if (!fifo.open[1]) events |= LP_HUP;
+  return events;
+}
 
 int linux_pipe_nonblock(unsigned raw) {
   return linux_pipe_end(raw) && (fifo.flags[raw - LINUX_PIPE_R] & NONBLOCK);

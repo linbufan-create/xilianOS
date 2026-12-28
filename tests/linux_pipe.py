@@ -29,7 +29,7 @@ def linux():
     print("XILIANOS LINUX PIPE REFERENCE PASS")
 
 
-def guest(kernel, legacy, packages):
+def guest(kernel, legacy, packages, csvquote):
     from boot_i386 import boot
     from uart_elf import cases, packets, transfer
     calls, runs = [], []
@@ -65,6 +65,17 @@ def guest(kernel, legacy, packages):
             cases.append(("cd /ram", "OK"))
             cases.append(("pacman -R --noconfirm ddate minised",
                           "removed ddate 0.2.2-3\r\nremoved minised 1.16-2\r\nExit 0"))
+            if csvquote:
+                send(artifact("pm_csvquote.elf"), " put", "Saved /ram/local.pkg.tar")
+                cases.extend([("pacman -U --noconfirm /ram/local.pkg.tar",
+                               "installed csvquote 0.r52.baf37fa-1\r\nExit 0"),
+                              ("rm /ram/local.pkg.tar", "OK"),
+                              ("write /ram/csv 1,Qa,bQ", "OK"), ("cd /ram/bin", "OK")])
+                runs.append(len(cases))
+                send(runner, " csvquote -q Q /ram/csv | csvquote -u", "1,Qa,bQ")
+                cases.extend([("cd /ram", "OK"), ("cat /ram/csv", "1,Qa,bQ"),
+                              ("pacman -R --noconfirm csvquote",
+                               "removed csvquote 0.r52.baf37fa-1\r\nExit 0")])
             cases.append(("pacman -Q", "pacman 3.5.4-1\r\nExit 0"))
     cases.append(("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37"))
     boot(kernel.read_bytes(), tuple(cases), packets, syscalls=calls)
@@ -87,8 +98,11 @@ if __name__ == "__main__":
     mode.add_argument("--linux", action="store_true")
     mode.add_argument("--legacy", action="store_true")
     mode.add_argument("--packages", action="store_true")
+    parser.add_argument("--csvquote", action="store_true", help="include a CSV pipeline with --packages")
     opts = parser.parse_args()
+    if opts.csvquote and not opts.packages:
+        parser.error("--csvquote requires --packages")
     if opts.linux:
         linux()
     else:
-        guest(opts.kernel, opts.legacy, opts.packages)
+        guest(opts.kernel, opts.legacy, opts.packages, opts.csvquote)

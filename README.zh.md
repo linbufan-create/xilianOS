@@ -31,14 +31,16 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-目前有七个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把七个程序分成两批。
+目前有八个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
 
 ```text
-pacman -S --noconfirm ddate grepcidr hello
+pacman -S --noconfirm csvquote ddate grepcidr hello
 pacman -S --noconfirm hexd minised urlencode xdump
 linux /ram/bin/hexd -p -w4 /ram/pm.conf
 linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
 ```
+
+电脑端指定 `csvquote-git`，板端的包名和命令名都是 `csvquote`。用 `linux /ram/bin/csvquote -q Q /ram/csv` 可以保护 Q 引号内的分隔符，对输出流使用 `-u` 可还原。只移植了 C 程序，未包含 `csvheader` 脚本。
 
 `hexd` 可以查看文件或标准输入，`-p -w4` 指定纯文本格式和每行四字节。`minised` 会把替换结果写到标准输出，保留原文件。`linux /ram/bin/urlencode -f /ram/pm.conf` 会对配置文件进行百分号编码，`linux /ram/bin/xdump -w 4 /ram/pm.conf` 可查看原始字节。`grepcidr` 可筛选本地文本里的 IPv4 和 IPv6 地址。运行 `linux /ram/bin/ddate 29 2 2024` 可以把公历闰日换算成 Discordian 历日期。板上缺少可用的实时时钟，日期需要手动指定。电脑端的 `-Si BASE` 只查询元数据，不执行外部 PKGBUILD。
 
@@ -124,7 +126,7 @@ pacman -R --noconfirm machine
 
 [紧凑任务栏](docs/desktop.md#compact-hd-panel) 在 1080p 输出下高 60 像素，应用图标为 36×36，点击区域为 60×54。USB 镜像下在文件管理器中按 **Alt+Up** 退出预览或返回上级目录，按 **Ctrl+R** 刷新目录。
 
-在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。用左右键、Home、End 或鼠标点击定位光标，按 Backspace 或 Delete 删除光标两边的字符。等待应用列表时会保留光标位置。按 **Ctrl+A** 全选，按住 Shift 移动光标或单击可选中部分文字。应用列表打开后可用 **Ctrl+V** 在草稿中插入或替换文字。遇到非法字符或总长超过 22 个字符时，粘贴整段取消。按 **Enter** 提交筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
+在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。用左右键、Home、End 或鼠标点击定位光标，按 Backspace 或 Delete 删除光标两边的字符。等待应用列表时会保留光标位置。按 **Ctrl+A** 全选，按住 Shift 移动光标或单击可选中部分文字。应用列表打开后可用 **Ctrl+V** 在草稿中插入或替换文字。遇到非法字符或总长超过 22 个字符时，粘贴整段取消。按 **Ctrl+Z** 撤销，按 **Ctrl+Shift+Z** 或 **Ctrl+Y** 重做。用 **Ctrl+Backspace** 或 **Ctrl+Delete** 按名称片段删除。当前草稿最多保留 32 步编辑记录。按 **Enter** 提交筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
 
 按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。搜索忽略英文字母大小写，依次显示名称完全匹配、开头匹配和其他包含关键词的结果，同组保留原顺序，绿色下划线标出匹配位置。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。宽屏列表中，Home 和 End 选中首项和末项，Page Up 和 Page Down 每次移动四项，到头即停。跳转保留筛选条件，不会启动程序。按 **Insert** 可[收藏或取消收藏](docs/desktop.md#launcher-favorites)选中项，最多收藏 8 个应用。搜索框为空时，带金色星标的收藏排在前面。收藏保存在本次系统会话中，重启后清除。
 
@@ -389,7 +391,9 @@ linux /sd/ABI.ELF alpha "two words"
 | 7、114 | waitpid、wait4 | 回收正常退出的子进程。wait4 的 rusage 参数必须为空 |
 | 11 | execve | 完整内核可替换当前程序。C2 恢复版返回 -ENOSYS |
 | 42、331 | pipe、pipe2 | 完整内核提供一条 4096 字节的匿名管道，支持 O_CLOEXEC 和 O_NONBLOCK |
+| 82, 142 | select, _newselect | 完整内核支持每组 32 位的描述符集合 |
 | 158 | sched_yield | 完整内核可切换到能继续执行的另一个进程 |
+| 168, 308, 309, 413, 414 | poll、pselect6、ppoll 及 time64 版本 | 完整内核支持[就绪查询和协作等待](docs/poll.md)。暂不支持定时休眠和临时信号掩码 |
 | 192 | mmap2 | 仅支持私有匿名读写内存。使用 prot 3、flags 0x22、fd -1、页偏移 0 |
 | 91 | munmap | 起始地址须按页对齐，长度非零并向上取整到 4 KiB。释放中间页会保留两侧数据 |
 | 180、181 | pread64、pwrite64 | 按指定的 64 位字节偏移读写，不移动共享文件位置 |

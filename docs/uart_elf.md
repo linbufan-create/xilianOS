@@ -159,6 +159,10 @@ filter within the simulator's cycle budget. See the [fork replay](fork.md)
 for the standalone `--fork` and `--fork-packages` checks. The
 [pipe replay](pipes.md) uses `--pipe --minised` to exercise the FIFO and
 the editor, then `--pipe-packages` separately for pacman output filtering.
+Use `--poll --csvquote` with POLL.ELF and makepkg_csvquote.elf to
+test descriptor readiness and CSV escaping. Use `--reg-bitops` with
+POLL_BITS.ELF to exercise compiler-generated BTS on enhanced compact RTL.
+See [poll and select](poll.md) for build commands and kernel requirements.
 Use `--coop --hexd` with COOP.ELF and makepkg_hexd.elf for two-way pipe
 traffic and a plain hex dump. Adding `--gs-tls` with the GS and musl
 fixtures also checks restoration of two distinct live GS bases.

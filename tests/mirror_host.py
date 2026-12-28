@@ -2198,6 +2198,166 @@ def check_filter_selection(viewer):
         ask.assert_not_called()
 
 
+def check_filter_history(viewer):
+    home, apps = panel("Home Files", 0), panel("Apps 1/3", 0)
+    out = StringIO()
+
+    def tap(key, state=0):
+        event = SimpleNamespace(keysym=key, state=state)
+        viewer.key(event)
+        viewer.key_release(event)
+
+    def expect(text=None, cursor=0, anchor=None, sent=""):
+        if anchor is None:
+            anchor = cursor
+        assert (viewer.filter_text, viewer.filter_cursor, viewer.filter_anchor) == (text, cursor, anchor)
+        assert bool(viewer.panel.find_withtag("filter-selection")) == (cursor != anchor)
+        assert bool(viewer.panel.find_withtag("app-filter")) == (text is not None)
+        if text is None:
+            assert not viewer.filter_undo and not viewer.filter_redo
+        else:
+            assert viewer.panel.itemcget("filter-value", "text") == text
+        assert out.getvalue() == sent, out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof", return_value=viewer.root) as focus, \
+            patch.object(viewer.root, "clipboard_get", return_value="mini") as clipboard, \
+            patch.object(simpledialog, "askstring") as ask:
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            viewer.draw(home)
+            tap("F2", 8)
+            for c in "abx":
+                tap(c)
+            tap("z", 4)
+            tap("Return")  # Opening Apps still blocks submission.
+            expect("ab", 2, sent="F9\n")
+            viewer.draw(apps)
+            expect("ab", 2)
+            assert all(k in viewer.status.cget("text") for k in ("Ctrl+Z", "Ctrl+Y"))
+            assert viewer.status.winfo_reqwidth() <= viewer.picture.width()
+            if scale == 1:
+                font = viewer.status.cget("font")
+                try:
+                    viewer.status.config(font=("Consolas", -32))
+                    tap("Left")
+                    hint = viewer.status.cget("text")
+                    assert "Ctrl+Z" in hint and "Ctrl+Y" in hint and "Undo" not in hint
+                    assert viewer.status.winfo_reqwidth() <= viewer.picture.width()
+                finally:
+                    viewer.status.config(font=font)
+            tap("y", 4)
+            tap("Left", 1)
+            expect("abx", 2, 3)
+            selected = viewer.panel.coords("filter-selection")
+            tap("v", 4)
+            expect("abmini", 6)
+            # Windows and X11 repeats may not consume two undo steps.
+            z = SimpleNamespace(keysym="z", state=4, time=50)
+            viewer.key(z)
+            viewer.key(z)
+            viewer.key_release(z)
+            viewer.key(z)
+            viewer.key_release(z)
+            expect("abx", 2, 3)
+            assert viewer.panel.coords("filter-selection") == selected
+            clipboard.assert_called_once_with()
+            clipboard.return_value = "x\nF10"
+            tap("v", 4)
+            tap("Left")  # Rejection and caret movement both preserve redo.
+            tap("Z", 5)
+            expect("abmini", 6)
+            assert clipboard.call_count == 2
+            clipboard.reset_mock()
+            clipboard.return_value = "mini"
+            tap("a", 4)
+            viewer.click(SimpleNamespace(x=210*3*scale, y=45*3*scale))
+            expect("")
+            tap("z", 4)
+            expect("abmini", 6, 0)
+            tap("d")
+            tap("y", 4)  # A new change discards the old Clear operation.
+            expect("d", 1)
+            tap("z", 4)
+            expect("abmini", 6, 0)
+            tap("Return")
+            expect(sent="FIND abmini\n")
+
+        viewer.draw(panel("Apps 2/4 Recent", 0))
+        for c in "foo._+-bar99":
+            tap(c)
+        tap("BackSpace", 4)
+        expect("foo._+-", 7)
+        tap("BackSpace", 4)
+        expect("")
+        tap("z", 4)
+        tap("z", 4)
+        tap("Home")
+        for _ in range(3):
+            tap("Right")
+        tap("Delete", 4)
+        expect("foo", 3)
+        tap("z", 4)
+        expect("foo._+-bar99", 3)
+        tap("Left", 1)
+        tap("Delete", 4)
+        expect("fo._+-bar99", 2)
+        tap("z", 4)
+        expect("foo._+-bar99", 2, 3)
+        for key, state in (("Y", 5), ("Z", 13), ("y", 0x20004), ("Delete", 5)):
+            tap(key, state)
+        viewer.inbox.put(home)
+        tap("z", 4)
+        viewer.inbox.get_nowait()
+        focus.return_value = None
+        tap("y", 4)
+        focus.return_value = viewer.root
+        viewer.busy = True
+        tap("BackSpace", 4)
+        viewer.busy = False
+        expect("foo._+-bar99", 2, 3)
+        viewer.focus_out(None)
+        expect()
+
+        # Replacement frames, cancellation and submitting the empty draft
+        # all end the history. A released Ctrl cannot turn redo into consent.
+        viewer.draw(home)
+        tap("F2", 8)
+        tap("x")
+        viewer.draw(panel("Apps 2/3", 0))
+        expect(sent="F9\n")
+        tap("x")
+        tap("Escape")
+        expect()
+        tap("z", 4)
+        tap("y", 4)
+        expect()
+        tap("x")
+        tap("z", 4)
+        expect("")
+        tap("Return")
+        expect(sent="FIND\n")
+        viewer.key(SimpleNamespace(keysym="y", state=4))
+        viewer.draw(panel("Clear Recent", 0))
+        tap("y")
+        expect()
+
+        viewer.draw(apps)
+        tap("x")
+        for _ in range(18):
+            tap("a")
+            tap("BackSpace")
+        for _ in range(33):
+            tap("z", 4)
+        expect("x", 1)
+        assert len(viewer.filter_redo) == 32 and not viewer.filter_undo
+        viewer.draw(apps)
+        expect()
+        clipboard.assert_not_called()
+        ask.assert_not_called()
+
+
 def check_app_list_keys(viewer, legacy):
     apps = panel("Apps 2/6", 0)
     keys = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
@@ -2830,6 +2990,7 @@ def run(root, hardware):
     check_quick_search(viewer, frame)
     check_inline_filter(viewer, frame)
     check_filter_selection(viewer)
+    check_filter_history(viewer)
     check_app_list_keys(viewer, frame)
     check_apps(viewer, desktop)
     check_argument_paste(viewer, desktop)

@@ -41,6 +41,11 @@ TEXT = Recipe(
     "xostext", "1.0-1", "Read regular files with cat and head", ("cat", "head"),
     ("scripts/build_app.ps1", "apps/tools/tool.h", "apps/tools/cat.c", "apps/tools/head.c"))
 # xaur supplies verified C sources or a pinned tarball, never a remote shell recipe.
+CSVQUOTE = Recipe(
+    "csvquote", "0.r52.baf37fa-1", "smart and simple CSV processing on the command line", ("csvquote",),
+    ("scripts/build_csvquote.ps1", "ports/aur/csvquote", "ports/pacman/entry.s",
+     "ports/pacman/getopt.c", "ports/pacman/posix.c", "ports/pacman/include",
+     "libc", "apps/syscall.h", "apps/fileabi.h", "apps/xos.h"))
 MINISED = Recipe(
     "minised", "1.16-2", "Smaller, faster sed implementation", ("minised",),
     ("scripts/build_minised.ps1", "ports/aur/minised", "ports/pacman/entry.s",

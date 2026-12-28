@@ -61,7 +61,7 @@ class Serial:
         print("ok", expected, flush=True)
 
 
-def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe, coop, hexd):
+def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, ddate, pipe, coop, hexd, poll, csvquote):
     banner = serial.until(PROMPT, timeout=35)
     if b"XilianOS (i386" not in banner or not banner.endswith(
             b"XilianOS Multiboot v1 OK\r\nXilianOS 0.3-dev\r\nType help for commands.\r\n"):
@@ -113,6 +113,14 @@ def test(serial, packages, aur, musl, gs_tls, relative, execve, grepcidr, fork, 
         serial.upload("SPAWN.ELF", " /ram/missing", "spawn: cannot execute\r\nchild exit 127", 127)
     if pipe:
         serial.upload("PIPE.ELF", "", "i386 pipe OK")
+    if poll:
+        serial.upload("POLL.ELF", "", "i386 poll OK")
+        serial.upload("POLL.ELF", " -e", "i386 poll errors OK")
+        serial.upload("POLL.ELF", " -t", "i386 poll time OK")
+    if csvquote:
+        serial.command("write /ram/csv 1,Qa,bQ", "OK")
+        serial.upload("makepkg_csvquote.elf", " -q Q /ram/csv", "1,Qa\x1fbQ")
+        serial.command("cat /ram/csv", "1,Qa,bQ")
     if hexd:
         serial.command("write /ram/hex XOS!", "OK")
         serial.upload("makepkg_hexd.elf", " -p -w4 /ram/hex", "    0000  58 4f 53 21  XOS!")
@@ -225,6 +233,8 @@ def main():
     parser.add_argument("--musl", action="store_true", help="also send the static musl probe")
     parser.add_argument("--gs-tls", action="store_true", help="also run the compact TLS probes")
     parser.add_argument("--execve", action="store_true", help="test Linux process replacement")
+    parser.add_argument("--poll", action="store_true", help="check poll, select and time64 layouts")
+    parser.add_argument("--csvquote", action="store_true", help="check the quoted CSV field bytes")
     parser.add_argument("--hexd", action="store_true", help="exercise plain hexd output")
     parser.add_argument("--coop", action="store_true", help="exercise task switches and a streaming pipe")
     parser.add_argument("--pipe", action="store_true", help="check pipe I/O and, with --ddate, minised pipelines")
@@ -242,7 +252,8 @@ def main():
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
         try:
             test(Serial(vm), args.packages, args.aur, args.musl, args.gs_tls, args.relative,
-                 args.execve, args.grepcidr, args.fork, args.ddate, args.pipe, args.coop, args.hexd)
+                 args.execve, args.grepcidr, args.fork, args.ddate, args.pipe, args.coop, args.hexd,
+                 args.poll, args.csvquote)
         finally:
             if vm.poll() is None:
                 vm.terminate()

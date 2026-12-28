@@ -8,6 +8,7 @@
 #include "path.h"
 #include "linux_fs.h"
 #include "linux_memory.h"
+#include "linux_poll.h"
 #include "linux_tls.h"
 #include "linux_stack.h"
 #include "tn20.h"
@@ -30,7 +31,8 @@ struct task {
   char cwd[XOS_PATH_MAX];
 };
 static struct task peer;
-static unsigned vector_bytes;
+// Total vector length or the event mask needed to wake a poll/select.
+static unsigned stall_key;
 static int paired; // Child PID until exit, even when the parent is running.
 uint32_t linux_frame; // Written in syscall_gate before switching stacks.
 int linux_child; // Running child PID, also tested by the assembly exit gate.
@@ -149,7 +151,7 @@ static int vector_io(int write, unsigned fd, uint32_t addr, unsigned count) {
     for (unsigned i = 0; i < count; ++i)
       if (!valid(vec[i].base, vec[i].len)) return -14;
 #ifndef XOS_NO_EXECVE
-    vector_bytes = total;
+    stall_key = total;
 #endif
     int rc = linux_pipe_check(raw, write, total);
     if (rc) return rc;
@@ -306,7 +308,7 @@ static void suspend(unsigned nr, unsigned a, unsigned b, unsigned c,
   peer.nr = nr;
   peer.b = b;
   peer.c = c;
-  peer.need = nr >= 145 ? vector_bytes : c;
+  peer.need = nr == XOS_READ || nr == XOS_WRITE ? c : stall_key;
   memcpy(peer.cwd, guest_cwd, sizeof peer.cwd);
 }
 
@@ -350,6 +352,10 @@ static _Noreturn void resume(const struct task *next) {
   if (next->nr == 2) rc = last_pid;
   else if (next->nr == 7 || next->nr == 114)
     rc = wait32((int)next->ebx, next->b, next->c, next->nr == 114 ? next->esi : 0);
+  else if (linux_is_mux(next->nr))
+    // Any optional signal mask was checked before suspension and was null.
+    rc = linux_mux(next->nr, next->ebx, next->b, next->c, next->esi, next->edi,
+                   0, heap_end, pos < used, &stall_key);
   else if (next->nr != 158)
     rc = io32(next->nr, next->ebx, next->b, next->c);
   app_resume(next->frame, next->ebx, next->esi, next->edi, rc);
@@ -368,6 +374,7 @@ _Noreturn void linux_child_exit(unsigned code) {
 static int runnable(void) {
   if (!paired || peer.nr == 7 || peer.nr == 114) return 0;
   if (peer.nr == 2 || peer.nr == 158) return 1;
+  if (linux_is_mux(peer.nr)) return linux_mux_ready(peer.need, pos < used);
   int write = peer.nr == XOS_WRITE || peer.nr == 146;
   return linux_pipe_check(write ? LINUX_PIPE_W : LINUX_PIPE_R, write, peer.need) != -11;
 }
@@ -489,6 +496,10 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
       return linux_pipe((void *)a, nr == 331 ? b : 0);
     }
     if (legacy_nr == 2) return fork32(a, d, e);
+    if (linux_is_mux(nr)) {
+      int rc = linux_mux(nr, a, b, c, d, e, f, heap_end, pos < used, &stall_key);
+      return rc == -11 ? handoff(nr, a, b, c, d, e) : rc;
+    }
     if (legacy_nr == 158) return handoff(nr, a, b, c, d, e);
     if (legacy_nr == 7 || legacy_nr == 114) {
       int rc = wait32((int)a, b, c, nr == 114 ? d : 0);

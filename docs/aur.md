@@ -1,17 +1,17 @@
 # Build an AUR source port for XilianOS
 
 The host can inspect [AUR](https://wiki.archlinux.org/title/Arch_User_Repository)
-package bases. It cross-builds seven reviewed upstream source releases for
+package bases. It cross-builds eight reviewed source snapshots for
 the XilianOS i386 ABI. The on-board pacman performs local transactions.
 
 | AUR base | Source release | Guest program |
 | --- | --- | --- |
+| [csvquote-git](https://aur.archlinux.org/packages/csvquote-git) | [csvquote](https://github.com/dbro/csvquote/tree/baf37fa4cccc656282551db4ea7ce4ec6b9c318e) 0.r52.baf37fa-1 | Protect delimiters in quoted CSV fields and undo escaping |
 | [ddate](https://aur.archlinux.org/packages/ddate) | [ddate](https://github.com/bo0ts/ddate/tree/v0.2.2) 0.2.2-3 | Convert Gregorian dates to the Discordian calendar |
 | [grepcidr](https://aur.archlinux.org/packages/grepcidr) | [grepcidr](https://www.pc-tools.net/unix/grepcidr/) 2.0-1 | Filter IPv4 and IPv6 text in local files |
 | [hello](https://aur.archlinux.org/packages/hello) | [GNU Hello](https://www.gnu.org/software/hello/) 2.12.3-1 | Print a greeting |
 | [hexd](https://aur.archlinux.org/packages/hexd) | [hexd](https://github.com/FireyFly/hexd/tree/v1.1.0) 1.1.0-1 | Dump files or stdin with byte ranges and optional colors |
-| [minised](https://aur.archlinux.org/packages/minised) | [hexd](https://aur.archlinux.org/packages/hexd) | [hexd](https://github.com/FireyFly/hexd/tree/v1.1.0) 1.1.0-1 | Dump files or stdin with byte ranges and optional colors |
-| [minised](https://exactcode.com/site/open_source/minised/) 1.16-2 | Edit text from files or stdin, write to stdout |
+| [minised](https://aur.archlinux.org/packages/minised) | [minised](https://exactcode.com/site/open_source/minised/) 1.16-2 | Edit text from files or stdin, write to stdout |
 | [urlencode](https://aur.archlinux.org/packages/urlencode) | [urlencode](https://github.com/AquilaIrreale/urlencode/tree/v1.6.0) 1.6.0-1 | Encode and decode URL data |
 | [xdump](https://aur.archlinux.org/packages/xdump) | [xdump](https://github.com/xfgusta/xdump/tree/v1.0.0) 1.0.0-1 | Read files as hex and ASCII |
 
@@ -23,6 +23,8 @@ in a clean checkout with Python 3.10 or newer. Run from the repository root.
 ```powershell
 python -B scripts/xaur.py -Si hello
 python -B scripts/xaur.py -Si yay
+python -B scripts/xaur.py -S csvquote-git
+python -B tests/makepkg_i386.py --package csvquote --check-only
 python -B scripts/xaur.py -S hexd
 python -B tests/makepkg_i386.py --package hexd --check-only
 python -B scripts/xaur.py -S minised
@@ -102,6 +104,25 @@ with years 1 through 9999. Use up to 48 format characters. There is no
 automatic current date or random output on this target. The shell's own
 input length limit still applies.
 
+`-S csvquote-git` pins AUR revision `91e4cc229cc1b2350cd5688012a634533c538533`.
+The VCS recipe tracks a moving branch. The adapter verifies the recipe,
+its `provides` field, the full upstream commit, the snapshot archive,
+`csvquote.c` and the [MIT notice](../ports/aur/csvquote/LICENSE.md).
+The [local recipe](../ports/makepkg/csvquote/PKGBUILD) builds `csvquote`,
+the name used by pacman. It excludes the `csvheader` shell helper.
+[Preparation](../ports/aur/csvquote/prepare.py) adapts diagnostics, checks
+read failures and embeds the license in the combined GPL-3.0-only ELF.
+
+In an empty test session use `write /ram/csv 1,Qa,bQ` and then
+`linux /ram/bin/csvquote -q Q /ram/csv`. The second comma becomes byte
+`1f`. The result is `31 2c 51 61 1f 62 51`. The file stays unchanged.
+Use a pipe to carry the raw bytes to `csvquote -u`. Avoid original data
+with bytes `1e` or `1f`, which the decoder treats as escape markers.
+The UART text console can filter control characters. With the fixtures
+from the [pipe guide](pipes.md) and `pm_csvquote.elf`, run
+`python -B tests/linux_pipe.py --packages --csvquote` to check both
+programs in a guest pipeline after a local pacman install.
+
 `-S hexd` pins AUR revision `cc1fd547b94758461254b26db7ae23e5e616ef29`.
 The [host adapter](../scripts/xaur.py) checks the metadata, PKGBUILD,
 v1.1.0 source archive, hexd.c and [MIT license](../ports/aur/hexd/LICENSE).
@@ -132,13 +153,15 @@ rejects NUL bytes and overlong lines. Do not use -f, in-place editing or
 file commands in scripts. The [pipeline runner](pipes.md) can filter output
 from pacman or ddate on kernels with anonymous pipe support.
 
-For all seven ports the local PKGBUILD and makepkg configuration must match
+For all eight ports the local PKGBUILD and makepkg configuration must match
 the selected XilianOS commit. The builds never source the downloaded
 PKGBUILD. Use `--fetch-only` to populate the revision-specific cache under `build/aur`.
 If upstream changes, review the new version before changing the pins.
 A previously populated cache can be checked and reused without network access.
 
 ```powershell
+python -B scripts/xaur.py -S csvquote-git --offline
+wsl -d Ubuntu --exec python3 -B tests/csvquote_wsl.py build/makepkg_csvquote.elf -v
 python -B scripts/xaur.py -S hexd --offline
 wsl -d Ubuntu --exec python3 -B tests/hexd_wsl.py build/makepkg_hexd.elf -v
 python -B scripts/xaur.py -S minised --offline
@@ -172,20 +195,20 @@ redistributing. Do not publish the raw host archive with its build metadata.
 `--repo` creates `build/pm_aur.elf` with the normalized archives from the
 selected builds. The host verifies every source before starting makepkg.
 The bundle accepts one to eight distinct single-program ports and at most
-256 KiB of archives. Only the seven names above have reviewed recipes.
+256 KiB of archives. Only the eight names above have reviewed recipes.
 The host never runs the external AUR shell scripts.
 
-For the seven-program bundle, use the following commands instead of the
+For the eight-program bundle, use the following commands instead of the
 three-program example. Each `--repo` build replaces the host carrier.
 The second line only verifies its contents. The third runs a disposable
-Unicorn guest with the full kernel and pacman bootstrap, installs seven
-programs in two transactions, checks each group, runs ddate, minised,
+Unicorn guest with the full kernel and pacman bootstrap, installs eight
+programs in two transactions, checks each group, runs csvquote, ddate, minised,
 hexd and grepcidr from the desktop and removes the packages.
 
 ```powershell
-python -B scripts/xaur.py -S ddate grepcidr hello hexd minised urlencode xdump --repo
-python -B tests/aur_repo.py --check-only --ports ddate grepcidr hello hexd minised urlencode xdump
-python -B tests/aur_repo.py --desktop --ports ddate grepcidr hello hexd minised urlencode xdump
+python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo
+python -B tests/aur_repo.py --check-only --ports csvquote-git ddate grepcidr hello hexd minised urlencode xdump
+python -B tests/aur_repo.py --desktop --ports csvquote-git ddate grepcidr hello hexd minised urlencode xdump
 ```
 
 On a full kernel with [pacman staged](pacman.md), use an idle shell and
@@ -212,14 +235,14 @@ linux /ram/bin/urlencode -f /ram/pm.conf
 linux /ram/bin/xdump -w 4 /ram/pm.conf
 ```
 
-For the seven-program bundle, run these commands after syncing it into a
+For the eight-program bundle, run these commands after syncing it into a
 fresh test session. The first calendar example prints `St. Tib's Day, 3190 YOLD`
 and returns 0. The second rejects a nonexistent date and returns 255.
 
 ```text
-pacman -S --noconfirm ddate grepcidr hello
+pacman -S --noconfirm csvquote ddate grepcidr hello
 pacman -S --noconfirm hexd minised urlencode xdump
-pacman -Qkk ddate grepcidr hello
+pacman -Qkk csvquote ddate grepcidr hello
 pacman -Qkk hexd minised urlencode xdump
 linux /ram/bin/hexd -p -w4 /ram/pm.conf
 linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
@@ -227,9 +250,11 @@ linux /ram/bin/ddate 29 2 2024
 linux /ram/bin/ddate 29 2 2023
 ```
 
-The shell accepts up to eight words including the command name. Omit hexd to run the
-six-port regression. Omit minised as well for five ports in one transaction. Omit ddate too
-for the four-port regression. Keep the remaining names in the same order.
+The shell accepts up to eight words including the command name. Omit
+`csvquote-git` from the host commands and `csvquote` from the guest
+commands for seven programs. For six, also omit hexd. For five ports in
+one transaction remove minised from that list. Exclude ddate from those
+five for the four-port regression. Keep the remaining names in the same order.
 To try grepcidr, create a new text file in an empty
 test session with `write /ram/ip 192.0.2.7`. Run
 `linux /ram/bin/grepcidr -c 192.0.2.7 /ram/ip` and expect `1` and exit
@@ -241,8 +266,8 @@ For a configuration containing `[options]` and LF, urlencode prints
 `%5boptions%5d%0a`. In the [HD launcher](desktop.md#program-arguments)
 select urlencode, enter `-f /ram/pm.conf` with F11 and confirm with F10.
 `pacman -R --noconfirm hello urlencode xdump` removes those installations
-and leaves the repository available for later use. For all seven, use
-`pacman -R --noconfirm ddate grepcidr hello` and then
+and leaves the repository available for later use. For all eight, use
+`pacman -R --noconfirm csvquote ddate grepcidr hello` and then
 `pacman -R --noconfirm hexd minised urlencode xdump`.
 
 ## Try it on a running board
@@ -266,6 +291,7 @@ pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package hello
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package xdump
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package grepcidr
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package ddate
+pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package csvquote
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package hexd
 pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4 -Package minised
 ```

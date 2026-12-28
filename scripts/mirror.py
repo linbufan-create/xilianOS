@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Local C2 desktop viewer. The OS on the FPGA owns navigation and drawing."""
 from base64 import b64decode
+from collections import deque
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
@@ -522,6 +523,8 @@ class Viewer:
         self.opening_search = False  # Alt+F2 is waiting for the first Apps frame.
         self.filter_text = None  # An empty draft is a request to clear the filter.
         self.filter_cursor = self.filter_anchor = 0
+        self.filter_undo = deque(maxlen=32)
+        self.filter_redo = deque(maxlen=32)
         self.argument_history = {}  # Exact basenames, confined to this viewer.
         self.pending_arguments = None
         self.window_menu = None
@@ -757,6 +760,8 @@ class Viewer:
         launcher = symbol in ("space", "f", "F")
         paste = state & 4 and symbol in ("v", "V")
         select = state & 4 and symbol in ("a", "A") and self.filter_text is not None
+        history = ctrl and symbol in ("z", "Z", "y", "Y")
+        delete_word = ctrl and symbol in ("BackSpace", "Delete") and self.filter_text is not None
         recall = state & 4 and symbol == "Up" and self.view and self.view.editable
         recent = ctrl and symbol in ("r", "R")
         desktop = ctrl and symbol in ("d", "D")
@@ -777,11 +782,12 @@ class Viewer:
         menu_chord = symbol == "F3" and state & ALT
         if (not repeat and not self.opening_search and not search_chord and not desktop
                 and not side and not parent and not apps and not forget and not review and not list_key
-                and not self.window_menu and not menu_chord and not paste
+                and not self.window_menu and not menu_chord and not paste and not history
                 and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent and not move_pin):
             # A modifier added while a movement key repeats must not hide
             # the desktop or focus the other pane. Keep plain repeats intact.
-            if symbol in ("d", "D", "Left", "Right", "Up", "r", "R", "v", "V"):
+            if symbol in ("d", "D", "Left", "Right", "Up", "r", "R", "v", "V",
+                          "z", "Z", "y", "Y", "BackSpace", "Delete"):
                 self.held_navigation.add(code)
             return False
         self.shortcut_release = None
@@ -789,6 +795,21 @@ class Viewer:
         # Never reinterpret a rejected chord or a delayed repeat as a
         # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
+            return True
+        if history or delete_word:
+            # Reserve Ctrl+Y even outside a draft. A repeat with Ctrl released
+            # must not approve Clear Recent after a delayed frame.
+            if (self.filter_text is None or not state & 4 or state & ALT
+                    or (state & 1 and symbol not in ("z", "Z"))
+                    or code in self.held_navigation or (stamp and self.navigation_release == (code, stamp))
+                    or self.closing or self.drag or self.cycle or self.window_menu
+                    or (not self.opening_search and (not apps or self.busy))
+                    or not self.inbox.empty() or self.root.focus_displayof() is None):
+                return True
+            if delete_word:
+                self.replace_filter_selection("", delete=symbol, word=True)
+            else:
+                self.restore_filter(redo=symbol in ("y", "Y") or bool(state & 1))
             return True
         if paste or recall or select:
             # Only a fresh, focused chord can read the host clipboard.
@@ -970,6 +991,8 @@ class Viewer:
         if self.filter_text is not None:
             self.filter_text = None
             self.filter_cursor = self.filter_anchor = 0
+            self.filter_undo.clear()
+            self.filter_redo.clear()
             self.panel.delete("app-filter")
             self.status.config(text=self.last)
             self.panel.configure(cursor="")
@@ -1005,18 +1028,55 @@ class Viewer:
         if self.opening_search:
             self.status.config(text="Opening Apps   /   Type to search, Esc to cancel")
         else:
-            self.status.config(text=f"Local filter   /   {len(text)}/22   /   Ctrl+A Select all   "
-                                    "Ctrl+V Paste   Enter Apply   Esc Cancel")
+            keys = ["Ctrl+A All", "Ctrl+V Paste"]
+            if self.filter_undo:
+                keys.append("Ctrl+Z Undo")
+            if self.filter_redo:
+                keys.append("Ctrl+Y Redo")
+            keys.extend(("Enter Apply", "Esc Cancel"))
+            self.status.config(text=f"Search {len(text)}/22  " + "  ".join(keys))
+            if self.status.winfo_reqwidth() > self.picture.width():
+                # Keep the window size stable with large desktop fonts.
+                self.status.config(text=f"{len(text)}/22  " + " ".join(k.split()[0] for k in keys))
 
-    def replace_filter_selection(self, value):
+    def filter_state(self):
+        return self.filter_text or "", self.filter_cursor, self.filter_anchor
+
+    def restore_filter(self, redo):
+        source, target = self.filter_undo, self.filter_redo
+        if redo:
+            source, target = target, source
+        if source:
+            before, after = source.pop()
+            target.append((before, after))
+            self.edit_filter(*(after if redo else before))
+
+    def replace_filter_selection(self, value, *, delete=None, word=False):
         if len(value) > 22:
             return False
-        draft = self.filter_text or ""
-        start, end = sorted((self.filter_cursor, self.filter_anchor))
+        before = self.filter_state()
+        draft, cursor, anchor = before
+        start, end = sorted((cursor, anchor))
+        if delete == "Clear":
+            start, end = 0, len(draft)
+        elif delete and start == end:
+            backward = delete == "BackSpace"
+            side = draft[:start][::-1] if backward else draft[end:]
+            # Skip adjacent separators, then one alphanumeric run.
+            n = re.match(r"[._+-]*[A-Za-z0-9]*", side).end() if word else min(1, len(side))
+            if backward:
+                start -= n
+            else:
+                end += n
         text = draft[:start] + value + draft[end:]
         if not APP_QUERY.fullmatch(text):
             return False
-        self.edit_filter(text, start + len(value))
+        after = (text, start + len(value), start + len(value))
+        if before != after:
+            # Cursor movement alone never alters history. A paste is one edit.
+            self.filter_undo.append((before, after))
+            self.filter_redo.clear()
+            self.edit_filter(*after)
         return True
 
     def clipboard_text(self):
@@ -1068,12 +1128,8 @@ class Viewer:
             else:
                 i = max(0, i-1) if symbol == "Left" else min(len(text), i+1)
             self.edit_filter(text, i, anchor)
-        elif symbol in ("BackSpace", "Delete") and i != self.filter_anchor:
-            self.replace_filter_selection("")
-        elif symbol == "BackSpace" and i:
-            self.edit_filter(text[:i-1] + text[i:], i-1)
-        elif symbol == "Delete" and i < len(text):
-            self.edit_filter(text[:i] + text[i+1:], i)
+        elif symbol in ("BackSpace", "Delete"):
+            self.replace_filter_selection("", delete=symbol)
         elif symbol in ("Return", "KP_Enter"):
             self.cancel_filter()
             self.send("FIND " + text if text else "FIND")
@@ -1256,7 +1312,7 @@ class Viewer:
         if self.filter_text is not None:
             key = self.view.key(*self.position(event))
             if key == "FIND":
-                self.edit_filter("")
+                self.replace_filter_selection("", delete="Clear")
             elif key == "F11":
                 # Map the entire field height to the text baseline for hit testing.
                 y = 48 * (self.picture.width() // 320)
@@ -1476,9 +1532,9 @@ class Viewer:
         print(key, flush=True)
 
     def draw(self, line):
-        draft = self.filter_text if self.opening_search else None
-        draft_cursor = self.filter_cursor
-        draft_anchor = self.filter_anchor
+        draft = None
+        if self.opening_search:
+            draft = self.filter_state(), tuple(self.filter_undo), tuple(self.filter_redo)
         self.cancel_filter()
         self.dismiss_window_menu(stale=True)
         tag, encoded, status = line.split(" ", 2)
@@ -1566,7 +1622,10 @@ class Viewer:
         if (draft is not None and self.launcher_keys and self.view.page == "Apps"
                 and re.fullmatch(r"UI GUI Apps 1/[1-9][0-9]? \[HD\]", status)
                 and not self.closing and self.inbox.empty() and self.root.focus_displayof() is not None):
-            self.edit_filter(draft, draft_cursor, draft_anchor)
+            state, undo, redo = draft
+            self.filter_undo.extend(undo)
+            self.filter_redo.extend(redo)
+            self.edit_filter(*state)
         if self.check:
             pixels = self.root.tk.call(photo, "data", "-format", "PPM")
             if frame != pixels:

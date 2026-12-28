@@ -64,8 +64,9 @@ TRIO = ["hello", "urlencode", "xdump"]
 QUARTET = ["grepcidr", *TRIO]
 QUINTET = ["ddate", *QUARTET]
 SEXTET = ["ddate", "grepcidr", "hello", "minised", "urlencode", "xdump"]
-ALL_PORTS = sorted([*SEXTET, "hexd"])
-VERSIONS = {"ddate": "0.2.2-3", "grepcidr": "2.0-1", "hello": "2.12.3-1",
+SEPTET = sorted([*SEXTET, "hexd"])
+ALL_PORTS = ["csvquote-git", *SEPTET]
+VERSIONS = {"csvquote": "0.r52.baf37fa-1", "ddate": "0.2.2-3", "grepcidr": "2.0-1", "hello": "2.12.3-1",
             "hexd": "1.1.0-1", "minised": "1.16-2", "urlencode": "1.6.0-1", "xdump": "1.0.0-1"}
 
 
@@ -89,13 +90,18 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
     transfer(bootstrap, "ELF OK\r\npacman 3.5.4-1 staged in RAMFS\r\nExit 0")
     transfer(guest, "ELF OK\r\nRepository ready\r\nExit 0", " sync")
     command("pacman -Sl", expect("offline", ports))
-    groups = [ports[:3], ports[3:]] if len(ports) > 5 else [ports]
+    split = 4 if len(ports) == 8 else 3
+    groups = [ports[:split], ports[split:]] if len(ports) > 5 else [ports]
     for group in groups:
         command("pacman -S --noconfirm " + " ".join(group), expect("installed", group))
-    # Keep the previous six-target integrity check. Seven needs two calls.
+    # Keep the six-target integrity check. Larger sets need two calls.
     for group in (groups if len(ports) > 6 else [ports]):
         command("pacman -Qkk " + " ".join(group), "".join(
             f"{n}: 1 total file, 0 altered files\n" for n in group) + "Exit 0")
+    if "csvquote" in ports:
+        command("write /ram/csv 1,Qa,bQ", "OK")
+        command("linux /ram/bin/csvquote -q Q /ram/csv", "1,Qa\x1fbQ\nExit 0")
+        command("cat /ram/csv", "1,Qa,bQ")
     if "ddate" in ports:
         command("linux /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\nExit 0")
     if "hexd" in ports:
@@ -114,6 +120,15 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
         from desktop_i386 import Wide
         video = Wide()
         command("gui", "UI GUI Home Files [HD]")
+        if "csvquote" in ports:
+            # Check the binary separator over UART above. Use printable output
+            # for the launcher so the frame also verifies the argument text.
+            command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
+            command("ui find csvquote", "UI GUI Apps 1/1 [HD]")
+            command("ui open", "UI GUI Confirm csvquote Args [HD]")
+            csv_review = command("ui args -u /ram/csv", "UI GUI Confirm csvquote Args -u /ram/csv [HD]")
+            csv_out = command("ui launch", "1,Qa,bQ\nExit 0\nUI GUI Output csvquote 1/1 [HD]")
+            command("ui back", "UI GUI Home Files [HD]")
         if "ddate" in ports:
             command("ui apps", f"UI GUI Apps 1/{len(ports)+4} [HD]")
             command("ui find ddate", "UI GUI Apps 1/1 [HD]")
@@ -143,6 +158,9 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
         result = command("ui launch", "1\nExit 0\nUI GUI Output grepcidr 1/1 [HD]")
         command("ui back", "UI GUI Home Files [HD]")
         command("ui exit", "UI Shell")
+    if "csvquote" in ports:
+        command("cat /ram/csv", "1,Qa,bQ")
+        command("rm /ram/csv", "OK")
     if "hexd" in ports:
         command("cat /ram/hex", "XOS!")
         command("rm /ram/hex", "OK")
@@ -157,12 +175,17 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
     if video:
         if video.frames[review][0] == video.frames[result][0]:
             raise AssertionError("Expected distinct review and output frames")
+        if "csvquote" in ports and video.frames[csv_review][0] == video.frames[csv_out][0]:
+            raise AssertionError("Expected distinct csvquote review and output frames")
         if "hexd" in ports and video.frames[hex_review][0] == video.frames[hex_out][0]:
             raise AssertionError("Expected distinct hexd review and output frames")
         if preview:
             from desktop_i386 import save_frames
             items = [(tag, tag + ".png", video.frames[i][0]) for tag, i in (
                 ("grepcidr-review", review), ("grepcidr-output", result))]
+            if "csvquote" in ports:
+                items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
+                    ("csvquote-review", csv_review), ("csvquote-output", csv_out)))
             if "hexd" in ports:
                 items.extend((tag, tag + ".png", video.frames[i][0]) for tag, i in (
                     ("hexd-review", hex_review), ("hexd-output", hex_out)))
@@ -174,7 +197,7 @@ def exercise_bundle(kernel, guest, desktop, preview, ports):
                     ("ddate-review", date_review), ("ddate-output", date_out)))
             save_frames(items, preview, hd={item[1] for item in items})
             save_frames(items, preview)
-    size = {4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN"}[len(ports)]
+    size = {4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT"}[len(ports)]
     print(f"XILIANOS {size} AUR PORTS PASS")
 
 
@@ -329,8 +352,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.preview and not args.desktop:
         parser.error("Use --preview with --desktop")
-    if not args.check_only and args.ports not in (TRIO, QUARTET, QUINTET, SEXTET, ALL_PORTS):
-        parser.error("Expected a sorted trio, quartet, quintet, sextet or the full seven-port set")
+    if not args.check_only and args.ports not in (TRIO, QUARTET, QUINTET, SEXTET, SEPTET, ALL_PORTS):
+        parser.error("Expected a sorted trio, quartet, quintet, sextet, septet or the full eight-port set")
     selected = [xaur.PORTS[name].recipe for name in args.ports]
     carrier = validate(selected)
     if not args.check_only:
@@ -338,5 +361,6 @@ if __name__ == "__main__":
         if args.ports == TRIO:
             exercise(args.kernel, carrier, args.desktop, args.preview)
         else:
-            exercise_bundle(args.kernel, carrier, args.desktop, args.preview, args.ports)
+            # AUR package bases may differ from the names installed by pacman.
+            exercise_bundle(args.kernel, carrier, args.desktop, args.preview, [p.name for p in selected])
     print("XILIANOS AUR REPOSITORY PASS")

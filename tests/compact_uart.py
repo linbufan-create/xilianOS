@@ -19,7 +19,7 @@ def read(path):
     return data
 
 
-def compile_cpu(directory, hardware, msys, gs_tls):
+def compile_cpu(directory, hardware, msys, gs_tls, reg_bitops):
     env = dict(os.environ, VERILATOR_ROOT=str(msys / "ucrt64/share/verilator"))
     env["PATH"] = os.pathsep.join([str(msys / "ucrt64/bin"), str(msys / "usr/bin"), env["PATH"]])
     rtl = ["rtl/xilian32_" + name + ".sv" for name in ("pkg", "dec_pkg", "decoder", "regfile", "alu")]
@@ -32,6 +32,7 @@ def compile_cpu(directory, hardware, msys, gs_tls):
     subprocess.run([msys / "ucrt64/bin/verilator_bin.exe", "--cc", "--exe", "--build", "-j", "4",
                     "--top-module", "xilian32_compact", "-GEXTERNAL_RAM=1'b1", "-GUNIFIED=1'b1",
                     *(["-GGS_TLS=1'b1"] if gs_tls else []),
+                    *(["-GREG_BITOPS=1'b1"] if reg_bitops else []),
                     "-Wall", "-Wno-DECLFILENAME", "-Wno-UNUSEDPARAM",
                     "-CFLAGS", abi, "-LDFLAGS", abi + " -static", "--Mdir", "obj", "-o", "sim.exe",
                     *(Path(f).name for f in rtl), "compact_uart.cpp"],
@@ -95,6 +96,15 @@ def run(directory, opts):
         command("write /ram/ip 192.0.2.7", "OK")
         upload("makepkg_grepcidr.elf", " -c 192.0.2.0/24 /ram/ip", "1")
         upload("makepkg_grepcidr.elf", " -c 192.0.2.8 /ram/ip", "0\r\nExit 1", success=False)
+    if opts.poll or opts.reg_bitops:
+        probe = "POLL_BITS.ELF" if opts.reg_bitops else "POLL.ELF"
+        upload(probe, "", "i386 poll OK")
+        upload(probe, " -e", "i386 poll errors OK")
+        upload(probe, " -t", "i386 poll time OK")
+    if opts.csvquote:
+        command("write /ram/csv 1,Qa,bQ", "OK")
+        upload("makepkg_csvquote.elf", " -q Q /ram/csv", "1,Qa\x1fbQ")
+        command("cat /ram/csv", "1,Qa,bQ")
     if opts.hexd:
         command("write /ram/hex XOS!", "OK")
         upload("makepkg_hexd.elf", " -p -w4 /ram/hex", "    0000  58 4f 53 21  XOS!")
@@ -175,7 +185,7 @@ def run(directory, opts):
     command("halt", "Returning to ROM")
     (directory / "rx.bin").write_bytes(rx)
     (directory / "tx.bin").write_bytes(tx)
-    env = compile_cpu(directory, opts.hardware, opts.msys.resolve(), opts.gs_tls)
+    env = compile_cpu(directory, opts.hardware, opts.msys.resolve(), opts.gs_tls, opts.reg_bitops)
     subprocess.run([directory / "obj/sim.exe", "kernel.bin", "rx.bin", "tx.bin", *setup],
                    env=env, cwd=directory, check=True, timeout=300)
     print("XILIANOS COMPACT RTL UART PASS")
@@ -190,6 +200,9 @@ if __name__ == "__main__":
     parser.add_argument("--urlencode", action="store_true", help="encode and decode a RAMFS file")
     parser.add_argument("--ddate", action="store_true", help="run the calendar port on explicit dates")
     parser.add_argument("--grepcidr", action="store_true", help="test the offline text filter")
+    parser.add_argument("--reg-bitops", action="store_true", help="test compiler-generated BTS with REG_BITOPS")
+    parser.add_argument("--poll", action="store_true", help="check poll, select and time64 layouts")
+    parser.add_argument("--csvquote", action="store_true", help="check the quoted CSV field bytes")
     parser.add_argument("--hexd", action="store_true", help="exercise plain hexd output")
     parser.add_argument("--coop", action="store_true", help="test yield, blocked pipes and live wait")
     parser.add_argument("--pipe", action="store_true", help="exercise Linux pipes, I/O and fork")
@@ -212,7 +225,8 @@ if __name__ == "__main__":
     parser.add_argument("--embedded", action="store_true", help="boot the compressed C2 shell instead")
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     opts = parser.parse_args()
-    if opts.embedded and (opts.coop or opts.hexd or opts.pipe or opts.stream_packages or opts.pipe_packages
+    if opts.embedded and (opts.reg_bitops or opts.poll or opts.csvquote or opts.coop or opts.hexd or opts.pipe
+                          or opts.stream_packages or opts.pipe_packages
                           or opts.minised or opts.fork_packages or opts.fork
                           or opts.ddate or opts.relative or opts.gs_tls or opts.legacy_tls or opts.hello or opts.xdump
                           or opts.urlencode or opts.repo or opts.grepcidr or opts.execve or opts.exec_packages):

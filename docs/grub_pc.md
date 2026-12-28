@@ -99,6 +99,9 @@ a CD boot. A standalone `--pipe` tests the pipe system calls alone.
 Add `--coop` with COOP.ELF, PIPELINE.ELF, xostext and minised to test
 cooperative switching, TLS selectors, live waits and streaming beyond
 4096 bytes. Add `--hexd` for the plain hex display check.
+With [POLL.ELF](poll.md) and [makepkg_csvquote.elf](aur.md), add
+`--poll --csvquote` to check descriptor readiness, error paths, i386
+timeout layouts and the exact escaped CSV bytes through the guest UART.
 
 With [FORK.ELF and SPAWN.ELF](fork.md), add `--fork` to check the child
 and restored parent. Use `--ddate` with the xostext and ddate carriers to

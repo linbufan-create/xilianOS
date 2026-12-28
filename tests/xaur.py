@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Offline tests for the reviewed source caches and AUR metadata reader."""
 import contextlib
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 import shutil
@@ -40,6 +41,10 @@ class AurCli(unittest.TestCase):
         self.check_batch(names, sources, recipes)
         self.steps.reset_mock()
         self.check_batch([*names, "hexd"], [*sources, Path("hexd.c")], [*recipes, xaur.xos.HEXD])
+        self.steps.reset_mock()
+        self.check_batch(["csvquote-git", *names, "hexd"],
+                         [Path("csvquote.c"), *sources, Path("hexd.c")],
+                         [xaur.xos.CSVQUOTE, *recipes, xaur.xos.HEXD])
 
     def check_batch(self, names, sources, recipes):
         ports = [xaur.PORTS[name] for name in names]
@@ -67,6 +72,7 @@ class AurCli(unittest.TestCase):
 
     def test_invalid_requests(self):
         for args in [("-S", "hello", "urlencode", "hello"),
+                     ("-S", "csvquote"), ("-S", "csvquote-git", "csvquote-git"),
                      ("-S", "xdump", "xdump", "--repo"),
                      ("-S", "urlencode", "-S", "urlencode"),
                      ("-S", "urlencode", "--repo", "--fetch-only"),
@@ -138,6 +144,26 @@ class Aur(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "AUR SHA512 mismatch"):
                     xaur.prepare(port, cache, True)
                 digest.assert_called_once_with((cache / port.archive).read_bytes())
+
+    def test_csvquote_source(self):
+        port = xaur.PORTS["csvquote-git"]
+        self.assertEqual(port.base, "csvquote-git")
+        self.assertEqual(port.recipe, xaur.xos.CSVQUOTE)
+        self.assertEqual(port.recipe.name, "csvquote")
+        self.assertEqual(port.recipe.version, "0.r52.baf37fa-1")
+        self.assertEqual(port.recipe.programs, ("csvquote",))
+        self.assertEqual(port.members, ("csvquote.c", "dbg.h", "LICENSE.md"))
+        self.assertEqual(port.git_commit, "baf37fa4cccc656282551db4ea7ce4ec6b9c318e")
+        self.assertEqual(port.archive, f"csvquote-{port.git_commit}.tar.gz")
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+            cache = Path(temp) / "copy"
+            shutil.copytree(ROOT / "build/aur" / port.revision, cache)
+            fields = xaur.metadata(port.base, (cache / ".SRCINFO").read_bytes())
+            self.assertEqual(fields["provides"], ["csvquote"])
+            # A verified cache must not make a moving upstream URL acceptable.
+            moving = replace(port, download=port.download.rsplit("/", 1)[0] + "/HEAD")
+            with contextlib.redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "VCS"):
+                xaur.prepare(moving, cache, True)
 
     def test_offline(self):
         self.assertEqual(xaur.PORTS["hexd"].members, ("hexd.c", "LICENSE"))

@@ -23,6 +23,7 @@ $sources = @("$root/kernel/main.c", $app, "$root/kernel/idt.c", $dispatcher, $el
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
              "$root/kernel/path.c", "$root/kernel/vfs.c", $ramFs, "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
+if (!$FitProm) { $sources += "$root/kernel/linux_poll.c" }
 if ($ShellOnly) {
   $sources += @("$root/kernel/ui/none.c", "$root/kernel/pkg_none.c")
 } else {

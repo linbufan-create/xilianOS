@@ -52,19 +52,22 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-The [AUR source adapter](docs/aur.md) cross-builds seven reviewed programs.
-Run `python -B scripts/xaur.py -S ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.
+The [AUR source adapter](docs/aur.md) cross-builds eight reviewed programs.
+Run `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.
 It verifies the pinned recipes and sources, then uses local build scripts.
 [Transfer the bundle](docs/aur.md#install-by-name) to populate the offline
 repository in RAMFS. Install in two groups to fit the shell's eight-word limit.
 
 ```text
-pacman -S --noconfirm ddate grepcidr hello
+pacman -S --noconfirm csvquote ddate grepcidr hello
 pacman -S --noconfirm hexd minised urlencode xdump
 linux /ram/bin/hexd -p -w4 /ram/pm.conf
 linux /ram/bin/minised s/options/XOS/ /ram/pm.conf
 ```
 
+Build `csvquote-git` on the PC and install it as `csvquote`. For example,
+`linux /ram/bin/csvquote -q Q /ram/csv` protects delimiters inside
+Q-quoted fields. Use `-u` on the resulting stream to restore them.
 `hexd -p -w4` shows four bytes per row in plain text. The editor
 sends the transformed text to stdout and leaves the source file
 unchanged. Try `linux /ram/bin/ddate 29 2 2024`
@@ -245,7 +248,9 @@ Backspace or Delete to edit either side. The viewer keeps the caret while
 waiting for Apps. Select all with **Ctrl+A** or hold **Shift** while moving
 the caret or clicking. Once Apps opens, **Ctrl+V** inserts text or replaces
 a selection. Invalid pastes or queries over 22 characters leave the draft
-unchanged. Review a program and press **F10** to run it.
+unchanged. **Ctrl+Z** undoes a draft edit and **Ctrl+Shift+Z** redoes it.
+**Ctrl+Backspace** and **Ctrl+Delete** remove part of a name at a time.
+Review a program and press **F10** to run it.
 
 Press F9 to open the [application launcher](docs/desktop.md#finding-and-launching-applications).
 F11 filters built-in apps and executables in `/ram/bin`. Exact names
@@ -700,7 +705,9 @@ file with that name is left untouched and the test stops. Expect
 | 7, 114 | waitpid, wait4 | Reap a normal exit. Use a null rusage pointer for wait4 |
 | 11 | execve | Replace the active image on full kernels. The C2 recovery shell returns -ENOSYS |
 | 42, 331 | pipe, pipe2 | One 4096-byte FIFO on full kernels. Supports O_CLOEXEC and O_NONBLOCK |
+| 82, 142 | select, _newselect | Full kernels support one 32-bit word per descriptor set |
 | 158 | sched_yield | Full kernels can switch to a runnable peer |
+| 168, 308, 309, 413, 414 | poll, pselect6, ppoll and time64 forms | Full kernels support [readiness checks and cooperative waits](docs/poll.md). No timed sleep or signal mask |
 | 192 | mmap2 | Private anonymous read/write memory only. Use prot 3, flags 0x22, fd -1 and page offset 0 |
 | 91 | munmap | Page-aligned start and a nonzero length rounded up to 4 KiB. A partial unmap preserves both neighbors |
 | 180, 181 | pread64, pwrite64 | Use an explicit 64-bit byte offset without moving the shared file position |

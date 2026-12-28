@@ -63,6 +63,8 @@ and accepts the shell commands below.
 | Shift with Left / Right, Home / End or click | HD USB search draft only | Extend or shrink the selection |
 | Ctrl+A / Ctrl+V (search draft) | HD USB mirror only | Select all / paste a name into the open Apps search |
 | Backspace / Delete (search draft) | HD USB mirror only | Remove the character before or after the caret |
+| Ctrl+Backspace / Ctrl+Delete (search draft) | HD USB mirror only | Delete the previous or next part of a name |
+| Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y (search draft) | HD USB mirror only | Undo / redo the last edit |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
 | F10 | `ui launch` | Run the reviewed program once and display its console output |
 | F11 in Apps | `ui find TERM` / `ui find` | Filter the launcher by name or clear the filter |
@@ -239,6 +241,13 @@ Use **Ctrl+A** to select the whole draft, or hold **Shift** while moving
 the caret with Left, Right, Home, End or a click. Typing replaces the
 highlighted text. Delete or Backspace removes it.
 
+With no selection, **Ctrl+Backspace** deletes toward the start and
+**Ctrl+Delete** toward the end. Each removes adjacent separators
+(`.`, `_`, `+`, `-`) and the next run of letters and digits in that
+direction. For example, place the caret before the hyphen in `tool-v2`
+and press Ctrl+Delete to keep `tool`. With a selection, both shortcuts
+delete only the highlighted text.
+
 Once Apps opens, **Ctrl+V** pastes from the host clipboard into the
 active draft. It replaces a selection or inserts at the caret. For example,
 select `xx` in `xxsed` and paste `mini` to get `minised`. The complete
@@ -247,6 +256,13 @@ periods, underscores, plus signs or hyphens. An empty clipboard, bad
 character or oversized paste leaves the draft and selection unchanged.
 The viewer ignores paste while Apps is opening and in a list with no
 draft. Pasting does not submit the search. Press **Enter** to apply it.
+
+Use **Ctrl+Z** to undo an edit, including Clear or an entire paste.
+**Ctrl+Shift+Z** and **Ctrl+Y** redo it. Both restore the caret and
+selection without reading the clipboard. Moving the caret preserves
+redo, while a new edit discards it. The viewer keeps up to 32 edits
+in memory for the current draft, including typing while Alt+F2 opens
+Apps. Submitting, cancelling or switching focus clears this history.
 
 Wait for the updated list, then press Enter again to select a result.
 Holding Enter through the update cannot open the selected item. Opening a
@@ -800,6 +816,9 @@ Separate host tests edit a draft before and after a delayed Apps frame,
 click inside the search field at both viewer scales and hold Delete
 across an update to the Recent list. They also check selection and
 replacement with a mock clipboard, including rejected and stale pastes.
+Undo tests cover both selection directions, both redo shortcuts,
+the 32-edit limit, focus loss, delayed frames and held keys across
+the Clear Recent confirmation.
 The favorites replay pins `uname` and Notes, checks that the same screen
 returns after leaving for the shell, then unpins both and compares the
 restored list to its original frame. Native checks also exercise name

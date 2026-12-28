@@ -26,15 +26,40 @@ class Port:
     members: tuple[str, ...]
     digests: dict[str, str]
     build_archive: bool = False
+    # A reviewed VCS package uses its published -git base but installs
+    # the name in provides. Never resolve a moving Git branch at build time.
+    git_commit: str = ""
+
+    @property
+    def base(self):
+        return self.recipe.name + ("-git" if self.git_commit else "")
+
+    @property
+    def archive_root(self):
+        return self.recipe.name + "-" + (self.git_commit or self.recipe.version.rsplit("-", 1)[0])
 
     @property
     def archive(self):
+        if self.git_commit:
+            return self.archive_root + ".tar.gz"
         return self.source.rsplit("/", 1)[-1]
 
 
 # Pin every input independently of each AUR recipe and its choice of digest.
 GNU = "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
+CSVQUOTE_COMMIT = "baf37fa4cccc656282551db4ea7ce4ec6b9c318e"
 PORTS = {
+    "csvquote-git": Port(xos.CSVQUOTE, "91e4cc229cc1b2350cd5688012a634533c538533",
+                         "csvquote-git::git+https://github.com/dbro/csvquote.git",
+                         f"https://codeload.github.com/dbro/csvquote/tar.gz/{CSVQUOTE_COMMIT}",
+                         "i686", ("csvquote.c", "dbg.h", "LICENSE.md"), {
+        ".SRCINFO": "ece7c02c5d7d72824d14ad83cba657c3f70c84b4ef6cd5472279cefbcb62d4d4",
+        "PKGBUILD": "eb86167bb54491dfdf74a15d30194e6ff08f754882313272b7f7d494fdb3f2c1",
+        f"csvquote-{CSVQUOTE_COMMIT}.tar.gz": "ae588f4591ec59791054b7fd557ff7649654db92946968b019e0e454d607901f",
+        "csvquote.c": "a723211bafd8ac545e4ce1ae72cc06118683466e17ba115cd367f99091a31a84",
+        "dbg.h": "78e29973c4bb1873d3722c9e6f87882130170fe17ed9217d44e62275f1230ddc",
+        "LICENSE.md": "80b20b52f1c5466d551b0646a7b3bc33d3832b7944f32858eccc48802bb05d93",
+    }, git_commit=CSVQUOTE_COMMIT),
     "minised": Port(xos.MINISED, "bea88586546a2d036829c4b7724ad4e60cca7bd6",
                     "minised-1.16.tar.gz::https://dl.exactcode.de/oss/minised/minised-1.16.tar.gz",
                     "https://dl.exactcode.de/oss/minised/minised-1.16.tar.gz",
@@ -178,7 +203,7 @@ def cached(path, limit):
 
 
 def prepare(port, cache, offline):
-    name = port.recipe.name
+    name = port.base
     archive = port.archive
     version, release = port.recipe.version.rsplit("-", 1)
     if offline:
@@ -195,6 +220,11 @@ def prepare(port, cache, offline):
             fields["pkgver"] != [version] or fields["pkgrel"] != [release] or
             fields["pkgdesc"] != [port.recipe.description] or port.arch not in fields["arch"]):
         raise ValueError("AUR metadata and local recipe disagree")
+    if port.git_commit and (fields.get("provides") != [port.recipe.name] or
+                            not re.fullmatch("[0-9a-f]{40}", port.git_commit) or
+                            not port.download.endswith("/" + port.git_commit) or
+                            not version.endswith("." + port.git_commit[:7])):
+        raise ValueError("AUR VCS metadata and pinned snapshot disagree")
     if not offline:
         with urlopen(port.download, timeout=60) as download:
             if not download.geturl().startswith("https://"):
@@ -207,12 +237,12 @@ def prepare(port, cache, offline):
         raise ValueError("AUR SHA512 mismatch")
     with tarfile.open(fileobj=BytesIO(release_data), mode="r:gz") as tar:
         for filename in port.members:
-            item = tar.getmember(f"{name}-{version}/{filename}")
+            item = tar.getmember(f"{port.archive_root}/{filename}")
             if not item.isreg():
                 raise ValueError("Expected regular upstream source files")
             key = Path(filename).name
             if not port.build_archive and filename == port.members[0]:
-                key = name + ".c"
+                key = port.recipe.name + ".c"
             files[key] = verify(port, key, tar.extractfile(item).read())
     cache.mkdir(parents=True, exist_ok=True)
     files["commit"] = (rev + "\n").encode("ascii")
@@ -227,7 +257,7 @@ def prepare(port, cache, offline):
             with target.open("xb") as handle:
                 handle.write(data)
     print("Verified", name, port.digests[archive], flush=True)
-    return cache / (archive if port.build_archive else name + ".c")
+    return cache / (archive if port.build_archive else port.recipe.name + ".c")
 
 
 def main():

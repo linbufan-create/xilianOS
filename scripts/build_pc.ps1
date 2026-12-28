@@ -50,7 +50,7 @@ $flags = @('--target=i386-none-elf','-march=i386','-std=c11','-Oz','-ffreestandi
            '-msoft-float','-mno-sse','-mno-mmx','-fno-pic','-fno-pie','-fno-stack-protector',
            '-ffunction-sections','-fdata-sections','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
            '-Wall','-Wextra','-Werror','-DXOS_PC=1','-I',"$work/kernel",'-I',$sdk)
-$sources = foreach ($name in 'main','app','idt','syscall','elf32','linux_stack','linux_fs',
+$sources = foreach ($name in 'main','app','idt','syscall','elf32','linux_stack','linux_fs','linux_poll',
                  'linux_memory','devfs','video','console','screen','path','vfs','ramfs','fs_shell',
                  'pkg','elf_uart','ui/none') {
   "$work/kernel/$name.c"
