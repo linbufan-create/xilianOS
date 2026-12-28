@@ -146,6 +146,8 @@ static int user_path(uint32_t addr) {
   return -36;
 }
 
+enum { LINUX_ACCESS = 33 };
+
 static int file_call(unsigned nr, unsigned dirfd, uint32_t addr,
                      unsigned b, unsigned c, unsigned stat_bytes) {
   if (nr == XOS_STAT && !valid(b, stat_bytes)) return -14;
@@ -162,6 +164,7 @@ static int file_call(unsigned nr, unsigned dirfd, uint32_t addr,
     if (!rc) rc = path_resolve(base, name, resolved);
     if (rc) return rc;
     path = resolved;
+    if (nr == LINUX_ACCESS) return linux_access(path, 0, b);
     if (nr == XOS_STAT) return linux_stat(path, 0, (void *)b, stat_bytes == 96);
     if (nr == XOS_OPEN) return linux_open(path, b, c);
     if (nr == XOS_UNLINK && xos_ram_path(path))
@@ -174,7 +177,21 @@ static int file_call(unsigned nr, unsigned dirfd, uint32_t addr,
   return fs_open(path, b);
 }
 
-enum { AT_SYMLINK_NOFOLLOW = 0x100, AT_REMOVEDIR = 0x200, AT_EMPTY_PATH = 0x1000 };
+enum { AT_SYMLINK_NOFOLLOW = 0x100, AT_REMOVEDIR = 0x200, AT_EACCESS = 0x200,
+       AT_EMPTY_PATH = 0x1000 };
+
+// Linux v6.12 fs/open.c, do_faccessat. Real and effective IDs coincide.
+// The VFS has no symlinks, so AT_SYMLINK_NOFOLLOW needs no extra lookup.
+static int access_at(unsigned dirfd, uint32_t addr, unsigned mode, unsigned flags) {
+  if ((mode & ~7u) || (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)))
+    return -22;
+  if (flags & AT_EMPTY_PATH) {
+    if (!valid(addr, 1)) return -14;
+    if (!*(const char *)addr)
+      return linux_access(dirfd == LINUX_AT_FDCWD ? guest_cwd : NULL, dirfd, mode);
+  }
+  return file_call(LINUX_ACCESS, dirfd, addr, mode, 0, 0);
+}
 
 static int stat_at(unsigned dirfd, uint32_t addr, uint32_t buf, unsigned flags) {
   // No symlinks in this VFS. With an empty string use the open object
@@ -219,6 +236,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         int rc = user_path(a);
         return rc ? rc : path_cd(guest_cwd, (const char *)a);
       }
+      case LINUX_ACCESS: return access_at(LINUX_AT_FDCWD, a, b, 0);
       case 133: return linux_fchdir(a, guest_cwd);
       case 38: { // rename, regular files within RAMFS only
         int rc = user_path(a);
@@ -232,6 +250,8 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         if (c & ~AT_REMOVEDIR) return -22;
         return file_call(c ? XOS_RMDIR : XOS_UNLINK, a, b, 0, 0, 0);
       case 302: return rename_at(a, b, c, d);
+      case 307: return access_at(a, b, c, 0); // raw faccessat takes three arguments
+      case 439: return access_at(a, b, c, d); // faccessat2
       case 183: { // getcwd returns the number of bytes including the terminating NUL.
         unsigned n = path_size(guest_cwd);
         if (n > b) return -34;

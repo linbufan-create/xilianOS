@@ -64,7 +64,7 @@ dependencies and destination paths without locking or writing the database.
 To [install both packages](docs/pacman.md#installing-several-local-archives),
 use `pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar`.
 The client installs the data before the program and reads only the
-archives you supplied. Upgrade existing packages one at a time.
+archives you supplied. Each `-U` command can replace only one installed package.
 Use `pacman -Rp motd-data motd` to [preview removal](docs/pacman.md#previewing-a-removal).
 It verifies the installed files and lists `motd` before its data without
 locking the database or deleting files.
@@ -99,7 +99,7 @@ To [install several programs together](docs/pacman.md#installing-several-targets
 use `pacman -S --noconfirm motd machine` with both programs and their
 dependencies in the repository. The client holds one database lock,
 reads each archive once and installs shared dependencies once. Add
-`--needed` to skip equal versions. Upgrade existing packages one at a time.
+`--needed` to skip equal versions. A named upgrade takes one target.
 
 Run [`pacman -Qu`](docs/pacman.md#finding-offline-updates) to see the
 installed and available versions of packages with newer local archives.
@@ -112,7 +112,7 @@ marked as dependencies that no installed program requires. `-Qd` lists all
 packages marked as dependencies and `-Qe` lists explicit installs.
 Records from older clients count as explicit.
 
-On `-S` or `-U`, [`--asdeps` or `--asexplicit`](docs/pacman.md#setting-the-installation-reason)
+On a named `-S` or local `-U`, [`--asdeps` or `--asexplicit`](docs/pacman.md#setting-the-installation-reason)
 sets the reason for every package installed or upgraded in that transaction,
 including new dependencies. Otherwise upgrades keep the original reason.
 Packages skipped by `--needed` keep their reason in either case.
@@ -121,6 +121,14 @@ To [change one installed package's reason](docs/pacman.md#changing-an-installed-
 without reinstalling it, run `pacman -D --asdeps --noconfirm machine` or
 `pacman -D --asexplicit --noconfirm machine`. Changes require a kernel
 with RAMFS `rename` and a package with tracked files.
+
+To [upgrade installed packages together](docs/pacman.md#offline-system-upgrade),
+put one archive per name in `/ram/repo`. Use `pacman -Sup` to check the
+plan, then `pacman -Su --noconfirm` to apply it. For example, `motd`
+and the exact `motd-data` version it requires can change in one transaction.
+The client checks the resulting dependencies and preserves installation
+reasons. Install any entirely new dependencies separately. There is no
+network refresh.
 
 To [upgrade by name](docs/pacman.md#upgrading-by-name), put the new versions
 in the offline repository. Run `pacman -S --needed --noconfirm motd-data`
@@ -186,7 +194,11 @@ Press **Insert** to [pin or unpin](docs/desktop.md#launcher-favorites) the
 selection. Up to eight favorites appear first when the search box is empty.
 Press **Tab** in the HD app list to show only favorites. Press it again
 to return to all apps with the same search. The USB viewer also accepts
-a click on the gold **Pinned** counter.
+a click on the gold **Pinned** counter. To reorder favorites, clear
+the search in Favorites and use **Ctrl+Up** or **Ctrl+Down**, or click
+**Up** or **Down** in the wide viewer. The selection follows the app
+and the All view shows the same order until the session ends.
+
 Press **Ctrl+R** in the list to see the [last eight apps opened from
 the launcher](docs/desktop.md#recent-applications). Use the same shortcut
 to go back. The history is local to the running session. In Recent, press
@@ -622,6 +634,7 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | 301, 302 | unlinkat, renameat | Use AT_REMOVEDIR for directory removal. Rename resolves source and destination independently within /ram |
 | 106, 107, 108 | stat, lstat, fstat | 64-byte i386 records. With no symbolic links, lstat matches stat |
 | 195, 196, 197 | stat64, lstat64, fstat64 | 96-byte i386 records with wide size and inode fields |
+| 33, 307, 439 | access, faccessat, faccessat2 | Existence and owner permission checks for paths and open objects |
 | 12, 133, 183 | chdir, fchdir, getcwd | Private directory per Linux launch. The returned byte count includes the final NUL |
 | 141, 220 | getdents, getdents64 | Variable records aligned to four or eight bytes, with dot entries, type and next cookie |
 | 41, 63, 330 | dup, dup2, dup3 | Duplicates share offset and append state. Separate opens have independent offsets |
@@ -640,6 +653,13 @@ Cookies may change when the directory changes. Device and user IDs are
 synthetic, timestamps are zero and FAT inode numbers are path hashes.
 Aliases may differ and collisions are possible. Modes are descriptive,
 without multi-user permission enforcement.
+
+[Access checks](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L439-L520)
+use the same owner bits as `stat`. Raw `faccessat` takes three arguments.
+`faccessat2` accepts `AT_EACCESS` and `AT_SYMLINK_NOFOLLOW` in a single-user
+VFS without symbolic links. With `AT_EMPTY_PATH` and an empty string it
+can [check an unlinked open file](tests/linux_access.c). A write check on
+the read-only SD volume returns `EROFS`. These calls are advisory.
 
 [`fchdir`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L547-L566)
 changes the program's working directory using an open directory or its
@@ -662,17 +682,20 @@ pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_at.c -
 python -B tests/linux_at.py build/XilianOS.bin build/DIRFD.ELF
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chdir.c -Output build/FCHDIR.ELF
 python -B tests/linux_chdir.py build/XilianOS.bin build/FCHDIR.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_access.c -Output build/ACCESS.ELF
+python -B tests/linux_access.py build/XilianOS.bin build/ACCESS.ELF
 ```
 
 For a live comparison on an idle board with the corresponding kernel
 and `ABI.ELF`, run the following from the repository root. It checks the
-same two freshly built probes on WSL Ubuntu and in private RAMFS directories.
+same three freshly built probes on WSL Ubuntu and in private RAMFS directories.
 For an older kernel, `-LegacyDirFd` requires `ENOSYS` on all five directory-relative
-calls and `-LegacyFchdir` requires `ENOSYS` on `fchdir`. Each switch applies
+calls. `-LegacyFchdir` requires `ENOSYS` on `fchdir` and `-LegacyAccess`
+requires `ENOSYS` on all three access calls. Each switch applies
 only to its matching probe. These controls verify the older kernel's refusal.
 
 ```powershell
-pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access
 ```
 
 The [rename probe](tests/linux_rename.c) uses raw i386 system calls to

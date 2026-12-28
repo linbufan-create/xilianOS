@@ -10,8 +10,12 @@ param(
   [switch]$DirFd,
   [switch]$LegacyDirFd,
   [switch]$Fchdir,
-  [switch]$LegacyFchdir
+  [switch]$LegacyFchdir,
+  [switch]$Access,
+  [switch]$LegacyAccess
 )
+if ($LegacyAccess -and !$Access) { throw 'Use -LegacyAccess only with -Access.' }
+if ($Access -and !$Uart) { throw 'Use -Access with -Uart.' }
 if ($LegacyFchdir -and !$Fchdir) { throw 'Use -LegacyFchdir only with -Fchdir.' }
 if ($Fchdir -and !$Uart) { throw 'Use -Fchdir with -Uart.' }
 if ($LegacyDirFd -and !$DirFd) { throw 'Use -LegacyDirFd only with -DirFd.' }
@@ -57,8 +61,12 @@ function Test-XosTransfer([string]$File, [string]$Parameters, [string]$Expected)
   Write-Output $result
 }
 
-function Test-XosDirectoryProbe([ValidateSet('dirfd','fchdir')][string]$Kind, [bool]$Legacy) {
-  $source = if ($Kind -ceq 'dirfd') { 'linux_at.c' } else { 'linux_chdir.c' }
+function Test-XosDirectoryProbe([ValidateSet('dirfd','fchdir','access')][string]$Kind, [bool]$Legacy) {
+  $source = switch ($Kind) {
+    'dirfd'  { 'linux_at.c' }
+    'fchdir' { 'linux_chdir.c' }
+    'access' { 'linux_access.c' }
+  }
   $label = $Kind.ToUpperInvariant()
   # One fresh executable for both runtimes. A partial implementation
   # or a different error must not satisfy the legacy control.
@@ -176,6 +184,7 @@ try {
     Test-XosLarge
     if ($DirFd) { Test-XosDirectoryProbe 'dirfd' $LegacyDirFd.IsPresent }
     if ($Fchdir) { Test-XosDirectoryProbe 'fchdir' $LegacyFchdir.IsPresent }
+    if ($Access) { Test-XosDirectoryProbe 'access' $LegacyAccess.IsPresent }
     Test-XosTransfer $ElfPath '' "$ok`r`nExit 37"
     Write-Output 'XILIANOS LIVE UART ELF PASS'
   }

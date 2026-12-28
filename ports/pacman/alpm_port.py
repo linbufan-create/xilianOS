@@ -37,8 +37,10 @@ SELECTION = {
     # We reject provides and repository metadata in the archive reader.
     "deps": [(1, 33), (35, 44), (231, 256), (349, 371), (373, 386), (409, 455), (470, 543)],
     "version": [(1, 272)],
-    # Only alpm_sync_newversion, operating on the offline package cache.
-    "sync": [(1, 28), (36, 41), (46, 48), (54, 83)],
+    # New-version queries and the literal upgrade branch of alpm_sync_sysupgrade.
+    # The one configured offline database has no ignored packages or replacers.
+    "sync": [(1, 28), (36, 41), (44, 44), (46, 48), (54, 89),
+             (91, 123), (129, 131), (148, 149), (199, 204)],
 }
 SOURCE_SHA256 = "30d323b8db44c443d5eedced1e1a8509e00c43f22dad35e6c75e7268fe89aeae"
 
@@ -167,6 +169,21 @@ def adapt(name, text):
             }""", 1)
             text = head + call + tail
         return text
+    if name == "sync":
+        # Start the validated scan after trans_init acquired the writer lock.
+        # The sync DB retains ownership even on a partial list allocation.
+        text = replace_once(text, "int SYMEXPORT alpm_sync_sysupgrade",
+                            '#include "transaction.h"\nint SYMEXPORT alpm_sync_sysupgrade')
+        text = replace_once(text, "pmtrans_t *trans;", "alpm_list_t *i, *j;\n    pmtrans_t *trans;")
+        text = replace_once(text, "dbs_sync = handle->dbs_sync;",
+                            """if(enable_downgrade) RET_ERR(PM_ERR_WRONG_ARGS, -1);
+    if(pm_repo_begin_upgrade(trans, &dbs_sync)) RET_ERR(PM_ERR_DB_OPEN, -1);""")
+        text = replace_once(text, "if(cmp > 0) {",
+                            "if(pm_errno) return(-1);\n                if(cmp > 0) {")
+        return replace_once(text, "trans->add = alpm_list_add(trans->add, spkg);",
+                            """trans->add = alpm_list_add(trans->add, spkg);
+                    if(!trans->add || alpm_list_last(trans->add)->data != spkg)
+                        RET_ERR(PM_ERR_MEMORY, -1);""")
     if name == "version":
         # Both levels of the comparator duplicate mutable strings. Propagate
         # OOM through pm_errno so equality cannot be mistaken for success.

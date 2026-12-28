@@ -7,7 +7,8 @@ libalpm's local database and transaction state machine. The source comes from th
 Use trusted ustar packages (raw or gzip) and a small private database.
 Install or upgrade by name with `-S` from the [offline repository](#offline-repository)
 or pass [local archives](#installing-several-local-archives) to `-U`.
-Only one package at a time can replace an existing version. There is no
+Use [`-Su`](#offline-system-upgrade) to replace several installed
+versions together. Named `-S` and `-U` replace one at a time. There is no
 network sync, signature check, xz or zstd support, or compatibility with
 current Arch repository binaries. The guest and kernel share privileges.
 A package can contain executable code.
@@ -290,7 +291,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
   write fails, it attempts to undo fresh installs in reverse order.
   Previously installed providers are left alone. RAMFS must have space
   for the archives, installed files, lock and database records. There is
-  no remote index, `-Sy`, system upgrade or signature verification.
+  no remote index, `-Sy`, `-Syu` or signature verification.
 
 ### Previewing an installation
 
@@ -521,6 +522,49 @@ Exit 0
 can be installed. In this example `motd 1.1-1` needs exactly
 `motd-data=1.11-1`. Trying to upgrade the application first fails.
 Both updates stay in the list.
+
+### Offline system upgrade
+
+To upgrade the [installed pair](#finding-offline-updates) together,
+put the two new archives in `/ram/repo`, replacing the old candidates in
+that directory. Keep the installed files and database in place.
+
+```text
+pacman -Sup --print-format=%n-%v
+pacman -Su --noconfirm
+pacman -Qkk motd-data motd
+linux /ram/bin/motd -n
+```
+
+The first command prints `motd-data-1.11-1` followed by `motd-1.1-1`.
+`-Sup` (also `--sync --sysupgrade --print`) reads the plan without
+taking a writer lock. Without a format it prints the archive paths.
+`-Su --noconfirm` takes one writer lock and computes its own plan again.
+The upgraded program reads `news.txt` from the data package.
+
+- Pass no target names. Only installed packages with a strictly newer
+  same-name archive participate. An equal or older archive does nothing.
+  A repository-only package stays uninstalled, even if a new version
+  needs it. Install that dependency separately before retrying.
+  `-Suu`, `--needed`, `--asdeps` and `--asexplicit` are rejected.
+- The client checks the offline archives and installed `desc` metadata.
+  If nothing is newer, preview prints nothing and commit reports
+  `there is nothing to do`. Both exit with 0. Use `-Qkk` for an integrity
+  check, including when the plan is empty.
+- For a nonempty plan, the client checks dependencies against the
+  proposed final versions, including every unchanged consumer. It
+  rejects cycles, conflicting paths, transfers of ownership, damaged
+  target files and existing destination records before removing anything.
+  It preserves each package's installation reason.
+- The client snapshots all targets, removes old versions in reverse
+  plan order and installs providers before consumers. It prints success
+  only after every install succeeds. If a step fails it tries to remove
+  the new versions and restore all removed versions from memory. A second
+  error can interrupt recovery. There is no journal or power-loss recovery.
+- The eight-archive ceiling is independent of the board's shared 64 RAMFS
+  nodes and 640 KiB data pool. Archives, directories, installed files,
+  database entries and temporary files all use this space. A successful
+  preview does not guarantee enough room to commit.
 
 ### Upgrading by name
 
@@ -829,7 +873,8 @@ retain paths. Only files owned exclusively by the old version may be
 replaced. The client checks the new requirements, walks their installed
 dependencies to prevent a cycle through the target, and rejects changes
 that would break another package's satisfied requirement. Install needed
-dependencies first. There is no automatic multi-package upgrade.
+dependencies first. To upgrade several installed packages in one
+transaction, use [`-Su`](#offline-system-upgrade).
 
 ### Supported format and safeguards
 
@@ -850,7 +895,8 @@ dependencies first. There is no automatic multi-package upgrade.
   tabs, it must contain 1 to 127 printable ASCII bytes. The client rejects
   malformed metadata even if a search would exclude the package.
 - All writes require `--noconfirm`. `-D` changes one tracked package's
-  installation reason. A fresh `-S` install accepts several
+  installation reason. `-Su` replaces newer matches in a single offline
+  transaction. A fresh `-S` install accepts several
   targets and can skip equal versions with `--needed`. `-R` accepts one
   or more names. `-U` accepts several fresh packages together or one
   strictly newer replacement. A reinstall or downgrade
@@ -1077,6 +1123,16 @@ A comparison error fails the transaction before it can be treated as
 an equal version. Upgrades by name and path share the same preflight,
 snapshot, commit and rollback code.
 
+For `-Su` the [libalpm source selection](../ports/pacman/alpm_port.py)
+keeps the same-name branch of `alpm_sync_sysupgrade` in upstream `sync.c`.
+It walks the local cache and compares versions against a single validated
+offline database. The port omits downgrade, ignore and replacement rules.
+The [repository adapter](../ports/pacman/repository.c) lends candidate
+objects to the transaction. The sync cache retains ownership of those
+objects. The [local transaction adapter](../ports/pacman/transaction.c)
+builds the final dependency graph, orders the replacements and manages
+snapshots and rollback. This differs from a full Arch repository resolver.
+
 The [local query adapter](../ports/pacman/local_query.c) validates the
 full path and checks every candidate's libalpm file list against the
 stored record. It uses `alpm_find_satisfier` to compute reverse dependencies
@@ -1189,6 +1245,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_updates_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_named_upgrade_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_sysupgrade_wsl.py -v
 pwsh -NoProfile -File scripts/build.ps1 -Pack
 python -B tests/pacman_query.py
 python -B tests/pacman_stage.py
@@ -1198,6 +1255,8 @@ python -B tests/pacman_deps.py
 python -B tests/pacman_upgrade.py
 python -B tests/pacman_upgrade.py --named
 python -B tests/pacman_upgrade.py --named --asdeps
+python -B tests/pacman_upgrade.py --named --sysupgrade
+python -B tests/pacman_upgrade.py --named --sysupgrade --desktop
 python -B tests/pacman_sync.py
 python -B tests/pacman_multi_sync.py
 python -B tests/pacman_recurse.py build/XilianOS.bin
@@ -1283,6 +1342,26 @@ Add `--asdeps` to mark the program as a dependency during the named
 upgrade. The earlier rejected upgrade must leave it explicit. To repeat
 that check in private RAMFS trees on an idle board, run
 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName -AsDeps`.
+
+The [offline system upgrade tests](../tests/pacman_sysupgrade_wsl.py)
+run the production i386 ELF on WSL. They test exact version pins, ordering
+through unchanged providers and an eight-package catalog. Two file size
+limits induce short writes in the second package's payload and its local
+database record. Open descriptors and directory events prove the first
+package was replaced before rollback. The tests compare the restored tree
+and retry without the limit. The i386 kernel replay holds the old data
+record directory busy to check recovery after removing the consumer.
+With `--desktop` it pins `motd` ahead of Notes and runs it from Favorites
+before rollback, after recovery and after the upgrade. It compares all
+three captured menu and output frames and checks that uninstalling the
+program removes it from both Favorites and Recent.
+
+On an idle board with the [live test prerequisites](#tests), run
+`pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName -SysUpgrade`.
+The script stages a private pair, checks both previews under a lock marker,
+commits the upgrade and repeats it. It verifies both installation reasons,
+payloads and `motd -n` before removing only the temporary fixtures.
+
 The [named upgrade tests](../tests/pacman_named_upgrade_wsl.py) check
 changed file sets, version skips, held locks, malformed repositories,
 dependency constraints and recovery from a short write under a Linux

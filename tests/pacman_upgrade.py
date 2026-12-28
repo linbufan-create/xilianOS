@@ -15,13 +15,31 @@ def command(text, output):
     if len(text) > 63:
         raise AssertionError(text)
     cases.append((text, output.replace("\n", "\r\n")))
+    return len(cases)
+
+
+def launch_favorite(greeting):
+    command("gui", "UI GUI Home Files [HD]")
+    command("ui apps", "UI GUI Apps 1/5 [HD]")
+    favorites = command("ui favorites", "UI GUI Apps 1/2 Pinned [HD]")
+    command("ui open", "UI GUI Confirm motd [HD]")
+    output = command("ui launch", greeting + "\nExit 0\nUI GUI Output motd 1/1 [HD]")
+    command("ui back", "UI GUI Home Files [HD]")
+    command("ui exit", "UI Shell")
+    return favorites, output
 
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("kernel", nargs="?", type=Path, default=IMAGE)
 parser.add_argument("--named", action="store_true", help="upgrade by name from the offline repository")
 parser.add_argument("--asdeps", action="store_true", help="change motd's reason on the named upgrade")
+parser.add_argument("--sysupgrade", action="store_true", help="upgrade all installed names together")
+parser.add_argument("--desktop", action="store_true", help="exercise a pinned app across rollback and upgrade")
 args = parser.parse_args()
+if args.desktop and not args.sysupgrade:
+    parser.error("use --desktop with --named --sysupgrade")
+if args.sysupgrade and (not args.named or args.asdeps):
+    parser.error("use --sysupgrade with --named and without --asdeps")
 if args.asdeps and not args.named:
     parser.error("use --asdeps with --named")
 kernel = args.kernel.read_bytes()
@@ -88,10 +106,29 @@ if args.asdeps:
 command("pacman -Qu", updates)
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
+video = None
+if args.desktop:
+    from desktop_i386 import Wide
+    video = Wide()
+    # Deliberately move the executable ahead of Notes. Neither restoring
+    # nor replacing its RAMFS object should invalidate the named pin.
+    command("gui", "UI GUI Home Files [HD]")
+    command("ui apps", "UI GUI Apps 1/5 [HD]")
+    for label in ("Notes", "motd"):
+        command("ui find " + label, "UI GUI Apps 1/1 [HD]")
+        command("ui pin", "UI GUI Apps 1/1 [HD]")
+    command("ui find", "UI GUI Apps 1/5 [HD]")
+    command("ui next", "UI GUI Apps 2/5 [HD]")
+    command("ui favorites", "UI GUI Apps 2/2 Pinned [HD]")
+    moved = command("ui pinup", "UI GUI Apps 1/2 Pinned [HD]")
+    command("ui exit", "UI Shell")
+    before, original = launch_favorite("Welcome to XilianOS, Cyrene!")
 # The shell keeps this directory busy. An rmdir failure after unlinking
 # both records must restore them before a subsequent upgrade can succeed.
 command("cd /ram/db/local/motd-data-1.10-1", "OK")
-command(update_data, "error: failed to commit transaction (could not remove database entry)\nExit 1")
+upgrade = "pacman -Su --noconfirm"
+command(upgrade if args.sysupgrade else update_data,
+        "error: failed to commit transaction (could not remove database entry)\nExit 1")
 command("cd /ram", "OK")
 command("ls /ram/db/db.lck", "Not found")
 command("ls /ram/bin/news.txt", "Not found")
@@ -105,15 +142,32 @@ command("pacman -Qi motd-data",
         "Name           : motd-data\nVersion        : 1.10-1\n"
         "Depends On     : None\nRequired By    : motd\n\nExit 0")
 command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
-command(update_data, "upgraded motd-data 1.11-1\nExit 0")
-command("pacman -Qu", "motd 1.0-1 -> 1.1-1\nExit 0")
-command("pacman -Qu motd-data", "Exit 1")
-command("pacman -Qs news", "local/motd-data 1.11-1\n    Welcome text and news\nExit 0")
-command("linux /ram/bin/motd", "Welcome back to XilianOS, Cyrene!\nExit 0")
-if not args.named:
-    command("pacman -Up /ram/t34aa0003/a", "/ram/t34aa0003/a\nExit 0")
-    command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
-command(update_app, "upgraded motd 1.1-1\nExit 0")
+if args.sysupgrade:
+    if args.desktop:
+        restored, replay = launch_favorite("Welcome to XilianOS, Cyrene!")
+    # The consumer was already removed when its provider failed. Verify
+    # both the restored executable and the local database before retrying.
+    command("pacman -Qkk motd", "motd: 1 total file, 0 altered files\nExit 0")
+    command("pacman -Qsq day", "motd\nExit 0")
+    command("write /ram/db/db.lck held", "OK")
+    command("pacman -Sup", "/ram/repo/data.pkg.tar.gz\n/ram/repo/app.pkg.tar.gz\nExit 0")
+    command("pacman --sync --sysupgrade --print --print-format=%n-%v",
+            "motd-data-1.11-1\nmotd-1.1-1\nExit 0")
+    command("cat /ram/db/db.lck", "held")
+    command("rm /ram/db/db.lck", "OK")
+    command(upgrade, "upgraded motd-data 1.11-1\nupgraded motd 1.1-1\nExit 0")
+    command("pacman -Sup", "Exit 0")
+    command(upgrade, " there is nothing to do\nExit 0")
+else:
+    command(update_data, "upgraded motd-data 1.11-1\nExit 0")
+    command("pacman -Qu", "motd 1.0-1 -> 1.1-1\nExit 0")
+    command("pacman -Qu motd-data", "Exit 1")
+    command("pacman -Qs news", "local/motd-data 1.11-1\n    Welcome text and news\nExit 0")
+    command("linux /ram/bin/motd", "Welcome back to XilianOS, Cyrene!\nExit 0")
+    if not args.named:
+        command("pacman -Up /ram/t34aa0003/a", "/ram/t34aa0003/a\nExit 0")
+        command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
+    command(update_app, "upgraded motd 1.1-1\nExit 0")
 command("pacman -Qu", "Exit 1")
 if args.asdeps:
     command("pacman -Qd", "motd 1.1-1\nmotd-data 1.11-1\nExit 0")
@@ -151,7 +205,16 @@ command("ls /ram/db/db.lck", "Not found")
 command("pacman -Qsq day", "Exit 1")
 command("pacman -Qs news", "local/motd 1.1-1\n    Read the welcome text or news\n"
         "local/motd-data 1.11-1\n    Welcome text and news\nExit 0")
+if args.desktop:
+    updated, result = launch_favorite("Welcome back to XilianOS, Cyrene!")
 command("pacman -R --noconfirm motd", "removed motd 1.1-1\nExit 0")
+if args.desktop:
+    # Removal must prune the one obsolete entry from both lists.
+    command("gui", "UI GUI Home Files [HD]")
+    command("ui apps", "UI GUI Apps 1/4 [HD]")
+    command("ui favorites", "UI GUI Apps 1/1 Pinned [HD]")
+    command("ui recent", "UI GUI Apps 0/0 Recent [HD]")
+    command("ui exit", "UI Shell")
 command("pacman -Qtq", "motd-data\npacman\nExit 0")
 command("pacman -Qdtq", reason)
 command("rm /ram/repo/data.pkg.tar.gz", "OK")
@@ -166,7 +229,15 @@ command("ls /ram/bin/news.txt", "Not found")
 command("ls /ram/bin/motd", "Not found")
 command("ls /ram/bin/motd.txt", "Not found")
 command("ls /ram/bin/.pm-mode", "Not found")
-boot(kernel, tuple(cases), packets)
+boot(kernel, tuple(cases), packets, video=video)
+if video:
+    pins = [video.frames[i][0] for i in (moved, before, restored, updated)]
+    outputs = [video.frames[i][0] for i in (original, replay, result)]
+    if not all(pins) or len(set(pins)) != 1:
+        raise AssertionError("Pinned selection changed during upgrade")
+    if not all(outputs) or outputs[0] != outputs[1] or outputs[1] == outputs[2]:
+        raise AssertionError("Expected original, restored, then updated application output")
+    print("XILIANOS PACMAN PINNED SYSUPGRADE PASS")
 
 # Replay the documented two-inbox walkthrough in a separate RAMFS.
 cases.clear()
@@ -188,7 +259,9 @@ if args.asdeps:
     print("XILIANOS PACMAN UPGRADE OVERRIDE PASS")
 print("XILIANOS PACMAN INSTALLED SEARCH PASS")
 print("XILIANOS PACMAN UPGRADE REASON PASS")
-if args.named:
+if args.sysupgrade:
+    print("XILIANOS PACMAN SYSUPGRADE PASS")
+elif args.named:
     print("XILIANOS PACMAN NAMED UPGRADE PASS")
 else:
     print("XILIANOS PACMAN UPGRADE PRINT PASS")

@@ -10,6 +10,8 @@
 #include "transaction.h"
 #include "archive_port.h"
 #include "handle.h"
+#include "trans.h"
+#include "dbops.h"
 #include "package.h"
 #include "pkghash.h"
 
@@ -130,12 +132,12 @@ invalid:
   return offline_error();
 }
 
-int pm_repo_open_view(alpm_list_t **dbs) {
+static int open_view(pmtrans_t *trans, alpm_list_t **dbs) {
   static struct db_operations ops = {
     .populate = populate_offline, .unregister = _alpm_db_unregister
   };
   if (dbs) *dbs = NULL;
-  if (!dbs || !handle || handle->trans) {
+  if (!dbs || !handle || handle->trans != trans) {
     pm_errno = !dbs ? PM_ERR_WRONG_ARGS : !handle ? PM_ERR_HANDLE_NULL : PM_ERR_TRANS_NOT_NULL;
     return offline_error();
   }
@@ -160,6 +162,38 @@ int pm_repo_open_view(alpm_list_t **dbs) {
     handle->dbs_sync = list;
   }
   *dbs = handle->dbs_sync;
+  return 0;
+}
+
+int pm_repo_open_view(alpm_list_t **dbs) {
+  return open_view(NULL, dbs);
+}
+
+// -Su borrows cached candidates. Named -S and -U instead give libalpm
+// ownership of their file packages. Never free a sync package twice.
+static pmtrans_t *upgrading;
+
+int pm_repo_upgrading(const pmtrans_t *trans) {
+  return trans && trans == upgrading;
+}
+
+void pm_repo_release_targets(pmtrans_t *trans) {
+  if (pm_repo_upgrading(trans)) upgrading = NULL;
+  else alpm_list_free_inner(trans->add, (alpm_list_fn_free)_alpm_pkg_free);
+}
+
+int pm_repo_begin_upgrade(pmtrans_t *trans, alpm_list_t **dbs) {
+  if (!trans || trans->state != STATE_INITIALIZED || trans->add || trans->remove ||
+      upgrading || open_view(trans, dbs)) return -1;
+  // Validate local metadata even if the version scan finds no candidates.
+  pmdb_t *db = alpm_option_get_localdb();
+  alpm_list_t *local = alpm_db_get_pkgcache(db);
+  if (pm_errno) return -1;
+  for (; local; local = local->next) {
+    struct pm_deps deps;
+    if (pm_db_read_deps(db, local->data, &deps)) return -1;
+  }
+  upgrading = trans;
   return 0;
 }
 

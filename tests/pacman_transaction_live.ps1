@@ -4,12 +4,15 @@
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
       [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
-      [switch]$ByName, [switch]$Multi, [switch]$GroupRemove, [switch]$AsDeps,
+      [switch]$ByName, [switch]$Multi, [switch]$GroupRemove, [switch]$AsDeps, [switch]$SysUpgrade,
       [switch]$Database, [switch]$LegacyRename, [switch]$Recursive)
 if ($Recursive -and !$GroupRemove) { throw 'Use -Recursive with -Sync -Multi -GroupRemove.' }
 if ($LegacyRename -and !$Database) { throw 'Use -LegacyRename with -Database.' }
 if ($Database -and ($Tools -or $Dependencies -or $Upgrade -or $Sync -or $SelfCheck)) {
   throw 'Use -Database only with the machine fixture.'
+}
+if ($SysUpgrade -and (!$ByName -or $AsDeps)) {
+  throw 'Use -SysUpgrade with -Upgrade -ByName and without -AsDeps.'
 }
 if ($AsDeps -and !$ByName) { throw 'Use -AsDeps with -Upgrade -ByName.' }
 if ($GroupRemove -and !$Multi) { throw 'Use -GroupRemove with -Sync -Multi.' }
@@ -557,19 +560,38 @@ function Test-XosUpgrade {
     Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
     Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
-    Test-XosGuest $pm $updateData "upgraded motd-data 1.11-1`r`nExit 0"
-    $dataVersion = '1.11-1'
-    $checkData = $newData
-    Test-XosGuest $pm "-Qs -r $base news" "local/motd-data 1.11-1`r`n    Welcome text and news`r`nExit 0"
-    Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nExit 0"
-    Test-XosShell "linux $base/bin/motd" @('Welcome back to XilianOS, Cyrene!', 'Exit 0')
-    if (!$ByName) {
-      Test-XosGuest $pm "-Upr$base $($paths[3])/a" "$($paths[3])/a`r`nExit 0"
-      Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
+    if ($SysUpgrade) {
+      Test-XosShell "write $base/db/db.lck held" @('OK')
+      try {
+        Test-XosGuest $pm "-Sup -r $base" "$repo/data.pkg.tar.gz`r`n$repo/app.pkg.tar.gz`r`nExit 0"
+        Test-XosGuest $pm "-Supr$base --print-format=%n-%v" "motd-data-1.11-1`r`nmotd-1.1-1`r`nExit 0"
+        Test-XosShell "cat $base/db/db.lck" @('held')
+      } finally {
+        Test-XosShell "rm $base/db/db.lck" @('OK')
+      }
+      Test-XosGuest $pm "-Su --noconfirm -r $base" "upgraded motd-data 1.11-1`r`nupgraded motd 1.1-1`r`nExit 0"
+      $dataVersion = '1.11-1'
+      $checkData = $newData
+    } else {
+      Test-XosGuest $pm $updateData "upgraded motd-data 1.11-1`r`nExit 0"
+      $dataVersion = '1.11-1'
+      $checkData = $newData
+      Test-XosGuest $pm "-Qs -r $base news" "local/motd-data 1.11-1`r`n    Welcome text and news`r`nExit 0"
+      Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nExit 0"
+      Test-XosShell "linux $base/bin/motd" @('Welcome back to XilianOS, Cyrene!', 'Exit 0')
+      if (!$ByName) {
+        Test-XosGuest $pm "-Upr$base $($paths[3])/a" "$($paths[3])/a`r`nExit 0"
+        Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
+      }
+      Test-XosGuest $pm $updateApp "upgraded motd 1.1-1`r`nExit 0"
     }
-    Test-XosGuest $pm $updateApp "upgraded motd 1.1-1`r`nExit 0"
     $appVersion = '1.1-1'
     $checkApp = $newApp
+    if ($SysUpgrade) {
+      Test-XosGuest $pm "-Sup -r $base" 'Exit 0'
+      Test-XosGuest $pm "-Su --noconfirm -r $base" " there is nothing to do`r`nExit 0"
+      Test-XosGuest $pm "-Qkk -r $base motd" "motd: 1 total file, 0 altered files`r`nExit 0"
+    }
     if ($ByName) {
       Test-XosGuest $pm $updateData ("warning: motd-data-1.11-1 is up to date -- skipping`r`n" +
                                      " there is nothing to do`r`nExit 0")
@@ -715,6 +737,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
   elseif ($GroupRemove) { Write-Output 'XILIANOS LIVE PACMAN MULTI-REMOVE PASS' }
   elseif ($Multi) { Write-Output 'XILIANOS LIVE PACMAN MULTI-TARGET SYNC PASS' }
   elseif ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
+  elseif ($SysUpgrade) { Write-Output 'XILIANOS LIVE PACMAN SYSUPGRADE PASS' }
   elseif ($ByName) { Write-Output 'XILIANOS LIVE PACMAN NAMED UPGRADE PASS' }
   elseif ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }
   else { Write-Output 'XILIANOS LIVE PACMAN DEPENDENCIES PASS' }

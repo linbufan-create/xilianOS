@@ -391,21 +391,29 @@ static void applications(const struct ui_launcher *p) {
   }
   int binary = item->app == UI_TASKS;
   int history = p->catalog == APPS_RECENT;
+  int reorder = p->catalog == APPS_PINNED && !*p->query && p->count > 1;
+  int compact = history || reorder;
   if (history) {
     panel(202,61,86,17,HILL);
     text(206,66,PINK,"Del Clear all",13);
-    panel(202,80,86,52,RIM);
-  } else panel(202,61,86,71,RIM);
-  int top = history ? 84 : 69;
+  } else if (reorder) {
+    panel(202,61,42,17,HILL);
+    panel(246,61,42,17,HILL);
+    text(217,66,p->index ? JADE : LILAC,"Up",2);
+    text(255,66,p->index+1 < p->count ? JADE : LILAC,"Down",4);
+  }
+  if (compact) panel(202,80,86,52,RIM);
+  else panel(202,61,86,71,RIM);
+  int top = compact ? 84 : 69;
   char number[11];
   ui_number(number,p->index+1);
   text(220,top,PINK,number,2);
   text(240,top,ICE,"/",1);
   ui_number(number,p->count);
   text(257,top,PINK,number,2);
-  text(215,history ? 96 : 86,PAPER,binary ? "Linux i386" : "Desktop app",11);
-  text(215,history ? 107 : 99,ICE,binary ? "/ram/bin" : "Built in",8);
-  text(209,history ? 119 : 117,JADE,binary ? "Enter Review" : "Enter Open",12);
+  text(215,compact ? 96 : 86,PAPER,binary ? "Linux i386" : "Desktop app",11);
+  text(215,compact ? 107 : 99,ICE,binary ? "/ram/bin" : "Built in",8);
+  text(209,compact ? 119 : 117,JADE,binary ? "Enter Review" : "Enter Open",12);
 }
 
 static void program_output(const struct ui_output *o) {

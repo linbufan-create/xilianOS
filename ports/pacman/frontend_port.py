@@ -269,8 +269,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            (736, 741), (743, 749),
            # Pass only the needed bit. Testing a flags word on the i386
            # adapter stack otherwise produces BT on the compact target.
-           "if(pm_repo_add(targets, config->flags & PM_TRANS_FLAG_NEEDED)) {",
-           (753, 755), (768, 771), (807, 813),
+           "if(!config->op_s_upgrade && pm_repo_add(targets, config->flags & PM_TRANS_FLAG_NEEDED)) {",
+           (753, 755), 758, (761, 766), (768, 771), (807, 813),
            "if(!config->print) {", 814, "}", (815, 822),
            (838, 840), (873, 890),
            (928, 929), "return(sync_search(targets));", 931,
@@ -280,7 +280,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            '#include "transaction.h"',
            # Never interpret --search as a destructive --recursive, or
            # --file as --print. The short options remain operation-specific.
-           "enum { XOS_OPT_FILE = OP_PRINTFORMAT + 1, XOS_OPT_PRINT, XOS_OPT_RECURSIVE, XOS_OPT_SEARCH };",
+           "enum { XOS_OPT_FILE = OP_PRINTFORMAT + 1, XOS_OPT_PRINT, XOS_OPT_RECURSIVE, XOS_OPT_SEARCH,\n       XOS_OPT_UPGRADES, XOS_OPT_SYSUPGRADE };",
            # Restrict help to options actually compiled into this binary.
            r'''static void usage(int op, const char * const myname)
 {
@@ -302,6 +302,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Sp [--needed] [--print-format FORMAT] PACKAGE [...]  --sync --print\n", myname);
     printf("       %s -Sl [-q]    --sync --list [--quiet]\n"
            "       %s -S --noconfirm [--needed] PACKAGE [...]   (offline install or single upgrade)\n", myname, myname);
+    printf("       %s -Sup [--print-format FORMAT]   --sync --sysupgrade --print\n"
+           "       %s -Su --noconfirm                (upgrade installed offline packages)\n", myname, myname);
     printf("       %s -Rp [--print-format FORMAT] PACKAGE [...]  --remove --print\n", myname);
     printf("       %s -Up [--print-format FORMAT] ARCHIVE [...]  --upgrade --print\n", myname);
     printf("       %s -U --noconfirm FILE.pkg.tar [...]  (fresh group or single upgrade)\n"
@@ -337,7 +339,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
-           (543, 545), "case XOS_OPT_FILE:", (546, 547), "case XOS_OPT_SEARCH:", (548, 554),
+           (543, 545), "case XOS_OPT_FILE:", (546, 547), "case XOS_OPT_SEARCH:", (548, 549),
+           "case XOS_OPT_UPGRADES:", (550, 554),
            # Share print options across -R/-U/-S. Keep --needed sync-only.
            (556, 559), "case XOS_OPT_PRINT:", (570, 572),
            "if(config->print_format || !pm_valid_print_format(optarg)) return(1);",
@@ -346,14 +349,20 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            (580, 584), "case XOS_OPT_RECURSIVE:", (587, 588), "return(1);",
            (590, 593), (595, 605), (607, 608), (615, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
-           (629, 630), "case XOS_OPT_SEARCH:", 631, (639, 642),
+           (629, 630), "case XOS_OPT_SEARCH:", 631,
+           # The long names --upgrades (query) and --sysupgrade (sync)
+           # must never dispatch one another. A second -u means downgrade.
+           "case XOS_OPT_SYSUPGRADE:", "case 'u': if(config->op_s_upgrade) return(1);",
+           "config->op_s_upgrade = 1; break;", (639, 642),
            (644, 653), 'const char *optstring = "DQRSTUVb:dehiklmopqr:stu";',
            (655, 664), (669, 670), (673, 674), (676, 678), 680,
            '{"file", no_argument, 0, XOS_OPT_FILE},',
            '{"print", no_argument, 0, XOS_OPT_PRINT},',
            (683, 684), '{"recursive", no_argument, 0, XOS_OPT_RECURSIVE},',
            '{"search", no_argument, 0, XOS_OPT_SEARCH},',
-           (687, 688), (694, 695), 702, (705, 706),
+           687, '{"upgrades", no_argument, 0, XOS_OPT_UPGRADES},',
+           '{"sysupgrade", no_argument, 0, XOS_OPT_SYSUPGRADE},',
+           (694, 695), 702, (705, 706),
            (708, 781),
            # Never mix an unsupported operation/option pair into stdout.
            r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),
@@ -398,6 +407,17 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
             pm_printf(PM_LOG_ERROR, "invalid transaction root\n");
             return(1);
         }
+    }
+    if(config->op == PM_OP_SYNC && config->op_s_upgrade) {
+        if(pm_targets || config->quiet || config->op_q_list || config->op_s_search ||
+                config->op_s_info || (config->flags & (PM_TRANS_FLAG_NEEDED |
+                PM_TRANS_FLAG_ALLDEPS | PM_TRANS_FLAG_ALLEXPLICIT)) ||
+                (!config->print && config->print_format) ||
+                (!!config->print == !!config->noconfirm)) {
+            pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: use -Sup or -Su --noconfirm without targets\n");
+            return(1);
+        }
+        return(0);
     }
     /* A plan can carry one reason flag. No plan reaches commit. */
     if((config->flags & PM_TRANS_FLAG_ALLDEPS) &&

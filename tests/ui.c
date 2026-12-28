@@ -752,8 +752,8 @@ static void pinned_apps(void) {
   wide_text(187,26,3,10,1,"8/8");
   key("ui favorites");
   key("ui pagedown");
-  wide_text(220,69,2,7,2,"5");
-  wide_text(257,69,2,7,2,"8");
+  wide_text(220,84,2,7,2,"5");
+  wide_text(257,84,2,7,2,"8");
   key("ui favorites");
   wide_text(220,69,2,7,2,"5");
   wide_text(257,69,2,7,2,"9");
@@ -840,6 +840,80 @@ static void favorites_view(void) {
   puts("XILIANOS UI FAVORITES VIEW PASS");
 }
 
+static void reorder_favorites(void) {
+  const char *upper = "/ram/bin/Files", *lower = "/ram/bin/files";
+  program(upper);
+  program(lower);
+  ignored("ui pinup");
+  key("ui apps");
+  // Pin in reverse discovery order. A first move must swap visible neighbors.
+  for (unsigned i = 0; i < 5; ++i) {
+    key("ui last");
+    key("ui pin");
+  }
+  ignored("ui pindown");  // All
+  key("ui favorites");
+  ignored("ui pinup");
+  ignored("ui  pindown");
+  ignored("ui pindown 2");
+  wide_text(217,66,2,5,3,"Up");
+  wide_text(255,66,4,11,3,"Down");
+  key("ui last");
+  ignored("ui pindown");
+  key("ui pinup");  // Cross from page two to page one.
+  wide_text(57,66,UI_APP_NAME,14,1,"Files");
+  wide_text(57,84,UI_APP_NAME,14,1,"Notes");
+  wide_text(57,102,UI_APP_NAME,14,1,"System");
+  wide_text(57,120,UI_APP_NAME,15,3,"Files");
+  key("ui open");
+  wide_text(47,61,9+UI_APP_NAME,11,1,upper);
+  ignored("ui pinup");
+  key("ui back");
+  key("ui pinup");
+  key("ui refresh");
+  wide_text(57,102,UI_APP_NAME,15,3,"Files");
+  key("ui favorites");
+  wide_text(57,102,UI_APP_NAME,15,3,"Files");
+  key("ui favorites");
+  key("ui find files");
+  wide_text(57,84,UI_APP_NAME,14,1,"files");  // Matching keeps discovery order.
+  ignored("ui pindown");
+  key("ui next");
+  ignored("ui pinup");
+  key("ui find");
+  key("ui pindown");
+  wide_text(57,66,UI_APP_NAME,14,1,"Notes");
+  wide_text(57,84,UI_APP_NAME,15,3,"Files");
+  key("ui pin");  // Delete from the middle without moving the tail forward.
+  wide_text(57,84,UI_APP_NAME,15,3,"Files");
+  wide_text(57,102,UI_APP_NAME,14,1,"System");
+  wide_text(57,120,UI_APP_NAME,14,1,"files");
+  key("ui favorites");
+  key("ui last");
+  key("ui pin");  // A new favorite appends to the custom order.
+  key("ui favorites");
+  wide_text(220,84,2,7,2,"5");
+  wide_text(57,66,UI_APP_NAME,15,3,"Files");
+  assert(!fs_remove(lower,0));
+  key("ui pinup");  // Prune stale neighbor only. Keep the built-in last.
+  wide_text(57,120,UI_APP_NAME,15,3,"Files");
+  wide_text(215,96,11,14,2,"Desktop app");
+  for (unsigned i = 0; i < 4; ++i) key("ui pin");
+  ignored("ui pindown");
+  key("ui favorites");
+  key("ui last");
+  key("ui pin");
+  key("ui next");
+  key("ui pin");
+  wide_text(57,66,UI_APP_NAME,15,3,"Files");  // Back to discovery order.
+  key("ui pin");
+  key("ui first");
+  key("ui pin");
+  key("ui back");
+  assert(!launches && !fs_remove(upper,0));
+  puts("XILIANOS UI FAVORITES ORDER PASS");
+}
+
 static void launch_test_app(void) {
   key("ui apps");
   key("ui find test-app");
@@ -871,6 +945,7 @@ static void recent_apps(void) {
   wide_text(57,26,6,15,1,"Recent");
   wide_text(101,26,3,11,1,"8/8");
   wide_text(145,26,10,11,3,"Ctrl+R All");
+  ignored("ui pindown");
   wide_text(206,66,13,7,3,"Del Clear all");
   wide_text(209,44,12,13,2,"Clear filter");
   wide_text(57,66,UI_APP_NAME,15,3,"Nine");
@@ -977,6 +1052,7 @@ static void applications(void) {
   ranked_apps();
   pinned_apps();
   favorites_view();
+  reorder_favorites();
   program("/ram/bin/test-app");
   program("/ram/bin/unsafe name");
   program("/ram/bin/12345678901234567890123");

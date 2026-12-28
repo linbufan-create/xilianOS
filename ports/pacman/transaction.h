@@ -7,6 +7,9 @@ struct pm_archive;
 int pm_repo_scan(alpm_list_t **packages);
 // Borrow the single offline sync database until alpm_release().
 int pm_repo_open_view(alpm_list_t **dbs);
+int pm_repo_begin_upgrade(pmtrans_t *trans, alpm_list_t **dbs);
+int pm_repo_upgrading(const pmtrans_t *trans);
+void pm_repo_release_targets(pmtrans_t *trans);
 int pm_search_terms(alpm_list_t *terms);
 int pm_search_match(alpm_list_t *terms, const char *name, const char *description);
 int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages);

@@ -130,6 +130,8 @@ class WideView(NamedTuple):
     dock: bool = False
     favorites_button: bool = False
     recent: bool = False
+    pin_up: bool = False
+    pin_down: bool = False
 
     @classmethod
     def parse(cls, status, ram=None):
@@ -150,8 +152,13 @@ class WideView(NamedTuple):
             start = 26*160+72
             label = (ram is not None and ram[start:start+3] == b"\x1a\xaa\xa1"
                      and ram[start+160:start+163] == b"\x1a\x11\x1a")
+            # Look for two buttons separated by a two-pixel PANEL gap.
+            # A filtered list or older kernel draws an unbroken RIM card.
+            start = 65*160+116
+            reorder = (apps[3] == " Pinned" and count > 1 and ram is not None
+                       and ram[start:start+12] == b"\x33"*6 + b"\x11" + b"\x33"*5)
             return cls("Apps", "", 0, 0, rows, True, favorites_button=apps[3] == " Pinned" or label,
-                       recent=apps[3] == " Recent")
+                       recent=apps[3] == " Recent", pin_up=reorder and i > 1, pin_down=reorder and i < count)
         if status == "UI GUI Clear Recent [HD]":
             return cls("Forget", "", 0, 0, 0, True)
         if re.fullmatch(r"UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]", status):
@@ -304,6 +311,10 @@ class WideView(NamedTuple):
                     return "F11"
                 if 202 <= x < 288:
                     return "FIND"
+            if self.pin_up and 202 <= x < 244 and 61 <= y < 78:
+                return "APP PINUP"
+            if self.pin_down and 246 <= x < 288 and 61 <= y < 78:
+                return "APP PINDOWN"
             if self.recent and self.rows and 202 <= x < 288 and 61 <= y < 78:
                 return "APP FORGET"
             row, dy = divmod(y-61, 18)
@@ -695,16 +706,18 @@ class Viewer:
         digit = key_name(symbol)
         launcher = symbol in ("space", "f", "F")
         recent = ctrl and symbol in ("r", "R")
+        move_pin = (ctrl and symbol in ("Up", "Down") and self.view
+                    and self.view.page in ("Apps", "Confirm", "Forget", "Output"))
         # Reserve editing and activation keys through release, including
         # presses rejected during a slow FIND. Leave list arrows repeatable.
         apps = (self.launcher_keys and self.view.page == "Apps"
-                and (self.filter_text is not None or symbol not in ARROWS))
+                and (self.filter_text is not None or move_pin or symbol not in ARROWS))
         list_key = (symbol in APP_LIST_KEYS and self.view
                     and self.view.page in ("Apps", "Confirm", "Forget", "Output"))
         forget = self.view and self.view.page == "Forget"
         menu_chord = symbol == "F3" and state & ALT
         if (not repeat and not apps and not forget and not list_key and not self.window_menu and not menu_chord
-                and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent):
+                and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent and not move_pin):
             return False
         self.shortcut_release = None
         self.held_shortcuts.add(code)
@@ -734,11 +747,19 @@ class Viewer:
             if not ctrl and not state & (ALT | CTRL_SHIFT):
                 self.window_menu_key(symbol)
             return True
-        if (list_key or recent) and not apps:
+        if (list_key or recent or move_pin) and not apps:
             return True  # W0, program review or output. Consume Home too.
         if apps:
             if (self.busy or self.closing or self.drag or self.cycle or not self.inbox.empty()
                     or self.root.focus_displayof() is None or state & ALT):
+                return True
+            if move_pin:
+                # Adding Ctrl to a held navigation arrow is not a new move.
+                if not state & 1 and self.filter_text is None and symbol not in self.arrows:
+                    if symbol == "Up" and self.view.pin_up:
+                        self.send("APP PINUP")
+                    elif symbol == "Down" and self.view.pin_down:
+                        self.send("APP PINDOWN")
                 return True
             if recent:
                 if not state & 1 and self.filter_text is None:
@@ -1090,7 +1111,8 @@ class Viewer:
             self.hover(event)
             return
         key = self.view.key(x, y)
-        if self.view.page == "Forget" or key in ("APP FAVORITES", "APP RECENT", "APP FORGET"):
+        if self.view.page == "Forget" or key in (
+                "APP FAVORITES", "APP RECENT", "APP FORGET", "APP PINUP", "APP PINDOWN"):
             # A double-click may straddle the reply. Cancel overlays an app
             # row, so consume its second press even on a fast readback.
             self.cancel_click = True
@@ -1228,7 +1250,7 @@ class Viewer:
         if local_tasks and self.view and self.view.page == "Forget":
             self.view = None
         if local_tasks and self.view and self.view.page == "Apps":
-            self.view = self.view._replace(favorites_button=False, recent=False)
+            self.view = self.view._replace(favorites_button=False, recent=False, pin_up=False, pin_down=False)
         self.toggle_slot = self.view.toggle_slot(ram) if self.view and not local_tasks else None
         self.launcher_keys = bool(self.view and self.view.panel and not local_tasks
                                   and not self.view.dock
@@ -1249,6 +1271,8 @@ class Viewer:
         if self.launcher_keys:
             if self.view.page == "Apps":
                 hint = "Type to filter  Ctrl+F  Ctrl+Space Close"
+                if self.view.pin_up or self.view.pin_down:
+                    hint = "Ctrl+Up/Down Reorder  Tab All"
                 if not self.view.recent:
                     self.recent_button.pack(side="left", padx=3)
             else:

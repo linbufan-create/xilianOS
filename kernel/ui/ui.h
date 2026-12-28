@@ -34,7 +34,7 @@ struct ui_launcher {
   unsigned index, count;
   char query[UI_APP_NAME+1];
   struct ui_result items[UI_APP_LIMIT];
-  unsigned pin_count;
+  unsigned pin_count, pins_ordered;
   struct ui_result pins[UI_PIN_LIMIT];  // Session only. Lookup uses app and exact name.
   unsigned recent_count;
   struct ui_result recent[UI_RECENT_LIMIT];  // Most recently opened first.

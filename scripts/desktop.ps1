@@ -31,12 +31,13 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
   }
   $appKeys = @{
     Home='APP FIRST'; End='APP LAST'; PageUp='APP PAGEUP'; PageDown='APP PAGEDOWN'; Insert='APP PIN'
+    'Ctrl+UpArrow'='APP PINUP'; 'Ctrl+DownArrow'='APP PINDOWN'
     Tab='APP FAVORITES'; 'Ctrl+R'='APP RECENT'; Delete='APP FORGET'
   }
   $localTasks = $false
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Tab switches All/Favorites, Ctrl+R switches All/Recent, Delete then Y clears Recent, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
+  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Tab switches All/Favorites, Ctrl+Up/Down reorders unfiltered Favorites, Ctrl+R switches All/Recent, Delete then Y clears Recent, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
   Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. HD: F4 Show Desktop, F5 Switch task, F6 Maximize/Restore, F7/F8 Snap left/right. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
@@ -52,6 +53,10 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
       if ($key -ceq 'R' -and $pressed.Modifiers) {
         if ($pressed.Modifiers -ne [ConsoleModifiers]::Control) { continue }
         $key = 'Ctrl+R'
+      }
+      if ($key -cin 'UpArrow','DownArrow' -and $pressed.Modifiers -and $response.StartsWith('UI GUI Apps ')) {
+        if ($pressed.Modifiers -ne [ConsoleModifiers]::Control) { continue }
+        $key = 'Ctrl+' + $key
       }
       if ($pressed.Modifiers -and ($key -cin 'Insert','Delete','Y' -or
           ($key -ceq 'Tab' -and $response.StartsWith('UI GUI Apps ')))) { continue }
@@ -78,6 +83,18 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
         $response = Invoke-XosCommand 'ui back'
       } elseif ($key -cin 'Q','3','D3','NumPad3') {
         $response = Invoke-XosCommand 'ui exit'
+      }
+      continue
+    }
+    if ($key -cin 'APP PINUP','APP PINDOWN') {
+      # The board also checks that the search is empty. Older status lines
+      # do not distinguish a filtered Favorites list from the full one.
+      if ($apps -and !$localTasks -and $response.EndsWith(' Pinned [HD]') -and
+          (($key -ceq 'APP PINUP' -and $index -gt 1) -or ($key -ceq 'APP PINDOWN' -and $index -lt $count))) {
+        $response = Invoke-XosCommand ('ui ' + $key.Substring(4).ToLowerInvariant())
+        if ($response.StartsWith('Use ui menu|') -or $response -ceq 'Unknown command') {
+          $response = Invoke-XosCommand 'ui status'
+        }
       }
       continue
     }

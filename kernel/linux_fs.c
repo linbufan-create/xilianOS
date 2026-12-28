@@ -204,9 +204,12 @@ int linux_open(const char *path, unsigned flags, unsigned mode) {
 static void put16(uint8_t *p, unsigned v) { p[0] = v; p[1] = v >> 8; }
 static void put32(uint8_t *p, unsigned v) { put16(p, v); put16(p + 2, v >> 16); }
 
-// Linux arch/x86/include/uapi/asm/stat.h, __i386__ layouts. The target
-// has no RTC. Times and unused padding remain zero in both formats.
-int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
+enum { LINUX_FAT_DEV = 2 };
+struct file_info { unsigned dev, ino, links, mode, size, rdev; };
+
+// Resolve the same object and synthetic permissions for stat and access.
+// No new VFS slot is required, even when the descriptor table is full.
+static int file_info(const char *path, unsigned fd, struct file_info *out) {
   unsigned dev, ino, links = 1, mode, size = 0, perm = 0, rdev = 0;
   int raw = path ? -1 : linux_resolve(fd);
   if (!path && raw < 0) return raw;
@@ -230,7 +233,7 @@ int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
     }
     int dir = st.type == XOS_DT_DIR;
     size = dir ? 0 : st.size;
-    dev = ram ? 1 : 2;
+    dev = ram ? 1 : LINUX_FAT_DEV;
     int device = path ? xos_dev_path(path) : f->ops == &dev_ops;
     if (device) {
       dev = 4;
@@ -248,30 +251,56 @@ int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
     }
     mode = (dir ? 0040000u : device ? 0020000u : 0100000u) | perm;
   }
-  if (!wide && size > INT32_MAX) return -75;
-  unsigned blocks = (size >> 9) + ((size & 511) != 0);
+  out->dev = dev;
+  out->ino = ino;
+  out->links = links;
+  out->mode = mode;
+  out->size = size;
+  out->rdev = rdev;
+  return 0;
+}
+
+int linux_access(const char *path, unsigned fd, unsigned mode) {
+  if (mode & ~7u) return -22;
+  struct file_info s;
+  int rc = file_info(path, fd, &s);
+  if (rc) return rc;
+  if (s.dev == LINUX_FAT_DEV && (mode & 2)) return -30;
+  // All objects share LINUX_ID. Check owner bits, not open flags or
+  // group/other bits. This is an advisory query, not a security boundary.
+  return ((s.mode >> 6) & mode) == mode ? 0 : -13;
+}
+
+// Linux arch/x86/include/uapi/asm/stat.h, __i386__ layouts. The target
+// has no RTC. Times and unused padding remain zero in both formats.
+int linux_stat(const char *path, unsigned fd, void *buf, int wide) {
+  struct file_info s;
+  int rc = file_info(path, fd, &s);
+  if (rc) return rc;
+  if (!wide && s.size > INT32_MAX) return -75;
+  unsigned blocks = (s.size >> 9) + ((s.size & 511) != 0);
   uint8_t *p = buf;
   memset(p, 0, wide ? 96 : 64);
-  put32(p, dev);
+  put32(p, s.dev);
   if (wide) {
-    put32(p + 12, ino);
-    put32(p + 16, mode);
-    put32(p + 20, links);
+    put32(p + 12, s.ino);
+    put32(p + 16, s.mode);
+    put32(p + 20, s.links);
     put32(p + 24, LINUX_ID);
     put32(p + 28, LINUX_ID);
-    put32(p + 32, rdev);
-    put32(p + 44, size);
+    put32(p + 32, s.rdev);
+    put32(p + 44, s.size);
     put32(p + 52, 4096);
     put32(p + 56, blocks);
-    put32(p + 88, ino);
+    put32(p + 88, s.ino);
   } else {
-    put32(p + 4, ino);
-    put16(p + 8, mode);
-    put16(p + 10, links);
+    put32(p + 4, s.ino);
+    put16(p + 8, s.mode);
+    put16(p + 10, s.links);
     put16(p + 12, LINUX_ID);
     put16(p + 14, LINUX_ID);
-    put32(p + 16, rdev);
-    put32(p + 20, size);
+    put32(p + 16, s.rdev);
+    put32(p + 20, s.size);
     put32(p + 24, 4096);
     put32(p + 28, blocks);
   }

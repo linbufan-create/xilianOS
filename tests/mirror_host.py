@@ -136,11 +136,13 @@ def check_panel(viewer):
     assert wide_key(home, 160, 7, ram) is None
 
 
-def panel(status, slot, hidden=False, tag="W", torn=False):
+def panel(status, slot, hidden=False, tag="W", torn=False, reorder=False):
     # Sample the guest's taskbar at both zoom levels, including the short
     # underline on the hidden window. One logical pixel is one hex digit.
     ram = bytearray(28800)
     ram[146*160:147*160] = bytes.fromhex("33"*3 + "77"*10 + "33"*147)
+    if reorder:
+        ram[65*160+116:65*160+128] = bytes.fromhex("33"*6 + "11" + "33"*5)
     for row in (173, 174):
         bar = ["3"] * 320
         first = (53, 111, 169)[slot] if hidden else (38, 96, 154)[slot]
@@ -1767,6 +1769,40 @@ def check_app_list_keys(viewer, legacy):
                 tap(key)  # A rejected press stays reserved across readback.
                 expect()
                 viewer.draw(frame)
+        ordered = panel("Apps 2/3 Pinned", 0, reorder=True)
+        viewer.draw(ordered)
+        tap("x")
+        tap("Up", 4)
+        assert viewer.filter_text == "x"
+        tap("Escape")
+        tap("Up", 5)
+        tap("Down", 4 | 0x20000)
+        focus.return_value = None
+        tap("Up", 4)
+        focus.return_value = viewer.root
+        viewer.inbox.put(ordered)
+        press("Down", 4)
+        viewer.draw(viewer.inbox.get_nowait())
+        tap("Down", 4)
+        expect()
+        press("Down")
+        expect("DownArrow\n")
+        viewer.draw(ordered)
+        tap("Down", 4)  # The arrow was down before Ctrl.
+        expect()
+        tap("Down", 4)
+        expect("APP PINDOWN\n")
+        # Missing buttons indicate a filter or old firmware. A rejected
+        # Ctrl+arrow cannot turn into a plain arrow on the next readback.
+        for frame in (apps, panel("Apps 2/3 Pinned", 0), recent, panel("Confirm id", 0),
+                      panel("Apps 2/3 Pinned", 0, tag="W0"), panel("Output id 1/2", 0)):
+            viewer.draw(frame)
+            for key in ("Up", "Down"):
+                press(key, 4)
+                viewer.draw(apps)
+                tap(key)
+                expect()
+                viewer.draw(frame)
         # Home retains its workspace action outside the launcher.
         for frame in (legacy, panel("Folder 3/9", 0), panel("Notes", 1, tag="W0")):
             viewer.draw(frame)
@@ -1826,6 +1862,18 @@ def check_apps(viewer, desktop):
     assert wide_key(pinned, 141, 22) == wide_key(pinned, 208, 36) == "APP FAVORITES"
     assert wide_key(pinned, 141, 21) is None and wide_key(pinned, 209, 36) is None
     assert wide_key(pinned, 31, 79) == "PICK 2" and wide_key(pinned, 31, 97) is None
+    pins = bytearray(28800)
+    start = 65*160+116
+    pins[start:start+12] = bytes.fromhex("33"*6 + "11" + "33"*5)
+    assert wide_key(pinned, 202, 61, pins) == wide_key(pinned, 243, 77, pins) == "APP PINUP"
+    assert wide_key(pinned, 246, 61, pins) == wide_key(pinned, 287, 77, pins) == "APP PINDOWN"
+    for x, y in ((201, 68), (244, 75), (245, 69), (288, 69), (225, 60), (266, 78)):
+        assert wide_key(pinned, x, y, pins) is None
+    assert wide_key(pinned.replace("5/6", "1/6"), 220, 66, pins) is None
+    assert wide_key(pinned.replace("5/6", "6/6"), 265, 66, pins) is None
+    assert wide_key(status, 220, 66, pins) is None
+    pins[start+6] = 0x33
+    assert wide_key(pinned, 220, 66, pins) is None
     recent = "UI GUI Apps 0/0 Recent [HD]"
     assert wide_key(recent, 141, 22) == wide_key(recent, 208, 36) == "APP RECENT"
     assert wide_key(recent, 31, 61) is None

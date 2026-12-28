@@ -47,7 +47,7 @@ def prepare(src: Path, out: Path) -> list[Path]:
            (175, 195), "if(pm_prepare_local(trans)) return(-1);",
            (216, 244), "(void)data;", "if(pm_commit_local(trans)) return(-1);",
            (257, 260), (282, 303), "RET_ERR(PM_ERR_HANDLE_LOCK, -1);",
-           (308, 335), "alpm_list_free_inner(trans->add, (alpm_list_fn_free)_alpm_pkg_free);",
+           (308, 335), "pm_repo_release_targets(trans);",
            # Removal borrows the local cache entry until alpm_release().
            (337, 337), (339, 344), (458, 474))
     select("add", (1, 30), (38, 83),

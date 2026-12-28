@@ -51,7 +51,7 @@ pacman -R --noconfirm machine
 
 传入示例中的两个归档后，执行 `pacman -Up /ram/local.pkg.tar.gz /ram/local.pkg.tar` [预览本地安装顺序](docs/pacman.md#previewing-local-archives)。客户端按依赖顺序列出原路径，检查安装位置是否冲突，不获取数据库锁，也不写入文件。
 
-确认计划后，运行 `pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar` [一次安装多个本地软件包](docs/pacman.md#installing-several-local-archives)。即使程序写在前面，客户端也会先装数据包，再装程序。依赖只从已安装的软件包和本次指定的归档中查找。已有软件包仍需单独升级。
+确认计划后，运行 `pacman -U --noconfirm /ram/local.pkg.tar.gz /ram/local.pkg.tar` [一次安装多个本地软件包](docs/pacman.md#installing-several-local-archives)。即使程序写在前面，客户端也会先装数据包，再装程序。依赖只从已安装的软件包和本次指定的归档中查找。每次用 `-U` 升级时只接受一个新版归档。
 
 用 `pacman -Rp motd-data motd` [预览卸载顺序](docs/pacman.md#previewing-a-removal)。程序依赖数据包，所以 `motd` 排在 `motd-data` 前面。预览会核对文件内容，不获取数据库锁，也不删除文件。用 `pacman -Rp --print-format=%n:%s motd` 可以查看安装后的实际字节数。
 
@@ -63,15 +63,17 @@ pacman -R --noconfirm machine
 
 用 `pacman -Sp motd machine` [预览安装计划](docs/pacman.md#previewing-an-installation)。板上的客户端会按安装顺序列出本地归档，包括缺少的依赖。也可以执行 `pacman -Sp --print-format=%n-%v motd machine` 查看包名和版本。预览不获取数据库锁，也不安装文件。
 
-要[一次安装多个程序](docs/pacman.md#installing-several-targets)，先将 `motd`、`motd-data` 和 `machine` 的归档放进离线仓库，再执行 `pacman -S --noconfirm motd machine`。客户端只获取一次数据库锁，每个归档读取一次，共享依赖只安装一次。加 `--needed` 可跳过同版本的包。已有包需要升级时，仍须逐个操作。
+要[一次安装多个程序](docs/pacman.md#installing-several-targets)，先将 `motd`、`motd-data` 和 `machine` 的归档放进离线仓库，再执行 `pacman -S --noconfirm motd machine`。客户端只获取一次数据库锁，每个归档读取一次，共享依赖只安装一次。加 `--needed` 可跳过同版本的包。指定包名升级时，每次只接受一个目标。
 
 用 [`pacman -Qu`](docs/pacman.md#finding-offline-updates) 对比已安装版本和离线仓库中的新版本。`pacman -Qm` 列出仓库里没有同名归档的已安装包。`pacman -Qt` 列出没有其他已安装包依赖的包，手动安装的程序也会入选。可以组合使用 `-Qut`，加 `-q` 只显示名称。查询不会安装或卸载软件。
 
 用 [`pacman -Qdt`](docs/pacman.md#installation-reasons) 查找标为依赖且不再被其他包需要的包。`-Qd` 列出所有标为依赖的包，`-Qe` 列出显式安装的包。旧记录没有这个字段，按显式安装处理。
 
-在 `-S` 或 `-U` 中加 [`--asdeps` 或 `--asexplicit`](docs/pacman.md#setting-the-installation-reason)，可以将本次实际安装或升级的所有包标为依赖或显式安装，包括自动拉取的新依赖。默认升级保留原来的安装原因。`--needed` 跳过的包始终保留原标记。
+按包名执行 `-S` 或按归档执行 `-U` 时加 [`--asdeps` 或 `--asexplicit`](docs/pacman.md#setting-the-installation-reason)，可以将本次实际安装或升级的所有包标为依赖或显式安装，包括自动拉取的新依赖。默认升级保留原来的安装原因。`--needed` 跳过的包始终保留原标记。
 
 对已安装且有文件校验记录的包，可以用 `pacman -D --asdeps --noconfirm machine` 标为依赖，或用 `pacman -D --asexplicit --noconfirm machine` 标为显式安装。[修改安装原因](docs/pacman.md#changing-an-installed-packages-reason)只更新一条数据库记录，无需重装程序。实际改写需要支持 RAMFS `rename` 的内核。
+
+要[一次升级多个已安装包](docs/pacman.md#offline-system-upgrade)，将新归档放进 `/ram/repo`，每个包名只放一个版本。先用 `pacman -Sup` 预览，再用 `pacman -Su --noconfirm` 执行。这样，即使 `motd` 要求特定版本的 `motd-data`，也能在同一笔事务中升级两者。客户端按升级后的版本组合检查依赖，保留每个包原有的安装原因。需要全新依赖时请预先安装。整个过程离线运行。
 
 [按包名升级](docs/pacman.md#upgrading-by-name)时，将新版归档放进离线仓库，每个包名只保留一个版本。先运行 `pacman -S --needed --noconfirm motd-data`，再运行 `pacman -S --needed --noconfirm motd`。每条命令只升级指定的包，遇到同版本直接跳过，拒绝降级。新版程序如果新增依赖，需要先单独安装。实板测试用 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName`。
 
@@ -96,6 +98,8 @@ pacman -R --noconfirm machine
 按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。搜索忽略英文字母大小写，依次显示名称完全匹配、开头匹配和其他包含关键词的结果，同组保留原顺序，绿色下划线标出匹配位置。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。宽屏列表中，Home 和 End 选中首项和末项，Page Up 和 Page Down 每次移动四项，到头即停。跳转保留筛选条件，不会启动程序。按 **Insert** 可[收藏或取消收藏](docs/desktop.md#launcher-favorites)选中项，最多收藏 8 个应用。搜索框为空时，带金色星标的收藏排在前面。收藏保存在本次系统会话中，重启后清除。
 
 在宽屏应用列表按 **Tab** 或在 USB 镜像中点击金色 **Pinned** 计数，只查看收藏。再按一次 **Tab** 或点 **Tab All** 回到全部应用。切换时保留搜索条件，取消最后一个可见收藏后，返回全部应用仍可定位到刚取消的项目。
+
+要调整收藏顺序，在收藏视图清空搜索框，按 **Ctrl+Up** 或 **Ctrl+Down**，也可以点击宽屏镜像右侧的 **Up** 或 **Down**。每次移动一行，选中项跟着应用走。全部应用视图会同步显示本次会话的收藏顺序。
 
 ![i386 桌面仅显示收藏的 Notes 和 uname](docs/display/launcher-pinned.png)
 
@@ -369,6 +373,7 @@ linux /sd/ABI.ELF alpha "two words"
 | 301、302 | unlinkat、renameat | 用 AT_REMOVEDIR 删除目录。改名时可在 /ram 内分别指定源目录与目标目录 |
 | 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
 | 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
+| 33、307、439 | access、faccessat、faccessat2 | 检查文件是否存在，以及所有者的读、写和执行权限 |
 | 12、133、183 | chdir、fchdir、getcwd | Linux 程序可切换工作目录，返回长度包含末尾的 NUL |
 | 141、220 | getdents、getdents64 | 按 4 或 8 字节对齐的变长记录，包含点目录、类型和下一项位置 |
 | 41、63、330 | dup、dup2、dup3 | 复制的描述符共享偏移和追加状态。独立 open 各有偏移 |
@@ -379,6 +384,8 @@ linux /sd/ABI.ELF alpha "two words"
 
 目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
 
+[权限查询](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L439-L520)沿用 `stat` 的所有者权限位。原始 `faccessat` 只取三个参数。`faccessat2` 接受 `AT_EACCESS` 和 `AT_SYMLINK_NOFOLLOW`。在单用户、无符号链接的 VFS 中，这两个标志不改变结果。`AT_EMPTY_PATH` 配合空字符串还能[检查已删除但仍打开的文件](tests/linux_access.c)。在只读 SD 卷查询写权限返回 `EROFS`。这些调用只提供查询，不引入用户隔离。
+
 [`fchdir`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L547-L566) 可以通过已打开的目录或它的描述符副本切换程序的工作目录。随后关闭或复用该描述符，工作目录仍保持不变。已关闭的描述符和 `AT_FDCWD` 返回 `EBADF`，普通文件返回 `ENOTDIR`。[i386 测试程序](tests/linux_chdir.c)还会验证后续的相对路径访问是否落在新目录下。
 
 [目录相对路径调用](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_32.tbl#L309-L316)使用绝对路径时忽略目录描述符。相对路径可使用 [AT_FDCWD](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fcntl.h#L84-L135) 指定程序当前目录，也可使用打开的目录及其描述符副本。[独立测试程序](tests/linux_at.c)检查跨目录替换、无效描述符和已移除文件的状态。下面的[模拟回放](tests/linux_at.py)连续执行两次同一份 ELF，并核对 shell 的工作目录和无关文件。
@@ -388,12 +395,14 @@ pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_at.c -
 python -B tests/linux_at.py build/XilianOS.bin build/DIRFD.ELF
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chdir.c -Output build/FCHDIR.ELF
 python -B tests/linux_chdir.py build/XilianOS.bin build/FCHDIR.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_access.c -Output build/ACCESS.ELF
+python -B tests/linux_access.py build/XilianOS.bin build/ACCESS.ELF
 ```
 
-实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。两份新编译的 ELF 分别在 WSL Ubuntu 和板上各自新建的 RAMFS 目录内执行。只有验证旧内核时才加相应的参数。`-LegacyDirFd` 要求五个目录相对路径调用都返回 `ENOSYS`，`-LegacyFchdir` 要求 `fchdir` 返回 `ENOSYS`。这两项只验证旧内核拒绝调用的行为。
+实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。三份新编译的 ELF 会分别在 WSL Ubuntu 的临时目录和实板的独立 RAMFS 目录内执行。只有验证旧内核时才加相应的参数。`-LegacyDirFd` 要求五个目录相对路径调用都返回 `ENOSYS`，`-LegacyFchdir` 要求 `fchdir` 返回 `ENOSYS`，`-LegacyAccess` 要求三个权限查询都返回 `ENOSYS`。这些选项只验证旧内核拒绝调用的行为。
 
 ```powershell
-pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access
 ```
 
 [改名测试](tests/linux_rename.c)直接调用 i386 系统调用，检查 inode、无效指针，以及目标文件被替换后旧描述符副本的读操作。构建当前内核后，用 Python Unicorn 运行[串口回放](tests/linux_rename.py)，同一个 ELF 会在模拟器内执行两次。在支持 i386 的 Linux 上，可以把新建的可写空目录作为唯一参数传给同一份 `RENAME.ELF`，对照运行结果。

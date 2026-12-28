@@ -445,7 +445,8 @@ static void add_result(struct app_order *order, const char *name, unsigned app) 
   if (!n || at >= UI_APP_LIMIT) return;
   uint8_t offset = 0;
   unsigned pins = d.apps.pin_count;
-  int pinned = find_app(d.apps.pins,pins,app,name) < pins;
+  unsigned pin = find_app(d.apps.pins,pins,app,name);
+  int pinned = pin < pins;
   if (d.apps.catalog == APPS_PINNED && !pinned) return;
   if (*d.apps.query) {
     enum app_match match = match_name(name,d.apps.query,&offset);
@@ -456,7 +457,16 @@ static void add_result(struct app_order *order, const char *name, unsigned app) 
       at = order->prefix_end++;
       if (match == APP_EXACT) at = order->exact_end++;
     }
-  } else if (pinned && d.apps.catalog != APPS_RECENT) at = order->pins_end++;
+  } else if (pinned && d.apps.catalog != APPS_RECENT) {
+    at = order->pins_end++;
+    // Only an explicit move replaces discovery order. Never reorder search
+    // results or the independent Recent list. At most eight pins can move.
+    while (d.apps.pins_ordered && at) {
+      const struct ui_result *prev = &d.apps.items[at-1];
+      if (find_app(d.apps.pins,pins,prev->app,prev->name) < pin) break;
+      --at;
+    }
+  }
   struct ui_result *r = &d.apps.items[at];
   if (at < d.apps.count) memmove(r+1,r,(d.apps.count-at)*sizeof *r);
   ++d.apps.count;
@@ -477,9 +487,8 @@ static int executable(char *path, const char *name) {
 
 static void drop_pin(unsigned i) {
   struct ui_launcher *p = &d.apps;
-  // Display order comes from discovery, so the last pin can fill the gap.
   --p->pin_count;
-  if (i != p->pin_count) memcpy(&p->pins[i],&p->pins[p->pin_count],sizeof p->pins[i]);
+  if (i < p->pin_count) memmove(&p->pins[i],&p->pins[i+1],(p->pin_count-i)*sizeof *p->pins);
 }
 
 static unsigned prune_apps(struct ui_result *list, unsigned count) {
@@ -507,6 +516,7 @@ static void search_apps(void) {
   struct app_order order = {0};
   struct ui_launcher *p = &d.apps;
   p->pin_count = prune_apps(p->pins,p->pin_count);
+  if (!p->pin_count) p->pins_ordered = 0;
   p->recent_count = prune_apps(p->recent,p->recent_count);
   p->mode = APPS_LIST;
   p->count = p->index = 0;
@@ -551,6 +561,28 @@ static void toggle_catalog(enum ui_catalog catalog) {
   }
   p->catalog = p->catalog == catalog ? APPS_ALL : catalog;
   refocus_app(&p->return_to,0);
+}
+
+static int move_pin(int up) {
+  struct ui_launcher *p = &d.apps;
+  unsigned i = p->index;
+  if (p->catalog != APPS_PINNED || *p->query || p->count < 2 ||
+      (up ? !i : i+1 >= p->count)) return 0;
+  // A disappearing program must not let this gesture move a different row.
+  p->pin_count = prune_apps(p->pins,p->pin_count);
+  if (p->count != p->pin_count) {
+    refocus_app(&p->items[i],i);
+    return 1;
+  }
+  unsigned dest = up ? i-1 : i+1;
+  // On the first move the visible order can differ from insertion order.
+  memcpy(p->pins,p->items,p->count*sizeof *p->pins);
+  memcpy(&p->pins[dest],&p->items[i],sizeof *p->pins);
+  memcpy(&p->pins[i],&p->items[dest],sizeof *p->pins);
+  p->pins_ordered = 1;
+  p->return_to.name[0] = 0;
+  refocus_app(&p->items[i],dest);
+  return 1;
 }
 
 static int toggle_pin(void) {
@@ -676,6 +708,8 @@ static int app_action(const char *a) {
   } else if (same(a,"forget")) {
     if (p->catalog != APPS_RECENT || !p->count) return 0;
     p->mode = APPS_FORGET;
+  } else if (same(a,"pinup") || same(a,"pindown")) {
+    return move_pin(same(a,"pinup"));
   } else if (same(a,"pin")) {
     return toggle_pin();
   } else if (verb(a,"find") || same(a,"refresh")) {
@@ -804,6 +838,7 @@ int ui_command(const char *line, char *note) {
     return 1;
   }
   if (d.apps.mode || same(a,"apps") || same(a,"output") || same(a,"pin") ||
+      same(a,"pinup") || same(a,"pindown") ||
       same(a,"favorites") || same(a,"recent") || verb(a,"forget") ||
       verb(a,"pick") || verb(a,"find") || verb(a,"launch")) {
     if (a == line+3 && app_action(a)) draw();
@@ -873,7 +908,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pin|favorites|recent|forget [all]|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pin|pinup|pindown|favorites|recent|forget [all]|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

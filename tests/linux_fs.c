@@ -3,11 +3,22 @@
 #include "../kernel/linux_fs.h"
 #include "../kernel/path.h"
 #include "../kernel/vfs.h"
+#include "../kernel/video.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
-const struct fs_ops fat_ops = {0};
+extern void set_board(unsigned version);
+
+// Model the stat-only FAT path, with a size that overflows narrow stat.
+static int fat_lookup(const char *path, struct xos_stat *st) {
+  int root = !strcmp(path, "/");
+  if (!root && strcmp(path, "/large")) return -2;
+  st->type = root ? XOS_DT_DIR : XOS_DT_REG;
+  st->size = root ? 0 : UINT32_MAX;
+  return 0;
+}
+const struct fs_ops fat_ops = {.stat = fat_lookup};
 static unsigned word(const unsigned char *p) {
   unsigned value;
   memcpy(&value, p, 4);
@@ -123,6 +134,44 @@ static void directory_changes(void) {
   assert(!strcmp(cwd, "/dev"));
 }
 
+static void access_checks(void) {
+  unsigned char st[96];
+  linux_fd_begin();
+  assert(!linux_access("/ram", 0, 7) && !linux_access(NULL, 0, 6));
+  assert(linux_access(NULL, 1, 1) == -13 && linux_access(NULL, 3, 0) == -9);
+  assert(linux_access("/ram/missing", 0, 8) == -22);
+  assert(linux_access("/ram/missing", 0, 0) == -2);
+  // Owner permissions win even when group and other bits are set.
+  for (unsigned owner = 0; owner < 8; ++owner) {
+    int fd = linux_open("/ram/check", XOS_O_CREAT | XOS_O_RDWR, (owner << 6) | 0055);
+    assert(fd == 3);
+    assert(linux_seek(fd, 7, 0) == 7);
+    for (unsigned request = 0; request < 8; ++request) {
+      int expected = (request & ~owner) ? -13 : 0;
+      assert(linux_access("/ram/check", 0, request) == expected);
+      assert(linux_access(NULL, fd, request) == expected);
+    }
+    assert(linux_seek(fd, 0, 1) == 7);
+    assert(!linux_close(fd) && !ram_unlink("/check"));
+  }
+
+  assert(!linux_access("/sd", 0, 5) && linux_access("/", 0, 2) == -30);
+  assert(linux_stat("/sd/large", 0, st, 0) == -75);
+  assert(!linux_access("/sd/large", 0, 4) && linux_access("/large", 0, 1) == -13);
+  assert(linux_access("/sd/large", 0, 6) == -30 && linux_access("/sd/missing", 0, 2) == -2);
+  assert(!linux_access("/dev", 0, 5) && linux_access("/dev", 0, 2) == -13);
+  set_board(0);
+  video_init();
+  assert(linux_access("/dev/fb0", 0, 0) == -19 && linux_access("/dev/console", 0, 2) == -19);
+  set_board(2);
+  video_init();
+  assert(linux_access("/dev/console", 0, 4) == -13 && !linux_access("/dev/console", 0, 2));
+  assert(!linux_access("/dev/fb0", 0, 6) && linux_access("/dev/fb0", 0, 1) == -13);
+  int output = linux_open("/dev/console", XOS_O_WRONLY, 0);
+  assert(output == 3 && linux_access(NULL, output, 6) == -13);
+  assert(!linux_access(NULL, output, 2) && !linux_close(output));
+}
+
 int main(void) {
   unsigned char data[513], *p = data + 1;
   linux_fd_begin();
@@ -144,6 +193,7 @@ int main(void) {
     if (i != 12 && i != 13) assert(linux_dup(a, 0, 0, 41) == i);
   assert(linux_dup(a, 0, 0, 41) == -24);
   assert(linux_open("/ram/b", 66, 0600) == -24);
+  assert(!linux_access("/ram/a", 0, 6) && !linux_access(NULL, 12, 6));
   struct xos_stat st;
   assert(fs_stat("/ram/b", &st) == -2);
   for (unsigned i = 3; i < 32; ++i) assert(!linux_close(i));
@@ -165,6 +215,7 @@ int main(void) {
   assert(linux_open("/ram/c", 66, 0600) == 4);
   int dir = linux_open("/ram", 0, 0);
   assert(dir == 5 && linux_open("/ram/a", 0, 0) == -24);
+  assert(!linux_access("/ram/a", 0, 6) && !linux_access(NULL, dir, 7));
   int alias = linux_dup(dir, 0, 0, 41);
   assert(alias == 6);
   assert(linux_dents(dir, p, 15, 0) == -22 && !linux_seek(dir, 0, 1));
@@ -190,6 +241,8 @@ int main(void) {
   rename_open_files();
   directory_bases();
   directory_changes();
+  access_checks();
+  puts("XILIANOS LINUX ACCESS HOST PASS");
   puts("XILIANOS LINUX FCHDIR HOST PASS");
   puts("XILIANOS LINUX FD AND DIRECTORY HOST PASS");
 }

@@ -65,6 +65,7 @@ and accepts the shell commands below.
 | Home (outside the HD Apps list) | `ui home` | Open the launcher and leave any saved file view |
 | Insert (HD Apps list) | `ui pin` | Pin or unpin the selected favorite |
 | Tab (HD Apps list) | `ui favorites` | Switch between all applications and favorites only |
+| Ctrl+Up / Ctrl+Down (unfiltered Favorites) | `ui pinup` / `ui pindown` | Move the selected favorite one row up or down |
 | Ctrl+R (HD Apps list) | `ui recent` | Switch between all applications and recently launched apps |
 | Delete, then Y (Recent) | `ui forget`, then `ui forget all` | Review and clear all recent launches. Escape cancels. |
 | Home / End (HD Apps list) | `ui first` / `ui last` | Select the first or last match |
@@ -228,8 +229,8 @@ selection on the same application and never runs it.
 
 ![Notes and uname pinned in the i386 guest launcher](display/launcher-favorites.png)
 
-Clear the search box to see favorites first. Each group keeps its
-original order. During a search the stars remain visible and text
+Clear the search box to see favorites first. By default each group
+keeps its original order. During a search the stars remain visible and text
 matching takes priority. In the USB viewer, finish editing the filter
 before pressing Insert.
 
@@ -242,7 +243,21 @@ to a different favorite selects it in the full list too. Unpinning
 the last visible item leaves an empty list. Tab returns to that item
 in All. Finish editing a search before switching views.
 
-![Favorites view with Notes and uname in the i386 guest](display/launcher-pinned.png)
+With at least two favorites, clear the filter and tap **Ctrl+Up** or
+**Ctrl+Down** in Favorites. You can also click **Up** or **Down** in the
+wide USB viewer, or send `ui pinup` or `ui pindown` over serial. Each
+command moves the selected app one row, keeping it selected across page
+boundaries. A dimmed button marks the end of the list. Moves never wrap.
+The viewer ignores key repeats until release. Tap the keys in the serial
+console because holding them there can repeat the move.
+
+After the first move, the same order appears at the top of All.
+New favorites go at the end of that group. Unpinning keeps the remaining
+order, and removing the last favorite resets the default ordering.
+Search ranking and Recent stay independent. A move while filtering has
+no effect, even when every favorite matches.
+
+![Favorites view with uname selected and Up available in the i386 guest](display/launcher-pinned.png)
 
 The counter shows how many of the eight slots are in use. At `8/8`,
 unpin an app before adding another. Favorites survive a trip to the
@@ -653,7 +668,11 @@ returns after leaving for the shell, then unpins both and compares the
 restored list to its original frame. Native checks also exercise name
 collisions, stale entries and a full list of favorites. The filtered
 view replay checks list switching, a search with no pinned matches and
-the return to All after removing the last visible favorite.
+the return to All after removing the last visible favorite. The order
+replay moves `uname` above Notes and back. It compares the guest rows,
+checks the review card and replays both Ctrl+arrow and pointer input
+on the captured frames. Native checks cover crossing a page boundary,
+losing an executable and appending a pin after a manual move.
 The Recent replay runs `wc` with a nonzero exit, launches `id` twice,
 attempts to load an invalid ELF and checks the list after uninstalling
 `id`. The mirror test exercises the toolbar action and header hit area.

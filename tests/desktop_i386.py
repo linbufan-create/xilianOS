@@ -269,6 +269,43 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
         if not all(recent_clicks):
             raise AssertionError("Missing Recent toolbar or return button")
 
+        # Replay both moves against real guest planes. A filtered Favorites
+        # list can report the same index and count as an unfiltered one.
+        moved = []
+        for index, (line, status) in enumerate(cases):
+            if line not in ("ui pinup", "ui pindown"):
+                continue
+            up = line == "ui pinup"
+            changed = cases[index-1][1] != status
+            expected = "APP " + line[3:].upper() + "\n" if changed else ""
+            for mouse in (False, True):
+                draw(index)
+                unit = viewer.picture.width() // 320
+                event = SimpleNamespace(keysym="Up" if up else "Down", state=0 if mouse else 4,
+                                        x=(220 if up else 266)*unit, y=70*unit)
+                output = StringIO()
+                with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
+                    if mouse:
+                        viewer.click(event)
+                    else:
+                        viewer.key(event)
+                    if viewer.busy != changed:
+                        raise AssertionError((index, line, mouse))
+                    draw(index+1)
+                    if mouse:
+                        viewer.double_click(event)
+                    else:
+                        event.state = 0
+                        viewer.key(event)
+                        viewer.key_release(event)
+                if output.getvalue() != expected or viewer.busy:
+                    raise AssertionError((index, line, mouse, output.getvalue()))
+            if changed:
+                moved.append(line)
+        if moved != ["ui pinup", "ui pindown"]:
+            raise AssertionError(moved)
+        print("XILIANOS I386 FAVORITES ORDER REPLAY PASS")
+
         # Use the real Recent list and modal planes in both directions.
         # A key repeat or double-click must not accept a dialog, start a
         # search after clearing, or select the row behind Cancel.
@@ -656,11 +693,23 @@ def test(kernel, hardware=None):
     stationary += [gui("ui favorites", "Confirm uname"), gui("ui recent", "Confirm uname")]
     pinned_back = gui("ui back", "Apps 2/2 Pinned")
     pinned_refresh = gui("ui refresh", "Apps 2/2 Pinned")
+    stationary += [gui("ui pindown", "Apps 2/2 Pinned")]
+    moved_up = gui("ui pinup", "Apps 1/2 Pinned")
+    stationary += [gui("ui pinup", "Apps 1/2 Pinned")]
+    moved_all = gui("ui favorites", "Apps 1/6")
+    step("ui exit", "UI Shell")
+    gui("gui", "Home Files")
+    moved_reopened = gui("ui apps", "Apps 1/6")
+    gui("ui favorites", "Apps 1/2 Pinned")
+    gui("ui open", "Confirm uname")
+    gui("ui back", "Apps 1/2 Pinned")
+    moved_back = gui("ui pindown", "Apps 2/2 Pinned")
     no_match = gui("ui find id", "Apps 0/0 Pinned")
     stationary += [gui("ui open", "Apps 0/0 Pinned")]
     gui("ui favorites", "Apps 1/1")
     no_match_again = gui("ui favorites", "Apps 0/0 Pinned")
     gui("ui find E", "Apps 1/2 Pinned")
+    stationary += [gui("ui pindown", "Apps 1/2 Pinned")]
     gui("ui next", "Apps 2/2 Pinned")
     gui("ui favorites", "Apps 5/5")
     gui("ui open", "Confirm uname")
@@ -882,6 +931,14 @@ def test(kernel, hardware=None):
     def row_label(index, row):
         start = 61+row*18
         return b"".join(frames[index][0][y*160+28:y*160+94] for y in range(start+5,start+12))
+
+    if (row_label(moved_up, 0) != row_label(pinned_view, 1)
+            or row_label(moved_up, 1) != row_label(pinned_view, 0)
+            or row_label(moved_all, 0) != row_label(moved_up, 0)
+            or frames[moved_all][0] != frames[moved_reopened][0]
+            or frames[moved_back][0] != frames[pinned_view][0]):
+        raise AssertionError("Favorites lost the selected item or order during a round trip")
+    print("XILIANOS I386 FAVORITES ORDER PASS")
 
     if (row_label(recent, 0) == row_label(repeated, 0)
             or row_label(recent, 1) == row_label(repeated, 1)

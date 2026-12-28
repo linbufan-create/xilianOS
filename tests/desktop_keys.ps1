@@ -31,7 +31,13 @@ function Invoke-XosCommand([string]$Line) {
       if ($legacy) { return 'Use ui menu|...' }
       return 'UI GUI Apps 1/6 [HD]'
     }
+    'ui pinup' { return 'UI GUI Apps 1/2 Pinned [HD]' }
+    'ui pindown' {
+      if ($legacy) { return 'Unknown command' }
+      return 'UI GUI Apps 2/2 Pinned [HD]'
+    }
     'ui favorites' {
+      if ($orderList) { return 'UI GUI Apps 1/2 Pinned [HD]' }
       if ($legacy) { return 'Unknown command' }
       if ($trace.IndexOf($Line) -ne $trace.LastIndexOf($Line)) { return 'UI GUI Apps 1/6 [HD]' }
       if ($trace.Contains('ui pin')) { return 'UI GUI Apps 1/1 Pinned [HD]' }
@@ -129,6 +135,11 @@ Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui pin/ui recent/ui forget/ui for
 Assert-AppKeys '' $false 'ui gui/ui apps/ui pin/ui recent/ui forget/ui back/ui exit'
 Assert-AppKeys '' $false 'ui gui/ui apps/ui pin/ui recent/ui forget/ui forget all/ui exit'
 Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui recent/ui exit'
+$orderList = $true
+Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui favorites/ui pindown/ui pinup/ui open/ui exit'
+Assert-AppKeys '' $false 'ui gui/ui apps/ui favorites/ui pindown/ui pinup/ui exit'
+Assert-AppKeys 'viewer' $true 'ui gui/ui apps/ui favorites/ui pindown/ui status/ui exit'
+Write-Output 'XILIANOS FAVORITES ORDER BRIDGE PASS'
 $badList = $true
 Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui exit'
 Assert-AppKeys '' $false 'ui gui/ui apps/ui exit'
