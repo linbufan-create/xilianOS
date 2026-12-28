@@ -69,7 +69,8 @@ if(level == PM_LOG_ERROR && (config->op == PM_OP_SYNC || config->op == PM_OP_REM
         config->op == PM_OP_UPGRADE)) stream = stderr;
 if(config->op == PM_OP_QUERY && level == PM_LOG_ERROR &&
         (config->op_q_isfile || config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
-         config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade)) stream = stderr;""",
+         config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade ||
+         config->op_q_deps || config->op_q_explicit)) stream = stderr;""",
            (1079, 1121))
     select("callback", (1, 25), (32, 37), (690, 695), 703, 705)
     # Keep local and sync field labels and ordering for available metadata.
@@ -124,7 +125,7 @@ if(info) {""", 206, "} else {", 229, "ret = 1;", 231, (234, 237),
            """const struct pm_deps *deps;
 alpm_list_t *requiredby;
 if(pm_query_info(pkg, &deps, &requiredby)) return(0);""",
-           (374, 376), (378, 379), (381, 382), (393, 401),
+           (374, 376), (378, 379), (381, 401),
            "if(config->op_q_upgrade && !pm_query_update(pkg)) {", (403, 406),
            # File names in local metadata must stay relative to the chosen root.
            # lstat checks a leaf symlink itself, but would follow any parent link.
@@ -174,7 +175,8 @@ if(pm_query_info(pkg, &deps, &requiredby)) return(0);""",
            # A failed cache load must not turn into "package not found" for
            # each requested name. An empty cache without an error is valid.
            r"""if(!config->op_q_isfile && (config->op_q_info || config->op_q_check == 2 ||
-        config->op_q_foreign || config->op_q_upgrade || config->op_q_unrequired)) {
+        config->op_q_foreign || config->op_q_upgrade || config->op_q_unrequired ||
+        config->op_q_explicit || config->op_q_deps)) {
     pm_errno = 0;
     alpm_list_t *installed = alpm_db_get_pkgcache(db_local);
     if(pm_errno) {
@@ -182,7 +184,7 @@ if(pm_query_info(pkg, &deps, &requiredby)) return(0);""",
         return(1);
     }
     if(pm_query_prepare(installed, config->op_q_upgrade, config->op_q_foreign,
-                        config->op_q_unrequired)) return(1);
+                        config->op_q_unrequired || config->op_q_explicit || config->op_q_deps)) return(1);
 }""",
            (528, 548), (560, 563),
            # Empty filenames fail before libalpm assigns the output pointer.
@@ -277,6 +279,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("       %s -Qp [-ilq] ARCHIVE [...]  --query --file\n", myname);
     printf("       %s -Qi [PACKAGE ...]      --query --info\n"
            "       %s -Qo [-q] FILE [...]    --query --owns\n", myname, myname);
+    printf("       %s -Qe [-tq] [PACKAGE ...]  --query --explicit\n"
+           "       %s -Qd [-tq] [PACKAGE ...]  --query --deps\n", myname, myname);
     printf("       %s -Qu [-tq] [PACKAGE ...]  --query --upgrades\n"
            "       %s -Qm [-tq] [PACKAGE ...]  --query --foreign\n"
            "       %s -Qt [-q]  [PACKAGE ...]  --query --unrequired\n", myname, myname, myname);
@@ -313,7 +317,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);",
            "free(config->rootdir); config->rootdir = strdup(optarg);",
            "if(!config->rootdir) return(1);", "break;",
-           (519, 522), (534, 536),
+           (519, 522), (534, 536), (538, 539),
            # A repeated -i is unsupported. Saturate both upstream unsigned
            # shorts so long option clusters cannot wrap back to zero.
            "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
@@ -327,8 +331,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            (580, 584), (595, 605), (615, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
-           (644, 653), 'const char *optstring = "QRSTUVb:hiklmopqr:stu";',
-           (655, 656), (658, 664), (673, 674), (676, 678), 680,
+           (644, 653), 'const char *optstring = "QRSTUVb:dehiklmopqr:stu";',
+           (655, 656), (658, 664), (669, 670), (673, 674), (676, 678), 680,
            '{"file", no_argument, 0, XOS_OPT_FILE},',
            '{"print", no_argument, 0, XOS_OPT_PRINT},',
            (683, 684), (686, 688), (694, 695), 705,
@@ -343,9 +347,12 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            (790, 792),
            r"""if(config->op == PM_OP_QUERY &&
         ((config->op_q_isfile && (config->op_q_owns || config->op_q_check ||
-            config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired)) ||
+            config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired ||
+            config->op_q_explicit || config->op_q_deps)) ||
          (config->op_q_upgrade && config->op_q_foreign) ||
-         ((config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired) &&
+         (config->op_q_explicit && config->op_q_deps) ||
+         ((config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired ||
+           config->op_q_explicit || config->op_q_deps) &&
           (config->op_q_info || config->op_q_owns || config->op_q_check || config->op_q_list)) ||
          config->op_q_info + config->op_q_owns > 1 ||
          (config->op_q_info && config->quiet) || config->op_q_check > 2 ||

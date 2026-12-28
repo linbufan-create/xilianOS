@@ -94,6 +94,11 @@ installed and available versions of packages with newer local archives.
 `pacman -Qt` lists packages with no installed dependents. It includes
 explicitly installed programs, so review the list before removing anything.
 
+Use [`pacman -Qdt`](docs/pacman.md#installation-reasons) to find just the
+unused packages installed as dependencies. `-Qd` lists all such dependencies
+and `-Qe` lists explicit installs. Upgrades keep the original reason.
+Records from older clients count as explicit.
+
 To [upgrade by name](docs/pacman.md#upgrading-by-name), put the new versions
 in the offline repository. Run `pacman -S --needed --noconfirm motd-data`
 before `pacman -S --needed --noconfirm motd`. Each command replaces one
@@ -151,7 +156,10 @@ Only one app accepts input at a time. The other shows its last view.
 Press F9 to open the [application launcher](docs/desktop.md#finding-and-launching-applications).
 F11 filters built-in apps and executables in `/ram/bin`. Exact names
 come first, then names starting with the search text, then other matches.
-The launcher underlines the match in each result. In the wide USB viewer,
+The launcher underlines the match in each result. In the HD list,
+**Home** and **End** select the first and last result. **Page Up** and
+**Page Down** move four results at a time without clearing the filter.
+In the wide USB viewer,
 **Ctrl+Space** opens or closes the launcher. Type `motd` directly
 in the list and press Enter to apply the filter. **Ctrl+F** opens the search
 dialog. A blank search clears the filter. Press Enter again to select

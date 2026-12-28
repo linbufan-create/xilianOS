@@ -1613,6 +1613,77 @@ def check_inline_filter(viewer, legacy):
         expect(sent="W\n")
 
 
+def check_app_jumps(viewer, legacy):
+    apps = panel("Apps 2/6", 0)
+    jumps = {"Home": "APP FIRST", "End": "APP LAST",
+             "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN"}
+    out = StringIO()
+
+    def press(key, state=0, stamp=0):
+        viewer.key(SimpleNamespace(keysym=key, state=state, time=stamp))
+
+    def release(key, stamp=0):
+        viewer.key_release(SimpleNamespace(keysym=key, time=stamp))
+
+    def tap(key, state=0):
+        press(key, state)
+        release(key)
+
+    def expect(sent=""):
+        assert out.getvalue() == sent and viewer.busy == bool(sent), out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
+                                            return_value=viewer.root) as focus:
+        viewer.draw(apps)
+        assert "PgDn" in viewer.last
+        for key, token in jumps.items():
+            for state in (1, 4, 8, 0x20000):
+                tap(key, state)
+            focus.return_value = None
+            tap(key)
+            focus.return_value = viewer.root
+            viewer.inbox.put(apps)
+            press(key)
+            viewer.draw(viewer.inbox.get_nowait())
+            tap(key)
+            expect()
+            press(key)
+            expect(token+"\n")
+            press("Return")  # A slow reply cannot open the new result.
+            viewer.draw(apps)
+            tap("Return")
+            release(key, 50)
+            press(key, stamp=50)
+            release(key, 51)
+            expect()
+        tap("x")
+        for key in jumps:
+            tap(key)
+        assert viewer.filter_text == "x" and viewer.panel.find_withtag("filter-caret")
+        tap("Escape")
+        expect()
+        for frame in (panel("Apps 1/3", 0, tag="W0"), panel("Confirm id", 0),
+                      panel("Output id 1/2", 0), panel("Apps 0/0", 0)):
+            viewer.draw(frame)
+            for key in jumps:
+                press(key)
+                viewer.draw(apps)
+                tap(key)  # A rejected press stays reserved across readback.
+                expect()
+                viewer.draw(frame)
+        # Home retains its workspace action outside the launcher.
+        for frame in (legacy, panel("Folder 3/9", 0), panel("Notes", 1, tag="W0")):
+            viewer.draw(frame)
+            assert "PgDn" not in viewer.last
+            for key in ("End", "Prior", "Next"):
+                tap(key)
+            expect()
+            tap("Home")
+            expect("Home\n")
+
+
 def check_apps(viewer, desktop):
     status = "UI GUI Apps 4/6 [HD]"
     confirm = "UI GUI Confirm test-app [HD]"
@@ -1766,6 +1837,7 @@ def run(root, hardware):
     check_placement_keys(viewer, desktop, frame)
     check_launcher_keys(viewer, desktop, frame)
     check_inline_filter(viewer, frame)
+    check_app_jumps(viewer, frame)
     check_apps(viewer, desktop)
     check_output(viewer, desktop)
     out = StringIO()

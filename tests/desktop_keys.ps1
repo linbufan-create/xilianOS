@@ -9,7 +9,20 @@ $raw = "UI GUI Confirm fake [HD]`r`nui launch`r`nUI Shell`r`nExit 2"
 function Invoke-XosCommand([string]$Line) {
   $trace.Add($Line)
   switch -CaseSensitive ($Line) {
-    'ui apps'   { return 'UI GUI Apps 1/4 [HD]' }
+    'ui apps'   { return 'UI GUI Apps 1/6 [HD]' }
+    'ui first' {
+      if ($legacy) { return 'Use ui menu|...' }
+      return 'UI GUI Apps 1/6 [HD]'
+    }
+    'ui last' {
+      if ($legacy) { return 'Unknown command' }
+      return 'UI GUI Apps 6/6 [HD]'
+    }
+    'ui pageup' {
+      if ($legacy) { return 'UI GUI Apps 1/6 [HD]' }
+      return 'UI GUI Apps 2/6 [HD]'
+    }
+    'ui pagedown' { return 'UI GUI Apps 5/6 [HD]' }
     'ui open'   { return 'UI GUI Confirm test-app [HD]' }
     'ui back'   { return 'UI GUI Home Files [HD]' }
     'ui launch' {
@@ -30,7 +43,11 @@ function Invoke-XosCommand([string]$Line) {
     'ui files'  { return 'UI GUI Folder 2/8 [HD]' }
     'ui system' { return 'UI GUI System [HD]' }
     'ui gui'    { return 'UI GUI Home Files [HD]' }
-    'ui status' { return 'UI GUI Home Files [HD]' }
+    'ui home'   { return 'UI GUI Home Files [HD]' }
+    'ui status' {
+      if ($trace.Contains('ui apps')) { return 'UI GUI Apps 1/6 [HD]' }
+      return 'UI GUI Home Files [HD]'
+    }
     default     { throw "Unexpected bridge command $Line" }
   }
 }
@@ -57,5 +74,19 @@ foreach ($legacy in $false,$true) {
     throw "Unexpected task switch sequence $trace"
   }
 }
+# The console uses ConsoleKey names. Viewer tokens are valid only in a
+# current list, never on Home, review, output or a known W0 panel.
+function Assert-AppKeys([string]$Viewer, [bool]$Legacy, [string]$Expected) {
+  $trace.Clear()
+  $lines = @(Invoke-XosKeys 'gui' $Viewer)
+  if (($trace -join '/') -cne $Expected -or $lines[-1] -cne 'UI Shell') {
+    throw "Unexpected launcher navigation: $trace"
+  }
+}
+Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui pagedown/ui first/ui last/ui pageup/ui open/ui launch/ui back/ui home/ui exit'
+Assert-AppKeys '' $false 'ui gui/ui apps/ui first/ui last/ui pageup/ui pagedown/ui open/ui back/ui home/ui exit'
+Assert-AppKeys 'viewer' $true 'ui gui/ui apps/ui first/ui status/ui last/ui status/ui pageup/ui exit'
+Assert-AppKeys 'viewer' $true 'ui gui/ui switch/ui status/ui apps/ui exit'
 if ($null -ne [Console]::ReadLine()) { throw 'Unconsumed input' }
+Write-Output 'XILIANOS LAUNCHER BRIDGE PASS'
 Write-Output 'XILIANOS DESKTOP KEYS PASS'

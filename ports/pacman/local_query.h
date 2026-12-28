@@ -4,7 +4,7 @@
 #include "archive_port.h"
 
 // Results are borrowed from the current single-command guest.
-int pm_query_prepare(alpm_list_t *installed, int upgrades, int foreign, int unrequired);
+int pm_query_prepare(alpm_list_t *installed, int upgrades, int foreign, int need_graph);
 pmpkg_t *pm_query_update(pmpkg_t *installed);
 int pm_query_check(pmpkg_t *pkg, int quiet);
 int pm_query_owner(const char *target, pmpkg_t **owner);

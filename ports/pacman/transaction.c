@@ -418,6 +418,10 @@ int pm_prepare_local(pmtrans_t *trans) {
     batch[batch_count++] = set;
   }
   if (check_dependencies(batch_count == 1 ? trans->add : NULL)) return -1;
+  // Like upstream add.c, inherit the installed reason on replacement.
+  // check_dependencies has now read the old record, also used for rollback.
+  if (previous.pkg && trans->add)
+    batch[0]->pkg->reason = alpm_pkg_get_reason(previous.pkg);
   // A preview never reaches remove_files(). Check the old fingerprints
   // here, after loading its dependency records, without probing write modes.
   if ((trans->flags & PM_TRANS_FLAG_NOLOCK) && previous.pkg &&

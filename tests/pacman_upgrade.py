@@ -35,12 +35,25 @@ update_app = "pacman -S --noconfirm motd" if args.named else add + "3/a"
 update_data = "pacman --sync --needed --noconfirm motd-data" if args.named else add + "2/a"
 refused = ("error: motd requires motd-data=1.11-1\n"
            "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
-command(add + "0/a", "installed motd-data 1.10-1\nExit 0")
-command(add + "1/a", "installed motd 1.0-1\nExit 0")
+if args.named:
+    # Start with an automatic provider. The upgrade names it directly,
+    # but that must not turn it into an explicitly installed package.
+    command("mkdir /ram/repo", "OK")
+    command("cp /ram/t34aa0000/a /ram/repo/base.pkg.tar", "OK")
+    command("cp /ram/t34aa0001/a /ram/repo/initial.pkg.tar.gz", "OK")
+    command(update_app, "installed motd-data 1.10-1\ninstalled motd 1.0-1\nExit 0")
+    command("rm /ram/repo/initial.pkg.tar.gz", "OK")
+    command("rm /ram/repo/base.pkg.tar", "OK")
+else:
+    command(add + "0/a", "installed motd-data 1.10-1\nExit 0")
+    command(add + "1/a", "installed motd 1.0-1\nExit 0")
+reason = "motd-data\nExit 0" if args.named else "Exit 1"
+command("pacman -Qdq", reason)
 # The same archives drive both the offline update check and explicit -U.
 # A package missing from the catalog is foreign even with local dependents.
 command("pacman -Qtq", "motd\npacman\nExit 0")
-command("mkdir /ram/repo", "OK")
+if not args.named:
+    command("mkdir /ram/repo", "OK")
 command("cp /ram/t34aa0003/a /ram/repo/app.pkg.tar.gz", "OK")
 command("pacman -Qm", "motd-data 1.10-1\npacman 3.5.4-1\nExit 0")
 command("pacman -Qmtq", "pacman\nExit 0")
@@ -49,6 +62,7 @@ updates = "motd 1.0-1 -> 1.1-1\nmotd-data 1.10-1 -> 1.11-1\nExit 0"
 command("pacman -Qu", updates)
 command("pacman --query --upgrades --quiet motd-data motd", "motd-data\nmotd\nExit 0")
 command("pacman -Qutq", "motd\nExit 0")
+command("pacman -Qduq", reason)
 command("pacman -Qmq", "pacman\nExit 0")
 command("ls /ram/db/db.lck", "Not found")
 if not args.named:
@@ -68,6 +82,7 @@ command(update_data, "error: failed to commit transaction (could not remove data
 command("cd /ram", "OK")
 command("ls /ram/db/db.lck", "Not found")
 command("ls /ram/bin/news.txt", "Not found")
+command("pacman -Qdq", reason)
 command("pacman -Qu", updates)
 command("pacman -Qql motd-data", "/ram/bin/motd.txt\nExit 0")
 command("pacman -Qkk motd-data", "motd-data: 1 total file, 0 altered files\nExit 0")
@@ -85,6 +100,7 @@ if not args.named:
     command("linux /ram/bin/motd -n", "Usage: motd\nExit 2")
 command(update_app, "upgraded motd 1.1-1\nExit 0")
 command("pacman -Qu", "Exit 1")
+command("pacman -Qd", "motd-data 1.11-1\nExit 0" if args.named else "Exit 1")
 command("pacman -Qm motd motd-data", "Exit 1")
 if args.named:
     command(update_app, "error: already installed: motd\nExit 1")
@@ -114,6 +130,7 @@ command("ls /ram/db/local/motd-data-1.10-1", "Not found")
 command("ls /ram/db/db.lck", "Not found")
 command("pacman -R --noconfirm motd", "removed motd 1.1-1\nExit 0")
 command("pacman -Qtq", "motd-data\npacman\nExit 0")
+command("pacman -Qdtq", reason)
 command("rm /ram/repo/data.pkg.tar.gz", "OK")
 command("rm /ram/repo/app.pkg.tar.gz", "OK")
 command("rmdir /ram/repo", "OK")
@@ -143,6 +160,7 @@ command("pacman -Qk motd-data", "motd-data: 2 total files, 0 missing files\nExit
 command("cat /ram/bin/news.txt", "The news file was installed by motd-data 1.11-1.")
 command("pacman -R --noconfirm motd-data", "removed motd-data 1.11-1\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN UPGRADE REASON PASS")
 if args.named:
     print("XILIANOS PACMAN NAMED UPGRADE PASS")
 else:

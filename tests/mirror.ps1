@@ -85,8 +85,15 @@ $events += @('TASK Files SELECT','F5','TASK Notes CANCEL',
              'F5','TASK Notes NEXT','TASK Files SELECT','TASK System SELECT ',
              'TASK Shell SELECT','TASK System SELECT','F9','Enter','TASK Notes SELECT','Q',
              'F5','TASK Notes SELECT','Q')
+$events += @('APP LAST','F9','APP PAGEDOWN','APP FIRST','APP LAST','APP PAGEUP',
+             'APP pageup','APP PAGEUP ','Enter','APP FIRST','F10','APP PAGEDOWN','Escape','Home','Q',
+             'F9','Home','End','PageUp','PageDown','Enter','Home','Escape','Home','Q',
+             'F9','APP FIRST','APP LAST','APP PAGEUP','Q',
+             'F5','F9','APP FIRST','APP LAST','APP PAGEUP','APP PAGEDOWN','Q')
 $keys = @($events | & pwsh -NoProfile -File "$PSScriptRoot/desktop_keys.ps1")
 if ($LASTEXITCODE -or $keys[-1] -cne 'XILIANOS DESKTOP KEYS PASS') { throw 'Desktop keys failed' }
+if ($keys -cnotcontains 'XILIANOS LAUNCHER BRIDGE PASS') { throw 'Launcher bridge tests missing' }
+Write-Output 'XILIANOS LAUNCHER BRIDGE PASS'
 $opts = @(if ($Wide) { '--wide' })
 $ref = @(& python -B "$PSScriptRoot/mirror_host.py" $Hardware @opts)
 if ($LASTEXITCODE -or $ref.Count -ne 3 -or @($ref -cnotmatch '^[0-9a-f]{64}$').Count) {

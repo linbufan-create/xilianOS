@@ -191,9 +191,10 @@ static struct {
 } updates[PM_REPO_LIMIT];
 static unsigned update_count;
 
-int pm_query_prepare(alpm_list_t *installed, int upgrades, int foreign, int unrequired) {
-  if (unrequired && installed) {
-    // The first lookup validates the complete reverse dependency graph.
+int pm_query_prepare(alpm_list_t *installed, int upgrades, int foreign, int need_graph) {
+  if (need_graph && installed) {
+    // Read every reason and dependency before even a named filter can
+    // print its first result. The same snapshot provides reverse edges.
     const struct pm_deps *deps;
     alpm_list_t *required;
     if (pm_query_info(installed->data, &deps, &required)) return -1;

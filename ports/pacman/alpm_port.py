@@ -17,17 +17,20 @@ SELECTION = {
     "db": [(1, 31), (33, 44), (65, 96), (209, 231), (301, 366),
            (454, 490), (492, 525), (580, 596)],
     "log": [(1, 34), (91, 103)],  # Callback only, no log file.
-    # Local name, version and files accessors, allocation, cleanup and sorting.
+    # Local name, version, install reason and files accessors, allocation, cleanup and sorting.
     # Dependency records use the bounded local transaction adapter.
-    "package": [(1, 43), (49, 62), (95, 96), (117, 117),
-                (127, 127), (129, 130), (151, 151), (157, 157), (167, 175), (267, 270), (364, 373), (426, 446),
+    "package": [(1, 43), (49, 62), (95, 96), (106, 106), (117, 117),
+                (127, 127), (129, 130), (140, 140), (151, 151), (157, 157), (167, 175),
+                (222, 225), (267, 270), (364, 373), (426, 446),
                 (449, 451), (457, 461), (485, 492), (496, 501), (506, 535)],
     # Trim, split package names and hash strings.
     "util": [(1, 34), (36, 39), (53, 59), (183, 211), (826, 890)],
     # Local ops, directory traversal, BASE and FILES readers, registration.
     # dbops_port extends these selections with checked writes and removal.
-    "be_local": [(1, 48), (74, 84), (208, 221), (300, 300), (302, 303),
-                 (323, 323), (329, 329), (351, 546), (671, 697), (706, 718),
+    # The reason getter reads the validated local snapshot. Skip the
+    # upstream LAZY_LOAD of INFRQ_DESC, which this port never registers.
+    "be_local": [(1, 48), (74, 84), (140, 141), (143, 144), (208, 221),
+                 (300, 300), (302, 303), (313, 313), (323, 323), (329, 329), (351, 546), (671, 697), (706, 718),
                  (932, 1006)],
     "pkghash": [(1, 330)],
     # 3.5.4 literal satisfiers, operator parsing and version comparison.

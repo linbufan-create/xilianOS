@@ -519,6 +519,21 @@ static void run_program(char *path, const char *name) {
   d.apps.mode = APPS_OUTPUT;
 }
 
+// Page keys clamp instead of wrapping like next/prev. Keep the filtered
+// list intact and leave opening the selection to a separate action.
+static int jump_app(const char *a) {
+  struct ui_launcher *p = &d.apps;
+  if (p->mode != APPS_LIST || p->count < 2) return 0;
+  unsigned i = p->index, last = p->count-1;
+  if (*a == 'f') i = 0;
+  else if (*a == 'l') i = last;
+  else if (a[4] == 'u') i = i > UI_APP_ROWS ? i-UI_APP_ROWS : 0;
+  else i = i+UI_APP_ROWS < last ? i+UI_APP_ROWS : last;
+  if (i == p->index) return 0;
+  p->index = i;
+  return 1;
+}
+
 // Modal input never falls through to the window behind the overlay. A result
 // click only opens a review card. Enter and repeated clicks cannot run an ELF.
 static int app_action(const char *a) {
@@ -658,6 +673,11 @@ int ui_command(const char *line, char *note) {
     return 1;
   }
   if (same(a, "exit")) { leave(); status(); return 1; }
+  if (same(a,"first") || same(a,"last") || same(a,"pageup") || same(a,"pagedown")) {
+    if (a == line+3 && jump_app(a)) draw();
+    status();
+    return 1;
+  }
   if (d.apps.mode || same(a,"apps") || same(a,"output") || verb(a,"pick") ||
       verb(a,"find") || verb(a,"launch")) {
     if (a == line+3 && app_action(a)) draw();
@@ -727,7 +747,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

@@ -344,10 +344,14 @@ int pm_repo_add(alpm_list_t *targets, int needed) {
 
   // Unlike -U, sync has not submitted any archive to libalpm yet.
   for (unsigned i = 0; i < plan.finished; ++i) {
-    if (alpm_add_pkg(plan.ordered[i])) {
-      fprintf(stderr, "error: cannot resolve %s\n", plan.ordered[i]->name);
+    pmpkg_t *pkg = plan.ordered[i];
+    if (alpm_add_pkg(pkg)) {
+      fprintf(stderr, "error: cannot resolve %s\n", pkg->name);
       return -1;
     }
+    // alpm_add_pkg defaults to explicit. A provider may have been
+    // resolved before its own name appeared on the command line.
+    if (!alpm_list_find_str(targets, pkg->name)) pkg->reason = PM_PKG_REASON_DEPEND;
   }
 
   // Defer the upstream --needed notices until all names and dependencies

@@ -188,6 +188,31 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
                 raise AssertionError((index, query, output.getvalue()))
             filter_actions += 1
 
+        # Match each scoped viewer token to a real guest navigation command.
+        # Hold the key over readback to ensure another page is not skipped.
+        jumps = {"ui first": "Home", "ui last": "End", "ui pageup": "Prior", "ui pagedown": "Next"}
+        replayed = set()
+        for index, (line, status) in enumerate(cases):
+            if line not in jumps or not status.startswith("UI GUI Apps "):
+                continue
+            draw(index)
+            event = SimpleNamespace(keysym=jumps[line], state=0)
+            output = StringIO()
+            expected = "" if status == "UI GUI Apps 0/0 [HD]" else "APP " + line[3:].upper() + "\n"
+            with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
+                viewer.key(event)
+                if viewer.busy != bool(expected):
+                    raise AssertionError((index, line, viewer.busy))
+                draw(index + 1)
+                viewer.key(event)
+                viewer.key_release(event)
+            if output.getvalue() != expected or viewer.busy:
+                raise AssertionError((index, line, output.getvalue()))
+            if expected:
+                replayed.add(line)
+        if replayed != set(jumps):
+            raise AssertionError(f"Missing launcher shortcut replay: {set(jumps) - replayed}")
+
         # Press over the window body, then release Alt before the button.
         # A delayed second press must neither select a row nor undo the drop.
         edges = {"F6": (160, 0), "F7": (0, 90), "F8": (319, 90)}
@@ -306,6 +331,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
     finally:
         window.destroy()
     print(f"XILIANOS I386 INLINE FILTER REPLAY PASS ({filter_actions} transitions)")
+    print("XILIANOS I386 LAUNCHER NAVIGATION REPLAY PASS")
     print(f"XILIANOS I386 LAUNCHER SHORTCUT REPLAY PASS ({launcher_actions} transitions)")
     print(f"XILIANOS I386 WINDOW MENU REPLAY PASS ({len(menus)} transitions)")
     print(f"XILIANOS I386 ALT DRAG REPLAY PASS ({len(drags)} transitions)")
@@ -495,40 +521,52 @@ def test(kernel, hardware=None):
     step("write /ram/bin/plain text", "OK")
     gui("gui", "Home Files")
     gui("ui apps", "Apps 1/6")
-    gui("ui prev", "Apps 6/6")
+    tail = gui("ui prev", "Apps 6/6")
     gui("ui pick 3", "Apps 6/6")
     gui("ui next", "Apps 1/6")
     gui("ui find plain", "Apps 0/0")
     gui("ui open", "Apps 0/0")
+    jumps = ("ui first", "ui last", "ui pageup", "ui pagedown")
+    stationary = [gui(s, "Apps 0/0") for s in jumps]
     catalog = gui("ui find", "Apps 1/6")
+    gui("ui pagedown", "Apps 5/6")
+    jump_tail = gui("ui last", "Apps 6/6")
+    stationary += [gui(s, "Apps 6/6") for s in ("ui last", "ui pagedown")]
+    jump_two = gui("ui pageup", "Apps 2/6")
+    clamp_top = gui("ui pageup", "Apps 1/6")
+    stationary += [gui(s, "Apps 1/6") for s in ("ui first", "ui pageup")]
     # The prefix echo must outrank Files, Notes and System even though
     # RAMFS is scanned after the desktop apps. uname stays on page two.
     ranked = gui("ui find E", "Apps 1/5")
     gui("ui open", "Confirm echo")
     gui("ui back", "Apps 1/5")
-    gui("ui prev", "Apps 5/5")
+    ranked_tail = gui("ui prev", "Apps 5/5")
     gui("ui pick 1", "Confirm uname")
     gui("ui back", "Apps 5/5")
+    ranked_top = gui("ui first", "Apps 1/5")
+    gui("ui next", "Apps 2/5")
+    clamp_end = gui("ui pagedown", "Apps 5/5")
     refreshed = gui("ui refresh", "Apps 1/5")
     cleared = gui("ui find", "Apps 1/6")
-    gui("ui next", "Apps 2/6")
+    row_two = gui("ui next", "Apps 2/6")
     gui("ui next", "Apps 3/6")
     apps = gui("ui next", "Apps 4/6")
     review = gui("ui pick 4", "Confirm id")
     reject_run = [gui(s, "Confirm id") for s in
                   ("ui open", "ui pick 4", "ui launch id", "ui  launch", "ui find uname",
-                   "ui move 8 18", "ui row 1", "ui next", "ui note Overwritten")]
+                   "ui move 8 18", "ui row 1", "ui next", "ui note Overwritten", *jumps)]
     cancel_run = gui("ui back", "Apps 4/6")
     no_launch = gui("ui launch", "Apps 4/6")
     close_apps = gui("ui back", "Home Files")
     gui("ui launch", "Home Files")
     gui("ui apps", "Apps 1/6")
     gui("ui find ID", "Apps 1/1")
+    stationary += [gui(s, "Apps 1/1") for s in jumps]
     selected = gui("ui open", "Confirm id")
     output = launch("id", "uid=1000 gid=1000\r\nExit 0")
     stale_output = [gui(cmd, "Output id 1/1") for cmd in
                     ("ui launch", "ui apps", "ui output", "ui pick 4", "ui prev", "ui next",
-                     "ui switch", "ui desktop", "ui note Overwritten", "ui find uname")]
+                     "ui switch", "ui desktop", "ui note Overwritten", "ui find uname", *jumps)]
     after_output = gui("ui open", "Home Files")
     reopen = gui("ui output", "Output id 1/1")
     gui("ui back", "Home Files")
@@ -563,7 +601,7 @@ def test(kernel, hardware=None):
     if not 0 < frames[folder][1] < 28800 or frames[restored_folder][1] != 28800:
         raise AssertionError("Expected a partial redraw followed by a full restoration")
     if any(frames[i][1] for i in [no_window, prevent_move, stale, no_launch, fresh,
-                                  *unchanged, *blocked, *locked, *reject_run, *stale_output]):
+                                  *unchanged, *blocked, *locked, *reject_run, *stale_output, *stationary]):
         raise AssertionError("An ignored command repainted the desktop")
     # Two distinct real programs, one writing to stderr and returning 2.
     # Their text bodies and their exit-status rows must both differ.
@@ -602,6 +640,11 @@ def test(kernel, hardware=None):
             or frames[catalog][0] != frames[cleared][0]):
         raise AssertionError("Launcher order changed across ties, refresh or clear")
     print("XILIANOS I386 LAUNCHER RANKING PASS")
+    for a, b in ((tail, jump_tail), (row_two, jump_two), (catalog, clamp_top),
+                 (ranked, ranked_top), (ranked_tail, clamp_end)):
+        if frames[a][0] != frames[b][0]:
+            raise AssertionError(f"Launcher navigation changed results at prompts {a} and {b}")
+    print("XILIANOS I386 LAUNCHER NAVIGATION PASS")
 
     def half(i, x):
         return b"".join(frames[i][0][y*160+x:y*160+x+80] for y in range(30, 130))

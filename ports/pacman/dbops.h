@@ -64,12 +64,17 @@ static int pm_db_member(const char *file) {
 }
 
 // Compute the expected bytes once, including each file's change detector.
-// The upstream writers produce NAME, VERSION, DEPENDS and FILES independently.
+// Upstream independently emits NAME, VERSION, REASON, DEPENDS and FILES.
 static int pm_db_format(pmpkg_t *info, const struct pm_archive *a, struct pm_db_records *r) {
   if (!a || !a->count || a->count > PM_MAX_FILES ||
       strcmp(info->name, a->name) || strcmp(info->version, a->version)) return -1;
   unsigned d = pm_db_header(r->desc, sizeof r->desc, info);
   if (d >= sizeof r->desc || a->deps.count > PM_MAX_DEPS) return -1;
+  if (info->reason == PM_PKG_REASON_DEPEND) {
+    unsigned n = snprintf(r->desc + d, sizeof r->desc - d, "%%REASON%%\n1\n\n");
+    if (n >= sizeof r->desc - d) return -1;
+    d += n;
+  } else if (info->reason != PM_PKG_REASON_EXPLICIT) return -1;
   if (a->deps.count) {
     struct pm_deps checked;
     checked.count = 0;
@@ -240,10 +245,20 @@ static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out,
   unsigned len = pm_db_header(prefix, sizeof prefix, info);
   if (len >= sizeof prefix || strncmp(p, prefix, len)) return -1;
   p += len;
+  // Older records and the bootstrap have no REASON. Do not infer how
+  // they were installed from today's reverse dependencies.
+  info->reason = PM_PKG_REASON_EXPLICIT;
   // A boot record must immediately follow VERSION, with no dependencies.
   if (!strncmp(p, "%XOSBOOT%\n", sizeof "%XOSBOOT%\n" - 1)) {
     if (strcmp(info->name, "pacman") || strcmp(info->version, "3.5.4-1")) return -1;
     return pm_db_boot(p + sizeof "%XOSBOOT%\n" - 1, checks, files);
+  }
+  // Match exactly the form emitted by 3.5.4. A second, misplaced or
+  // malformed field must reach the strict marker check and fail.
+  static const char dependency[] = "%REASON%\n1\n\n";
+  if (!strncmp(p, dependency, sizeof dependency - 1)) {
+    p += sizeof dependency - 1;
+    info->reason = PM_PKG_REASON_DEPEND;
   }
   if (!strncmp(p, "%DEPENDS%\n", sizeof "%DEPENDS%\n" - 1)) {
     p += sizeof "%DEPENDS%\n" - 1;

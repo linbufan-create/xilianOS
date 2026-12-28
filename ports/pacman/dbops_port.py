@@ -48,7 +48,8 @@ if(!pkgpath) return(-1);"""),
         if stem == "desc":
             # Keep 3.5.4's section delimiters and serialization. The bounded
             # archive stores dependency strings directly, in input order.
-            unit += [port("const struct pm_deps *deps = &a->deps;"),
+            unit += [upstream(830, 833),  # Only dependencies have a REASON field.
+                     port("const struct pm_deps *deps = &a->deps;"),
                      upstream(834, 835).replace("info->depends", "deps->count"),
                      port("for(unsigned i = 0; i < deps->count; ++i) {"),
                      upstream(838, 838).replace("depstring", "deps->items[i]"),

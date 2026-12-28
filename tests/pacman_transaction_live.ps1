@@ -250,6 +250,7 @@ function Test-XosLocalGroup([string]$AppArchive) {
     Test-XosShell "ls $base/bin" @('(empty)')
     Test-XosGuest $pm "$install $short/b" "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0"
     $installed = $true
+    Test-XosGuest $pm "-Qeq -r $base" "motd`r`nmotd-data`r`nExit 0"
     Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
     Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
     Test-XosGuest $provider "check $token" "Payload verified`r`nExit 0"
@@ -337,6 +338,8 @@ function Test-XosMultiSync {
     Test-XosGuest $pm "$add machine" ("installed motd-data 1.10-1`r`n" +
         "installed motd 1.0-1`r`ninstalled machine 1.0-1`r`nExit 0")
     $installed = $true
+    Test-XosGuest $pm "--query --explicit -r $base" "machine 1.0-1`r`nmotd 1.0-1`r`nExit 0"
+    Test-XosGuest $pm "-Qdt -r $base" 'Exit 1'
     Test-XosGuest $pm "-Sp --needed -r $base motd machine" 'Exit 0'
     # Cluster -S and -r to fit the complete 63-character UART command.
     Test-XosGuest $pm "-Sr$base --noconfirm --needed motd machine" (
@@ -348,10 +351,20 @@ function Test-XosMultiSync {
     Test-XosShell "linux $base/bin/motd" @('Welcome to XilianOS, Cyrene!', 'Exit 0')
     Test-XosShell "linux $base/bin/machine -m" @('i386', 'Exit 0')
     if ($GroupRemove) {
+      # Expose the dependency as an orphan, then restore the app for
+      # the removal tests. Limit both operations to this private root.
+      Test-XosGuest $pm "$remove motd" "removed motd 1.0-1`r`nExit 0"
+      try {
+        Test-XosGuest $pm "-Qdt -r $base" "motd-data 1.10-1`r`nExit 0"
+      } finally {
+        Test-XosGuest $pm $add "installed motd 1.0-1`r`nExit 0"
+      }
+      Test-XosGuest $pm "-Qdt -r $base" 'Exit 1'
       # Compare the removal plan to the later commit. The reader must not
       # disturb the private lock or report the compressed archive size.
       Test-XosShell "write $base/db/db.lck held" @('OK')
       try {
+        Test-XosGuest $pm "--query --deps -r $base" "motd-data 1.10-1`r`nExit 0"
         Test-XosGuest $pm "-Rp -r $base motd-data" (
             "error: motd requires motd-data>=1.9`r`n" +
             "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1")
@@ -362,6 +375,7 @@ function Test-XosMultiSync {
         Test-XosShell "cat $base/db/db.lck" @('held')
         Test-XosShell "rm $base/db/db.lck" @('OK')
       }
+      Write-Output 'XILIANOS LIVE PACMAN INSTALL REASONS AND ORPHANS PASS'
       Test-XosGuest $pm "-R -r $base motd-data motd" (
           "error: invalid option: specify --noconfirm and at least one package name`r`nExit 1")
       Test-XosGuest $pm "$remove motd motd" "error: 'motd': duplicate target`r`nExit 1"
@@ -423,13 +437,36 @@ function Test-XosUpgrade {
       Test-XosGuest $fixture "init $($ids[$ready])" "Archive ready`r`nExit 0"
       ++$ready
     }
-    Test-XosGuest $pm "$install $base/a" "installed motd-data 1.10-1`r`nExit 0"
-    $dataVersion = '1.10-1'
-    Test-XosGuest $pm "$install $($paths[1])/a" "installed motd 1.0-1`r`nExit 0"
-    $appVersion = '1.0-1'
+    if ($ByName) {
+      # Only motd is named. Track each temporary archive separately
+      # until the initial install has completed in this private root.
+      Test-XosShell "mkdir $repo" @('OK')
+      $folder = $true
+      $seedData = $seedApp = $false
+      try {
+        Test-XosShell "cp $base/a $repo/base.pkg.tar" @('OK')
+        $seedData = $true
+        Test-XosShell "cp $($paths[1])/a $repo/initial.pkg.tar.gz" @('OK')
+        $seedApp = $true
+        Test-XosGuest $pm $updateApp "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0"
+        $dataVersion = '1.10-1'
+        $appVersion = '1.0-1'
+      } finally {
+        if ($seedApp) { Test-XosShell "rm $repo/initial.pkg.tar.gz" @('OK') }
+        if ($seedData) { Test-XosShell "rm $repo/base.pkg.tar" @('OK') }
+      }
+      Test-XosGuest $pm "-Qd -r $base" "motd-data 1.10-1`r`nExit 0"
+    } else {
+      Test-XosGuest $pm "$install $base/a" "installed motd-data 1.10-1`r`nExit 0"
+      $dataVersion = '1.10-1'
+      Test-XosGuest $pm "$install $($paths[1])/a" "installed motd 1.0-1`r`nExit 0"
+      $appVersion = '1.0-1'
+    }
     Test-XosGuest $pm "-Qtq -r $base" "motd`r`nExit 0"
-    Test-XosShell "mkdir $repo" @('OK')
-    $folder = $true
+    if (!$folder) {
+      Test-XosShell "mkdir $repo" @('OK')
+      $folder = $true
+    }
     Test-XosShell "cp $($paths[3])/a $repo/app.pkg.tar.gz" @('OK')
     $appCopy = $true
     Test-XosGuest $pm "-Qm -r $base" "motd-data 1.10-1`r`nExit 0"
@@ -437,6 +474,7 @@ function Test-XosUpgrade {
     $dataCopy = $true
     Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nmotd-data 1.10-1 -> 1.11-1`r`nExit 0"
     Test-XosGuest $pm "-Qutq -r $base" "motd`r`nExit 0"
+    if ($ByName) { Test-XosGuest $pm "-Qduq -r $base" "motd-data`r`nExit 0" }
     Test-XosShell "ls $base/db/db.lck" @('Not found')
     if (!$ByName) {
       Test-XosGuest $pm "-Upr$base $($paths[3])/a" $refused
@@ -464,6 +502,9 @@ function Test-XosUpgrade {
       Test-XosGuest $pm $updateData ("warning: motd-data-1.11-1 is up to date -- skipping`r`n" +
                                      " there is nothing to do`r`nExit 0")
       Test-XosGuest $pm $updateApp "error: already installed: motd`r`nExit 1"
+      Test-XosGuest $pm "-Qd -r $base" "motd-data 1.11-1`r`nExit 0"
+      Test-XosGuest $pm "-Qe -r $base" "motd 1.1-1`r`nExit 0"
+      Write-Output 'XILIANOS LIVE PACMAN UPGRADE REASON PASS'
     }
     Test-XosGuest $pm "-Qu -r $base" "Exit 1"
     if (!$ByName) {

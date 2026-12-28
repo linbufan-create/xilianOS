@@ -384,6 +384,36 @@ runs both installed ELF files. It checks all three payloads and cleans
 up the test packages, archives and directories. It does not replace the
 resident client or write to the SD card.
 
+### Installation reasons
+
+```text
+pacman -Qe
+pacman -Qd
+pacman -Qdt
+```
+
+`-Qe` (`--query --explicit`) selects explicitly installed packages.
+`-Qd` (`--query --deps`) selects packages added automatically to satisfy
+dependencies. Combine `-d` with `-t` to find orphans. Add `-q` to print
+names alone. For example, `-Qduq` names automatic dependencies with an
+available offline upgrade. An empty selection exits with status 1.
+These queries never remove anything.
+
+For a fresh `-S motd` installation, `motd` is explicit and `motd-data`
+is automatic. While `motd` needs it, `-Qdt` prints nothing. Removing
+`motd` leaves `motd-data` in the list until another program needs it.
+If both names appeared on the original command line, both count as
+explicit regardless of resolution order. Fresh `-U` targets are explicit.
+Upgrades and `--needed` skips preserve the existing reason.
+
+The local `desc` record stores `%REASON%` with value `1` for an automatic
+dependency, between the version and any dependency list. An absent field
+means explicit, including for older records. There is no reliable way to
+infer how old packages were installed. Use the current client to read
+databases containing the new field. Reason filters validate the entire
+installed set before printing, including for named queries. A duplicate,
+misplaced or malformed reason fails the query.
+
 ### Finding offline updates
 
 The following queries take no transaction lock and never change the
@@ -409,8 +439,8 @@ makes the query fail before printing any package, even for named targets.
 
 An empty result returns 1 with no diagnostic. An unknown target also
 returns 1 and names the missing package on stderr. Other matching targets
-still print. Do not combine `-m` with `-u`, or either filter or `-t` with
-`-Qi`, `-Qo`, `-Ql` or `-Qk`.
+still print. Do not combine `-m` with `-u` or `-e` with `-d`. These
+filters and `-t` cannot be used with `-Qi`, `-Qo`, `-Ql`, `-Qk` or `-Qp`.
 
 For example, the [upgrade test](#upgrading-a-local-package) puts two newer
 archives in a private repository. The first query reports both upgrades.
@@ -691,8 +721,11 @@ offline directory from copies of the newer archives, checks `-Qt`, `-Qm`,
 requires exactly `motd-data=1.11-1`, so upgrading the program first fails.
 Both updates remain visible after the rejection. `-ByName` uses `-S`
 for both upgrades and then repeats them, checking that only `--needed`
-accepts an equal version. The initial installs and final incompatible
-archive tests still use `-U`.
+accepts an equal version. In this mode the initial `-S` names just `motd`.
+The test checks that `-Qduq` finds the pending data update and `-Qd` still
+lists the data after upgrading it by name. Without `-ByName` both initial
+packages are installed explicitly with `-U`. Both modes use `-U` for the
+final incompatible archive tests.
 After upgrading the data and then the program, `motd -n` reads a newly
 installed `news.txt`. The test tries an incompatible data upgrade and a
 program downgrade, checks that the installed pair still works, verifies
@@ -756,8 +789,9 @@ dependencies first. There is no automatic multi-package upgrade.
 
 - Use options before targets. Short options can be combined. The long forms
   `--query`, `--file`, `--quiet`, `--list`, `--check`, `--owns`, `--info`,
-  `--config`, `--dbpath` and `--root` are
-  available. The i386 port accepts exact names and does not permute argv.
+  `--explicit`, `--deps`, `--unrequired`, `--foreign`, `--upgrades`,
+  `--config`, `--dbpath` and `--root` are available. The i386 port
+  accepts exact names and does not permute argv.
 - The default root is `/ram/`, the default database is `/ram/db/` and the
   configuration is `/ram/pm.conf`. The one supported section is `[options]`
   with an optional `DBPath` directive. An explicit `-b` overrides it. With
@@ -891,7 +925,10 @@ The query frontend keeps `is_foreign` from upstream `query.c`. The port
 also includes `alpm_sync_newversion` from libalpm's `sync.c`. It compares
 each installed version once before displaying any updates. This port
 adds the `old -> new` display and reuses the installed dependency graph
-for `-Qt`. No server or remote index is registered.
+for `-Qt`. The installed snapshot also supplies the reason to upstream
+`alpm_pkg_get_reason` and the `-Qd` and `-Qe` filters from `query.c`.
+The upstream `be_local.c` writer emits the dependency marker and the port
+checks the resulting bytes. No server or remote index is registered.
 
 For an installed target `-S` submits only the matched archive to
 `alpm_add_pkg` under the transaction lock. The [transaction port](../ports/pacman/trans_port.py)
@@ -986,6 +1023,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_multi_remove_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_archive_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_print_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_reason_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
@@ -1148,6 +1186,13 @@ second local package's `files` record and must unwind the first package
 before a retry. The [dependency test](../tests/pacman_deps.py) also
 exercises the 62-character command above with a resident client.
 
+The [installation reason tests](../tests/pacman_reason_wsl.py) cover
+explicit targets that also satisfy dependencies, shared providers,
+orphan queries, a full dependency list and a failed upgrade that must
+restore the old record and payload. They also corrupt the reason on a
+removable package. Without a pre-existing lock, `-R`, `-U` and `-S` must
+reject the record, preserve the files and leave no lock behind.
+
 The [multi-target tests](../tests/pacman_multi_sync_wsl.py) watch the
 lock and archive opens on Linux. They cover shared dependencies, explicit
 target order, equal-version skips, conflicts and overlapping paths.
@@ -1174,7 +1219,10 @@ stored size and preserves a private lock marker and empty destination.
 The test then rejects a duplicate input, installs
 the program and its dependency from explicit paths, checks their bytes,
 runs the program, removes the packages and checks the temporary directory
-is gone. It then installs by name and checks missing confirmation,
+is gone. Both packages must appear in `-Qeq` after installation. After
+installing by name, the test removes `motd` and reinstalls it. Only
+between those two steps should `-Qdt` report `motd-data`. The test also
+checks `--query --deps` under a private lock, missing confirmation,
 duplicate names and a dependency still required outside the selected
 group. With a private lock marker present, it checks that `-Rp` refuses
 removal of a required provider, orders the program before its data and reports

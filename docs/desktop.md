@@ -62,7 +62,9 @@ and accepts the shell commands below.
 | Down / Right / S / D | `ui next` | Next item or preview page |
 | Enter or Space | `ui open` | Open the selection |
 | Escape or Backspace | `ui back` | Parent folder or previous view |
-| Home | `ui home` | Open the launcher and leave any saved file view |
+| Home (outside the HD Apps list) | `ui home` | Open the launcher and leave any saved file view |
+| Home / End (HD Apps list) | `ui first` / `ui last` | Select the first or last match |
+| Page Up / Page Down (HD Apps list) | `ui pageup` / `ui pagedown` | Move four places toward the start or end |
 | R | `ui refresh` | Re-read the current directory |
 | E | `ui note TEXT` | Replace the volatile note with up to 55 printable ASCII characters |
 | Q | `ui exit` | Return to the shell and restore text colors and cursor |
@@ -149,6 +151,14 @@ first match in each name. For example, with `echo` installed,
 searching for `E` puts `echo` above Files. Submit a blank search or click
 **Clear** to restore the full list and its original order. In the serial keyboard interface, WASD also navigates and
 **R** refreshes the list.
+
+In the HD list, **Home** and **End** jump to the first or last result.
+**Page Up** and **Page Down** move by four positions, stopping at the
+nearest end. From the second of seven results, two Page Down presses
+select the sixth and then the seventh. The search and sort order stay
+in place. These keys only move the selection. Finish editing the filter
+before using them. If an older kernel rejects the command, the bridge
+reads `ui status` and leaves the list alone.
 
 ![Searching for E with echo ranked above Files in the i386 guest](display/launcher-ranking.png)
 
@@ -555,6 +565,9 @@ pair of scroll events before readback must send exactly one command.
 Nine more frame pairs exercise task button clicks on folders, previews,
 Notes, System and split windows. The replay checks the F4 command before
 readback and suppresses a second click after the new frame arrives.
+The launcher replay checks all four navigation keys against the i386
+guest. It covers an empty search, a six-item list and five ranked
+matches. A held key must not skip another page when the next frame arrives.
 The desktop regression uses `id` for its application list and confirmation.
 The [package walkthrough](pacman.md#offline-repository) uses `motd`.
 The `motd` command below produces the Applications image above. These

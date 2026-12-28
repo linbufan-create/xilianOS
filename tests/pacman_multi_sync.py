@@ -91,6 +91,9 @@ for i in range(29):
     command(f"rmdir /ram/fill{i}", "OK")
 transfer(image("pacman"), "ELF OK\r\ninstalled motd-data 1.10-1\r\ninstalled motd 1.0-1\r\nExit 0",
          local)
+# Even though motd-data is required, both archives were named on -U.
+command(f"pacman -Qeq -r {root}", "motd\nmotd-data\nExit 0")
+command(f"pacman -Qd -r {root}", "Exit 1")
 command(f"pacman -Qqkk -r {root}", "Exit 0")
 command(f"linux {root}/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command(f"pacman -R --noconfirm -r {root} motd-data motd",
@@ -142,6 +145,8 @@ for i in range(24):
     command(f"rmdir /ram/fill{i}", "OK")
 command(install + "machine",
         "installed motd-data 1.10-1\ninstalled motd 1.0-1\ninstalled machine 1.0-1\nExit 0")
+command(f"pacman --query --explicit -r {root}", "machine 1.0-1\nmotd 1.0-1\nExit 0")
+command(f"pacman -Qdt -r {root}", "Exit 1")
 command(f"{plan} --needed motd machine", "Exit 0")
 command(f"pacman -Sr{root} --noconfirm --needed motd machine",
         "warning: motd-1.0-1 is up to date -- skipping\n"
@@ -153,6 +158,7 @@ command(f"linux {root}/bin/machine -m", "i386\nExit 0")
 # appears first on the command line but must be removed after its consumer.
 preview = f"pacman -Rp -r {root}"
 command(f"write {root}/db/db.lck held", "OK")
+command(f"pacman --query --deps -r {root}", "motd-data 1.10-1\nExit 0")
 command(f"{preview} motd-data",
         "error: motd requires motd-data>=1.9\n"
         "error: failed to prepare transaction (could not satisfy dependencies)\nExit 1")
@@ -168,10 +174,14 @@ command(f"ls {root}/db/db.lck", "Not found")
 command(f"pacman -Qqkk -r {root}", "Exit 0")
 remove = f"pacman -R --noconfirm -r {root} "
 command(remove + "motd", "removed motd 1.0-1\nExit 0")
+command(f"pacman -Qdt -r {root}", "motd-data 1.10-1\nExit 0")
+command(f"pacman -Qetq -r {root}", "machine\nExit 0")
 # An explicitly requested installed dependency may be skipped in a group.
 command(f"pacman -Sr{root} --noconfirm --needed motd motd-data",
         "warning: motd-data-1.10-1 is up to date -- skipping\ninstalled motd 1.0-1\nExit 0")
 command(f"pacman -Qqkk -r {root}", "Exit 0")
+command(f"pacman -Qdt -r {root}", "Exit 1")
+command(f"pacman -Qdq -r {root}", "motd-data\nExit 0")
 command(f"pacman -R -r {root} motd-data motd",
         "error: invalid option: specify --noconfirm and at least one package name\nExit 1")
 command(remove + "motd motd", "error: 'motd': duplicate target\nExit 1")
@@ -192,6 +202,7 @@ command(f"pacman -Qkk -r {root}", "machine: 1 total file, 0 altered files\n"
         "motd: 1 total file, 0 altered files\nmotd-data: 1 total file, 0 altered files\nExit 0")
 command(f"linux {root}/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command(f"linux {root}/bin/machine -m", "i386\nExit 0")
+command(f"pacman -Qdq -r {root}", "motd-data\nExit 0")
 command(group, "removed machine 1.0-1\nremoved motd 1.0-1\nremoved motd-data 1.10-1\nExit 0")
 command(f"ls {root}/db/db.lck", "Not found")
 command(f"ls {root}/db/local", "(empty)")
@@ -208,6 +219,7 @@ for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 58cd000{i}")
 command("pacman -Qkk", "pacman: 2 total files, 0 altered files\nExit 0")
 boot(kernel, tuple(cases), packets)
+print("XILIANOS PACMAN INSTALL REASONS AND ORPHANS PASS")
 print("XILIANOS PACMAN ARCHIVE PRINT PASS")
 print("XILIANOS PACMAN MULTI-ARCHIVE INSTALL AND ROLLBACK PASS")
 print("XILIANOS PACMAN REMOVAL PRINT PASS")

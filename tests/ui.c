@@ -81,6 +81,13 @@ static void ignored(const char *action) {
   assert(video_bytes == before);
 }
 
+static void ignore_app_jumps(void) {
+  ignored("ui first");
+  ignored("ui last");
+  ignored("ui pageup");
+  ignored("ui pagedown");
+}
+
 static void file(const char *path, const char *contents) {
   int fd = fs_open(path, XOS_O_WRONLY | XOS_O_CREAT | XOS_O_EXCL);
   assert(fd == 3);
@@ -126,6 +133,7 @@ static void graphics(void) {
   ignored("ui maximize");
   ignored("ui snap right");
   ignored("ui apps");
+  ignore_app_jumps();
   ignored("ui move 0 14");
   ignored("ui row 3");
   for (unsigned i = 0; i < 3; ++i) compare_move("ui prev",1);
@@ -606,7 +614,30 @@ static void ranked_apps(void) {
   const unsigned first[] = {0,0,0,0,2,1};  // Only the first ID in z-ID-id.
   for (unsigned i = 0; i < 6; ++i) program(paths[i]);
   key("ui apps");
+  // Three built-ins plus six RAMFS names span three pages. Zoom in on
+  // the selected row and ensure a page key moves exactly four places.
+  ignored("ui first");
+  ignored("ui pageup");
+  key("ui pagedown");
+  wide_text(57,66,UI_APP_NAME,15,3,"id-z");
+  key("ui pagedown");
+  wide_text(57,66,UI_APP_NAME,15,3,"ID");
+  ignored("ui pagedown");
+  ignored("ui last");
+  key("ui first");
+  wide_text(57,66,UI_APP_NAME,15,3,"Files");
   key("ui find iD");
+  key("ui last");
+  wide_text(57,84,UI_APP_NAME,15,3,"aid");
+  key("ui pageup");
+  wide_text(57,84,UI_APP_NAME,15,3,"ID");
+  key("ui next");
+  key("ui pagedown");  // From the third item, clamp to the sixth.
+  wide_text(57,84,UI_APP_NAME,15,3,"aid");
+  ignored("ui  first");
+  ignored("ui pageup 1");
+  key("ui first");
+  wide_text(50,44,UI_APP_NAME,15,2,"iD");
   for (unsigned i = 0; i < 6; ++i) {
     for (unsigned row = 0; row < UI_APP_ROWS; ++row) {
       unsigned index = i/UI_APP_ROWS*UI_APP_ROWS + row;
@@ -627,6 +658,7 @@ static void ranked_apps(void) {
     key("ui next");
   }
   key("ui find Z-id-ID");  // All seven letters and separators span 41 pixels.
+  ignore_app_jumps();
   for (unsigned x = 56; x <= 57 + 6*UI_APP_NAME; ++x)
     assert(color_at(wide_frame,x,74) == (x >= 57 && x < 98 ? 11 : 3));
   key("ui find");
@@ -638,6 +670,7 @@ static void ranked_apps(void) {
   for (unsigned i = 0; i < 6; ++i) assert(!fs_remove(paths[i],0));
   puts("XILIANOS UI STABLE LAUNCHER RANKING PASS");
   puts("XILIANOS UI LAUNCHER UNDERLINE PASS");
+  puts("XILIANOS UI LAUNCHER NAVIGATION PASS");
 }
 
 static void launch_test_app(void) {
@@ -660,11 +693,13 @@ static void applications(void) {
   key("ui row 1");
   key("ui snap left");
   memcpy(previous,wide_frame,sizeof previous);
+  ignore_app_jumps();
   key("ui apps");
   key("ui prev");
   assert(color_at(wide_frame,31,119) == 7);  // Exactly one eligible ELF.
   key("ui open");
   memcpy(review,wide_frame,sizeof review);
+  ignore_app_jumps();
   const char *invalid[] = {"ui launch test-app","ui  launch","ui open","ui pick 1",
                            "ui find Files","ui switch","ui next","ui note wrong"};
   for (unsigned i = 0; i < sizeof invalid / sizeof *invalid; ++i) ignored(invalid[i]);
@@ -679,6 +714,7 @@ static void applications(void) {
   assert(!memcmp(previous,wide_frame,sizeof previous));
   key("ui apps");
   key("ui find missing");
+  ignore_app_jumps();
   ignored("ui open");
   ignored("ui find ../");
   ignored("ui find test-app x");
@@ -696,6 +732,7 @@ static void applications(void) {
   key("ui launch");
   assert(launches == 1 && ui_active());
   output_row(0,"Loader rejected image");
+  ignore_app_jumps();
   output_row(1,"");
   ignored("ui launch");
   ignored("ui output");
