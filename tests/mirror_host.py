@@ -1712,6 +1712,47 @@ def check_app_list_keys(viewer, legacy):
         viewer.draw(recent)
         viewer.open_recent(SimpleNamespace(state=0))  # The toolbar button has disappeared.
         expect()
+        forget = panel("Clear Recent", 0)
+        for frame in (apps, panel("Apps 1/2 Pinned", 0), panel("Apps 0/0 Recent", 0),
+                      panel("Apps 1/2 Recent", 0, tag="W0"), panel("Confirm wc", 0)):
+            viewer.draw(frame)
+            tap("Delete")
+            expect()
+        viewer.draw(recent)
+        tap("x")
+        tap("Delete")
+        assert viewer.filter_text == "x"
+        tap("Escape")
+        expect()
+        for frame, key in ((recent, "Delete"), (forget, "y")):
+            viewer.draw(frame)
+            for state in (1, 4, 8, 0x20000):
+                tap(key, state)
+            focus.return_value = None
+            tap(key)
+            focus.return_value = viewer.root
+            viewer.inbox.put(frame)
+            tap(key)
+            viewer.draw(viewer.inbox.get_nowait())
+            expect()
+        viewer.draw(recent)
+        press("Delete")
+        expect("APP FORGET\n")
+        press("y")  # Too early. A held key must not approve on readback.
+        viewer.draw(forget)
+        assert not viewer.view.can_cycle and not viewer.launcher_keys
+        tap("Delete")
+        tap("y")
+        for key in ("Return", "F10", "F9", "F11", "space", "Tab", "Insert"):
+            tap(key)
+        tap("r", 4)
+        expect()
+        press("y")
+        expect("APP FORGET ALL\n")
+        viewer.draw(panel("Apps 0/0 Recent", 0))
+        tap("y")
+        assert viewer.filter_text is None
+        expect()
         for frame in (panel("Apps 1/3", 0, tag="W0"), panel("Apps 1/2 Pinned", 0, tag="W0"),
                       panel("Confirm id", 0), panel("Output id 1/2", 0),
                       panel("Apps 0/0", 0), panel("Apps 0/0 Pinned", 0)):
@@ -1788,6 +1829,16 @@ def check_apps(viewer, desktop):
     recent = "UI GUI Apps 0/0 Recent [HD]"
     assert wide_key(recent, 141, 22) == wide_key(recent, 208, 36) == "APP RECENT"
     assert wide_key(recent, 31, 61) is None
+    populated = "UI GUI Apps 1/1 Recent [HD]"
+    assert wide_key(populated, 202, 61) == wide_key(populated, 287, 77) == "APP FORGET"
+    assert wide_key(populated, 229, 44) == "FIND"  # Clear filter only.
+    for view in (recent, pinned, status):
+        assert wide_key(view, 220, 70) is None
+    forget = "UI GUI Clear Recent [HD]"
+    assert wide_key(forget, 48, 99) == wide_key(forget, 131, 116) == "Escape"
+    assert wide_key(forget, 201, 99) == wide_key(forget, 277, 116) == "APP FORGET ALL"
+    for x, y in ((200, 99), (278, 99), (201, 98), (201, 117), (220, 70), (95, 165)):
+        assert wide_key(forget, x, y) is None
     assert wide_key(confirm, 201, 99) == wide_key(confirm, 271, 116) == "F10"
     for x, y in ((200, 99), (272, 99), (201, 98), (201, 117), (310, 165), (65, 65)):
         assert wide_key(confirm, x, y) is None

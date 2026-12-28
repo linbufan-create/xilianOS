@@ -127,7 +127,19 @@ if args.desktop:
     restored = command("ui open", "UI GUI Home Files [HD]")
     replay = command("ui output", status)
     closed = command("ui back", "UI GUI Home Files [HD]")
+    # Clearing launcher history must leave the installed applications,
+    # pacman metadata and the previous program's output intact.
+    command("ui apps", "UI GUI Apps 1/5 [HD]")
+    command("ui recent", "UI GUI Apps 1/1 Recent [HD]")
+    command("ui forget", "UI GUI Clear Recent [HD]")
+    command("ui forget all", "UI GUI Apps 0/0 Recent [HD]")
+    command("ui back", "UI GUI Home Files [HD]")
+    after_clear = command("ui output", status)
+    command("ui back", "UI GUI Home Files [HD]")
     command("ui exit", "UI Shell")
+    command("pacman -Qsq message", "motd\nExit 0")
+    command("pacman -Qqkk", "Exit 0")
+    command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command("pacman -R --noconfirm motd", "removed motd 1.0-1\nExit 0")
 command("pacman -Qi motd-data",
         "Name           : motd-data\nVersion        : 1.10-1\n"
@@ -147,6 +159,9 @@ if video:
     output = video.frames[result][0]
     if not all((before, after, output)) or len({before, after, output}) != 3:
         raise AssertionError("Expected distinct picker, confirmation and output frames")
+    if video.frames[after_clear][0] != output:
+        raise AssertionError("Clearing recent apps changed program output")
+    print("XILIANOS PACMAN RECENT CLEAR PASS")
     if video.frames[replay][0] != output or any(
             video.frames[i][0] != video.frames[home][0] for i in (restored, closed)):
         raise AssertionError("Reopening output must preserve both output and desktop")

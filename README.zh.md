@@ -17,6 +17,8 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在板端输入 `pacman -Q` 查看包名和版本，`pacman -Qq` 只列名称，`pacman -Ql pacman` 列出文件。可用 `pacman -Qo /ram/bin/pacman` [查文件归属](docs/pacman.md#query-semantics)，加上 `-q` 只输出包名。安装欢迎程序后，执行 `pacman -Qi motd-data` 可以看到哪些已安装的程序依赖这个包。桌面 System 页面显示可执行文件是否就绪。本地包数据库与 XPM 分开。每次内核重启后需重新装入。已有 `/ram/db`、`/ram/pm.conf` 或 `/ram/bin/pacman` 时，初始化程序会拒绝覆盖。
 
+[查找已安装的软件包](docs/pacman.md#searching-installed-packages)时，可以用 `pacman -Qs uname` 按描述找到 `machine`。移走原始安装包后仍可搜索。加 `-q` 只列包名。想查离线仓库里有哪些可安装的包，用 `pacman -Ss uname`。同一个数据库请始终使用新版客户端，旧版可能拒绝带有新描述字段的记录。
+
 [本地安装示例](docs/pacman.md#local-transactions)支持受信任的 USTAR 包，可选单成员 gzip 压缩。原始归档和压缩包各自上限为 128 KiB。每个包包含一份 `.PKGINFO` 和 1 至 8 个 `bin/` 下的非空普通文件，文件内容合计最多 64 KiB。支持检查已安装的直接依赖，暂不支持联网下载、签名验证或远程软件源同步。关闭串口终端后，在仓库根目录运行以下命令，向 RAMFS 传输示例包。若目标文件已存在，传输程序会拒绝覆盖。
 
 ```
@@ -97,7 +99,7 @@ pacman -R --noconfirm machine
 
 ![i386 桌面仅显示收藏的 Notes 和 uname](docs/display/launcher-pinned.png)
 
-在应用列表按 **Ctrl+R** 或点宽屏镜像工具栏的 **Ctrl+R Recent**，查看[最近使用的应用](docs/desktop.md#recent-applications)。启动器按打开时间保留最近 8 项。只预览、取消确认或加载失败不会记入。再次按 **Ctrl+R** 返回全部应用。记录在重启后清空。
+在应用列表按 **Ctrl+R** 或点宽屏镜像工具栏的 **Ctrl+R Recent**，查看[最近使用的应用](docs/desktop.md#recent-applications)。启动器按打开时间保留最近 8 项。只预览、取消确认或加载失败不会记入。再次按 **Ctrl+R** 返回全部应用。记录在重启后清空。也可以在最近使用列表按 **Delete**，再按 **Y** 清除全部记录，包括当前搜索隐藏的项。按 **Esc** 取消。收藏和文件不受影响。
 
 ![i386 桌面启动器中的最近使用列表](docs/display/launcher-recent.png)
 
@@ -367,7 +369,7 @@ linux /sd/ABI.ELF alpha "two words"
 | 301、302 | unlinkat、renameat | 用 AT_REMOVEDIR 删除目录。改名时可在 /ram 内分别指定源目录与目标目录 |
 | 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
 | 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
-| 12、183 | chdir、getcwd | Linux 程序可切换工作目录，返回长度包含末尾的 NUL |
+| 12、133、183 | chdir、fchdir、getcwd | Linux 程序可切换工作目录，返回长度包含末尾的 NUL |
 | 141、220 | getdents、getdents64 | 按 4 或 8 字节对齐的变长记录，包含点目录、类型和下一项位置 |
 | 41、63、330 | dup、dup2、dup3 | 复制的描述符共享偏移和追加状态。独立 open 各有偏移 |
 | 54 | ioctl | /dev/fb0 支持 FBIOGET_VSCREENINFO 和 FBIOGET_FSCREENINFO |
@@ -377,17 +379,21 @@ linux /sd/ABI.ELF alpha "two words"
 
 目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
 
+[`fchdir`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L547-L566) 可以通过已打开的目录或它的描述符副本切换程序的工作目录。随后关闭或复用该描述符，工作目录仍保持不变。已关闭的描述符和 `AT_FDCWD` 返回 `EBADF`，普通文件返回 `ENOTDIR`。[i386 测试程序](tests/linux_chdir.c)还会验证后续的相对路径访问是否落在新目录下。
+
 [目录相对路径调用](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_32.tbl#L309-L316)使用绝对路径时忽略目录描述符。相对路径可使用 [AT_FDCWD](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fcntl.h#L84-L135) 指定程序当前目录，也可使用打开的目录及其描述符副本。[独立测试程序](tests/linux_at.c)检查跨目录替换、无效描述符和已移除文件的状态。下面的[模拟回放](tests/linux_at.py)连续执行两次同一份 ELF，并核对 shell 的工作目录和无关文件。
 
 ```powershell
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_at.c -Output build/DIRFD.ELF
 python -B tests/linux_at.py build/XilianOS.bin build/DIRFD.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chdir.c -Output build/FCHDIR.ELF
+python -B tests/linux_chdir.py build/XilianOS.bin build/FCHDIR.ELF
 ```
 
-实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。同一份新编译的 ELF 会在 WSL Ubuntu 和板上新建的 RAMFS 目录内执行。只有验证旧内核时才加 `-LegacyDirFd`，这会要求五个调用都返回 `ENOSYS`，只能证明旧内核拒绝这些调用。
+实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。两份新编译的 ELF 分别在 WSL Ubuntu 和板上各自新建的 RAMFS 目录内执行。只有验证旧内核时才加相应的参数。`-LegacyDirFd` 要求五个目录相对路径调用都返回 `ENOSYS`，`-LegacyFchdir` 要求 `fchdir` 返回 `ENOSYS`。这两项只验证旧内核拒绝调用的行为。
 
 ```powershell
-pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir
 ```
 
 [改名测试](tests/linux_rename.c)直接调用 i386 系统调用，检查 inode、无效指针，以及目标文件被替换后旧描述符副本的读操作。构建当前内核后，用 Python Unicorn 运行[串口回放](tests/linux_rename.py)，同一个 ELF 会在模拟器内执行两次。在支持 i386 的 Linux 上，可以把新建的可写空目录作为唯一参数传给同一份 `RENAME.ELF`，对照运行结果。

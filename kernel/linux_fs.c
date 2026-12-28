@@ -33,16 +33,32 @@ int linux_resolve(unsigned fd) {
   return fd < FD_COUNT && fds[fd].raw >= 0 ? fds[fd].raw : -9;
 }
 
-int linux_path_base(unsigned dirfd, const char *name, const char *cwd, const char **base) {
-  if (*name == '/' || dirfd == LINUX_AT_FDCWD) {
-    *base = cwd; // path_resolve starts absolute paths at the root.
-    return 0;
-  }
+static int directory_base(unsigned dirfd, const char **base) {
   int raw = linux_resolve(dirfd);
   if (raw < 0) return raw;
   struct file *f = fs_file(raw);
   if (!f || f->flags != XOS_O_DIRECTORY) return -20;
   *base = directory_paths[f->slot];
+  return 0;
+}
+
+int linux_path_base(unsigned dirfd, const char *name, const char *cwd, const char **base) {
+  if (*name == '/' || dirfd == LINUX_AT_FDCWD) {
+    *base = cwd; // path_resolve starts absolute paths at the root.
+    return 0;
+  }
+  return directory_base(dirfd, base);
+}
+
+int linux_fchdir(unsigned fd, char *cwd) {
+  // fchdir requires a real descriptor, even for AT_FDCWD. Keep our
+  // own copy so closing the last alias can safely release the slot.
+  const char *base;
+  int rc = directory_base(fd, &base);
+  if (rc) return rc;
+  unsigned n = 0;
+  while (base[n]) ++n;
+  memcpy(cwd, base, n + 1);
   return 0;
 }
 

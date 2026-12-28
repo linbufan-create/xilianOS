@@ -881,7 +881,7 @@ dependencies first. There is no automatic multi-package upgrade.
 ## Query semantics
 
 - Use options before targets. Short options can be combined. The long forms
-  `--query`, `--file`, `--quiet`, `--list`, `--check`, `--owns`, `--info`,
+  `--query`, `--search`, `--file`, `--quiet`, `--list`, `--check`, `--owns`, `--info`,
   `--explicit`, `--deps`, `--unrequired`, `--foreign`, `--upgrades`,
   `--config`, `--dbpath` and `--root` are available. The i386 port
   accepts exact names and does not permute argv.
@@ -923,8 +923,53 @@ dependencies first. There is no automatic multi-package upgrade.
   and reads the `%FILES%` section on demand. Listing installed paths reports
   database metadata. It does not check each file's existence or integrity.
   Duplicate names, overlong records and I/O errors cause query failure.
-  The local database does not store archive descriptions, licenses or
-  build dates. Repository sections and Include directives are unsupported.
+  The local database omits licenses and build dates. Repository sections
+  and Include directives are unsupported.
+
+### Searching installed packages
+
+After installing the `machine` demo, run
+
+```text
+pacman -Qs uname
+```
+
+The description contains the search term, even though the package name
+does not. The guest prints
+
+```text
+local/machine 1.0-1
+    Query the Linux uname system call
+```
+
+Use `-Qsq` for names alone. With no terms, `-Qs` lists all installed
+packages in name order. Each term must occur in either the package name
+or the description. For example, `pacman --query --search MACH linux`
+matches `machine` across the two fields. Matching uses the same
+case-insensitive ASCII substring rules as `-Ss`. Punctuation is literal.
+File names, versions and dependency strings are outside the search.
+
+`-Qs` reads installed records even if the archive has been removed or
+the repository contains a newer version. It neither opens `repo/` nor
+takes a transaction lock. Use `-Ss` to search that repository. Search
+cannot be combined with other local query modes or filters. No matches
+means no output and exit status 1. An invalid term or unreadable package
+record reports an error on stderr. The guest checks the entire local
+catalog before printing any match.
+
+When a package includes `pkgdesc`, installation saves it in an optional
+`%DESC%` field after the version and optional install reason, before the
+dependencies. It holds one line of 1 to 127 printable ASCII bytes. A
+successful upgrade replaces this text or clears it if omitted. Failed
+transactions restore the previous description with the payload. Old
+records and the bootstrap still work. Without a description the name
+remains searchable and the second line shows `None`. The placeholder
+does not match search terms.
+
+Use the same current client for all operations on a given database.
+Older clients reject the new field during strict metadata checks.
+The live tests use a private root and leave the resident client and its
+database alone.
 
 ### Checking installed files
 
@@ -1062,8 +1107,14 @@ comparison via `_alpm_pkg_compare_versions`, prepare, commit and release.
 The [frontend selection](../ports/pacman/frontend_port.py) keeps the
 `sync.c` listing, search output, installed markers, named information
 lookup and `sync_trans` control flow. The port selects `package.c` fields
-available in the guest and displays exact bytes. The local search uses
-literal terms in place of the upstream regular expression engine. The
+available in the guest and displays exact bytes. The local frontend
+retains `query_search` dispatch, name and version formatting, quiet mode
+and iteration from upstream `query.c`. For `-Qs`, the
+[local adapter](../ports/pacman/local_query.c) validates records and builds
+a separate list of matches borrowing libalpm's cached packages. Both
+search modes use a shared literal matcher in place of the upstream regular
+expression engine. The selected `be_local.c` writer stores the description
+from the transaction snapshot so rollback uses the original bytes. The
 [offline resolver](../ports/pacman/repository.c) uses `alpm_pkg_load`,
 `alpm_find_satisfier` and `alpm_add_pkg` to build a dependency-first target
 list from the directory. All explicit names share one graph and scan.
@@ -1133,6 +1184,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_reason
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_reason_flags_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_database_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_updates_wsl.py -v
@@ -1273,6 +1325,15 @@ The [local query tests](../tests/pacman_local_query_wsl.py) check absolute
 path boundaries, duplicate owners, corrupt records, blocked output and
 version constraints. The kernel upgrade test checks owners and dependents
 after rollback and again after a successful upgrade.
+The [installed search tests](../tests/pacman_local_search_wsl.py) exercise
+a missing repository, a held lock, old records, boundary lengths, query
+conflicts and a short write during replacement. They check both output
+streams and the actual files. The live `-Upgrade -ByName` test searches
+for `news` before and after the two upgrades. Initially only the
+repository has matches. Upgrading the provider adds one installed match,
+and upgrading the application adds a second. A failed attempt to upgrade
+the application first must preserve its old description.
+
 The [search and info tests](../tests/pacman_search_wsl.py) run the same
 i386 client in WSL. They check a busy database lock, query ordering,
 unchanged directory metadata, invalid fields and output errors.

@@ -178,16 +178,26 @@ static int contains(const char *text, const char *term) {
   return 0;
 }
 
-int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages) {
-  *packages = NULL;
+int pm_search_terms(alpm_list_t *terms) {
   for (alpm_list_t *t = terms; t; t = t->next) {
     if (!pm_valid_text(t->data)) {
       fprintf(stderr, "error: invalid search term\n");
       return -1;
     }
   }
+  return 0;
+}
+
+int pm_search_match(alpm_list_t *terms, const char *name, const char *description) {
+  for (alpm_list_t *t = terms; t; t = t->next)
+    if (!contains(name, t->data) && !contains(description, t->data)) return 0;
+  return 1;
+}
+
+int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages) {
+  *packages = NULL;
   alpm_list_t *list;
-  if (pm_repo_scan(&list)) return -1;
+  if (pm_search_terms(terms) || pm_repo_scan(&list)) return -1;
   // Filter only after validating the entire repo. The archive loader
   // retains the packages, so unlink and free only the discarded nodes.
   for (alpm_list_t *p = list, *next; p; p = next) {
@@ -197,11 +207,9 @@ int pm_repo_search(alpm_list_t *terms, alpm_list_t **packages) {
       fprintf(stderr, "error: cannot read offline repository\n");
       return -1;
     }
-    for (alpm_list_t *t = terms; t; t = t->next) {
-      if (contains(a->name, t->data) || contains(a->description, t->data)) continue;
+    if (!pm_search_match(terms, a->name, a->description)) {
       list = alpm_list_remove_item(list, p);
       free(p);
-      break;
     }
   }
   *packages = list;

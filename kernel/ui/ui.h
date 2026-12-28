@@ -15,7 +15,7 @@ struct ui_origin { unsigned x, y, maximized; enum ui_side side; };
 // Display the complete program basename, including on the confirmation card.
 enum { UI_APP_ROWS = 4, UI_APP_NAME = 22, UI_APP_LIMIT = UI_TASKS + UI_ENTRIES,
        UI_PIN_LIMIT = 8, UI_RECENT_LIMIT = 8 };
-enum ui_picker { APPS_CLOSED, APPS_LIST, APPS_CONFIRM, APPS_OUTPUT };
+enum ui_picker { APPS_CLOSED, APPS_LIST, APPS_CONFIRM, APPS_OUTPUT, APPS_FORGET };
 enum ui_catalog { APPS_ALL, APPS_PINNED, APPS_RECENT };
 enum { UI_OUT_WIDTH = 42, UI_OUT_ROWS = 7, UI_OUT_LINES = UI_OUT_ROWS * 6 };
 struct ui_output {

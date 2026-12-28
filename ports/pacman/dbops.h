@@ -16,10 +16,12 @@ struct pm_checks {
 
 // Includes 23-byte package and version fields, one newline per dependency,
 // and room for 5 size digits, 3 mode digits, 10 checksum digits and a 31-byte path.
-enum { PM_DESC_CAP = 128 + PM_MAX_DEPS * PM_DEP_LEN + 64 * PM_MAX_FILES };
+enum { PM_DESC_CAP = 144 + PM_DESCRIPTION_LEN + PM_MAX_DEPS * PM_DEP_LEN + 64 * PM_MAX_FILES };
 int pm_db_reason_load(pmdb_t *db, pmpkg_t *info, char *original);
 int pm_db_reason_save(pmdb_t *db, pmpkg_t *info, const char *original);
 int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out);
+int pm_db_read_metadata(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
+                        char description[PM_DESCRIPTION_LEN]);
 int pm_db_read_files(pmdb_t *db, pmpkg_t *info, alpm_list_t **out);
 // 0: checked records, 1: valid records without fingerprints, -1: invalid.
 int pm_db_read_checks(pmdb_t *db, pmpkg_t *info, struct pm_checks *out);
@@ -66,7 +68,7 @@ static int pm_db_member(const char *file) {
 }
 
 // Compute the expected bytes once, including each file's change detector.
-// Upstream independently emits NAME, VERSION, REASON, DEPENDS and FILES.
+// Upstream independently emits NAME, VERSION, REASON, DESC, DEPENDS and FILES.
 static int pm_db_format(pmpkg_t *info, const struct pm_archive *a, struct pm_db_records *r) {
   if (!a || !a->count || a->count > PM_MAX_FILES ||
       strcmp(info->name, a->name) || strcmp(info->version, a->version)) return -1;
@@ -77,6 +79,13 @@ static int pm_db_format(pmpkg_t *info, const struct pm_archive *a, struct pm_db_
     if (n >= sizeof r->desc - d) return -1;
     d += n;
   } else if (info->reason != PM_PKG_REASON_EXPLICIT) return -1;
+  // Keep REASON at its fixed insertion point for atomic -D updates.
+  if (a->description[0]) {
+    if (!pm_valid_text(a->description)) return -1;
+    unsigned n = snprintf(r->desc + d, sizeof r->desc - d, "%%DESC%%\n%s\n\n", a->description);
+    if (n >= sizeof r->desc - d) return -1;
+    d += n;
+  }
   if (a->deps.count) {
     struct pm_deps checked;
     checked.count = 0;
@@ -242,7 +251,9 @@ static int pm_db_marker(char *p, struct pm_checks *checks, alpm_list_t *files) {
 }
 
 static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out,
-                            struct pm_checks *checks, alpm_list_t *files) {
+                            struct pm_checks *checks, alpm_list_t *files,
+                            char *description) {
+  if (description) *description = 0;
   char prefix[96];
   unsigned len = pm_db_header(prefix, sizeof prefix, info);
   if (len >= sizeof prefix || strncmp(p, prefix, len)) return -1;
@@ -262,6 +273,17 @@ static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out,
     p += sizeof dependency - 1;
     info->reason = PM_PKG_REASON_DEPEND;
   }
+  // A description is exactly one printable line, even if its contents
+  // look like a field tag. Never interpret it as dependency metadata.
+  if (!strncmp(p, "%DESC%\n", sizeof "%DESC%\n" - 1)) {
+    p += sizeof "%DESC%\n" - 1;
+    char *end = strchr(p, '\n');
+    if (!end || end[1] != '\n') return -1;
+    *end = 0;
+    if (!pm_valid_text(p)) return -1;
+    if (description) strcpy(description, p);
+    p = end + 2;
+  }
   if (!strncmp(p, "%DEPENDS%\n", sizeof "%DEPENDS%\n" - 1)) {
     p += sizeof "%DEPENDS%\n" - 1;
     while (*p != '\n') {
@@ -278,7 +300,8 @@ static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out,
 }
 
 static int pm_db_read_desc(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
-                           struct pm_checks *checks, alpm_list_t *files, char *original) {
+                           struct pm_checks *checks, alpm_list_t *files, char *original,
+                           char *description) {
   if (!out) return -1;
   out->count = 0;
   char *dir = pm_db_path(db, info, NULL, NULL);
@@ -302,7 +325,7 @@ static int pm_db_read_desc(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
   text[done] = 0;
   // Parsing splits fields in place. Preserve every original byte for -D.
   if (original) memcpy(original, text, done+1);
-  if (strlen(text) != done || pm_db_parse_deps(text, info, out, checks, files)) {
+  if (strlen(text) != done || pm_db_parse_deps(text, info, out, checks, files, description)) {
     out->count = 0;
     return -1;
   }
@@ -310,7 +333,12 @@ static int pm_db_read_desc(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
 }
 
 int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out) {
-  return pm_db_read_desc(db, info, out, NULL, NULL, NULL);
+  return pm_db_read_desc(db, info, out, NULL, NULL, NULL, NULL);
+}
+
+int pm_db_read_metadata(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
+                        char description[PM_DESCRIPTION_LEN]) {
+  return pm_db_read_desc(db, info, out, NULL, NULL, NULL, description);
 }
 
 // Reserve the stream first, then atomically create a new name. fopen("w")
@@ -389,7 +417,7 @@ static int pm_db_snapshot(pmdb_t *db, pmpkg_t *info, struct pm_checks *out, char
   for (alpm_list_t *p = files; p; p = p->next)
     if (!pm_canonical(p->data)) return -1;
   struct pm_deps deps;
-  if (pm_db_read_desc(db, info, &deps, out, files, original)) return -1;
+  if (pm_db_read_desc(db, info, &deps, out, files, original, NULL)) return -1;
   return out->count ? 0 : 1;
 }
 

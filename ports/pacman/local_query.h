@@ -3,6 +3,9 @@
 #include <alpm.h>
 #include "archive_port.h"
 
+// Free only the returned list nodes. The local cache owns the packages.
+alpm_list_t *pm_query_search(pmdb_t *db, alpm_list_t *terms);
+
 // Results are borrowed from the current single-command guest.
 int pm_query_prepare(alpm_list_t *installed, int upgrades, int foreign, int need_graph);
 pmpkg_t *pm_query_update(pmpkg_t *installed);

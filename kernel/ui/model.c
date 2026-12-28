@@ -265,6 +265,8 @@ static void status(void) {
       con_putc('/');
       ui_number(number,d.output.pages);
       con_puts(number);
+    } else if (d.apps.mode == APPS_FORGET) {
+      con_puts("UI GUI Clear Recent");
     } else if (d.apps.mode == APPS_CONFIRM) {
       con_puts("UI GUI Confirm ");
       con_puts(d.apps.items[d.apps.index].name);
@@ -654,8 +656,14 @@ static int app_action(const char *a) {
       search_apps();
     } else return 0;
   } else if (!p->mode) return 0;
-  else if (same(a,"back")) p->mode = p->mode == APPS_CONFIRM ? APPS_LIST : APPS_CLOSED;
-  else if (p->mode == APPS_CONFIRM) {
+  else if (same(a,"back")) p->mode = p->mode == APPS_LIST ? APPS_CLOSED : APPS_LIST;
+  else if (p->mode == APPS_FORGET) {
+    // A separate acknowledgement cannot open an app or confirm a launch.
+    if (!same(a,"forget all")) return 0;
+    memset(p->recent,0,sizeof p->recent);
+    p->recent_count = p->count = p->index = 0;
+    p->mode = APPS_LIST;
+  } else if (p->mode == APPS_CONFIRM) {
     if (!same(a,"launch")) return 0;
     const struct ui_result *r = &p->items[p->index];
     char path[sizeof PROGRAMS + UI_APP_NAME+1];
@@ -665,6 +673,9 @@ static int app_action(const char *a) {
     toggle_catalog(APPS_PINNED);
   } else if (same(a,"recent")) {
     toggle_catalog(APPS_RECENT);
+  } else if (same(a,"forget")) {
+    if (p->catalog != APPS_RECENT || !p->count) return 0;
+    p->mode = APPS_FORGET;
   } else if (same(a,"pin")) {
     return toggle_pin();
   } else if (verb(a,"find") || same(a,"refresh")) {
@@ -793,7 +804,8 @@ int ui_command(const char *line, char *note) {
     return 1;
   }
   if (d.apps.mode || same(a,"apps") || same(a,"output") || same(a,"pin") ||
-      same(a,"favorites") || same(a,"recent") || verb(a,"pick") || verb(a,"find") || verb(a,"launch")) {
+      same(a,"favorites") || same(a,"recent") || verb(a,"forget") ||
+      verb(a,"pick") || verb(a,"find") || verb(a,"launch")) {
     if (a == line+3 && app_action(a)) draw();
     status();
     return 1;
@@ -861,7 +873,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pin|favorites|recent|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pin|favorites|recent|forget [all]|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();

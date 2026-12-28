@@ -29,7 +29,8 @@ APP_QUERY = re.compile(r"[A-Za-z0-9._+-]{0,22}")
 # Tk calls Page Up and Page Down Prior and Next. Use list-specific
 # tokens so a delayed Home cannot reset the underlying workspace.
 APP_LIST_KEYS = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
-                 "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN", "Tab": "APP FAVORITES"}
+                 "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN", "Tab": "APP FAVORITES",
+                 "Delete": "APP FORGET"}
 
 
 def channel(n):
@@ -151,6 +152,8 @@ class WideView(NamedTuple):
                      and ram[start+160:start+163] == b"\x1a\x11\x1a")
             return cls("Apps", "", 0, 0, rows, True, favorites_button=apps[3] == " Pinned" or label,
                        recent=apps[3] == " Recent")
+        if status == "UI GUI Clear Recent [HD]":
+            return cls("Forget", "", 0, 0, 0, True)
         if re.fullmatch(r"UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]", status):
             return cls("Confirm", "", 0, 0, 0, True)
         overlay = re.fullmatch(r"UI GUI (Desktop|Switcher) (Files|Notes|System) \[HD\]", status)
@@ -197,7 +200,7 @@ class WideView(NamedTuple):
 
     @property
     def can_cycle(self):
-        return (self.panel or self.dock) and self.page not in ("Apps", "Confirm", "Output")
+        return (self.panel or self.dock) and self.page not in ("Apps", "Confirm", "Forget", "Output")
 
     @property
     def can_place(self):
@@ -222,7 +225,7 @@ class WideView(NamedTuple):
             return 0 <= x-self.x < 103 and 14 <= y < 30
         if self.maximized:
             return 0 <= x < 220 and 14 <= y < 30
-        return (self.page not in ("Home", "Desktop", "Switcher", "Apps", "Confirm", "Output") and
+        return (self.page not in ("Home", "Desktop", "Switcher", "Apps", "Confirm", "Forget", "Output") and
                 2 <= x-self.x < 180 and 4 <= y-self.y < 17)
 
     def floating_at(self, x, y):
@@ -277,14 +280,16 @@ class WideView(NamedTuple):
                 if 189 <= x < 293:
                     return "Enter"
             return None
-        if self.page in ("Apps", "Confirm"):
+        if self.page in ("Apps", "Confirm", "Forget"):
             if 213 <= x <= 261 and 0 <= y <= 13:
                 return "Escape"
-            if self.page == "Confirm":
+            if self.page in ("Confirm", "Forget"):
                 if 99 <= y < 117:
                     if 48 <= x < 132:
                         return "Escape"
-                    if 201 <= x < 272:
+                    if self.page == "Forget" and 201 <= x < 278:
+                        return "APP FORGET ALL"
+                    if self.page == "Confirm" and 201 <= x < 272:
                         return "F10"
                 return None
             if 230 <= x < 289 and 21 <= y < 38:
@@ -299,6 +304,8 @@ class WideView(NamedTuple):
                     return "F11"
                 if 202 <= x < 288:
                     return "FIND"
+            if self.recent and self.rows and 202 <= x < 288 and 61 <= y < 78:
+                return "APP FORGET"
             row, dy = divmod(y-61, 18)
             if 31 <= x < 195 and 0 <= row < self.rows and dy < 17:
                 return f"PICK {row+1}"
@@ -693,9 +700,10 @@ class Viewer:
         apps = (self.launcher_keys and self.view.page == "Apps"
                 and (self.filter_text is not None or symbol not in ARROWS))
         list_key = (symbol in APP_LIST_KEYS and self.view
-                    and self.view.page in ("Apps", "Confirm", "Output"))
+                    and self.view.page in ("Apps", "Confirm", "Forget", "Output"))
+        forget = self.view and self.view.page == "Forget"
         menu_chord = symbol == "F3" and state & ALT
-        if (not repeat and not apps and not list_key and not self.window_menu and not menu_chord
+        if (not repeat and not apps and not forget and not list_key and not self.window_menu and not menu_chord
                 and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent):
             return False
         self.shortcut_release = None
@@ -703,6 +711,16 @@ class Viewer:
         # Never reinterpret a rejected chord or a delayed repeat as a
         # renderer switch or a plain Space (open the selected item).
         if repeat or symbol != event.keysym:
+            return True
+        if forget:
+            # Reserve held keys through readback. A repeat cannot type into
+            # the filter or activate a result when the modal disappears.
+            if (not ctrl and not state & (ALT | 1) and not self.closing
+                    and self.inbox.empty() and self.root.focus_displayof() is not None):
+                if symbol in ("y", "Y"):
+                    self.send("APP FORGET ALL")
+                elif symbol in ("Escape", "BackSpace", "q", "Q", "3"):
+                    self.send(key_name(symbol))
             return True
         if menu_chord:
             # Consume even a rejected chord so releasing Alt while holding
@@ -728,6 +746,7 @@ class Viewer:
                 return True
             if list_key:
                 if (not ctrl and not state & 1 and self.filter_text is None
+                        and (symbol != "Delete" or self.view.recent)
                         and (self.view.rows or symbol == "Tab")):
                     self.send(APP_LIST_KEYS[symbol])
                 return True
@@ -1071,10 +1090,12 @@ class Viewer:
             self.hover(event)
             return
         key = self.view.key(x, y)
-        if key in ("APP FAVORITES", "APP RECENT"):
-            # A double-click may straddle the reply and undo the switch.
+        if self.view.page == "Forget" or key in ("APP FAVORITES", "APP RECENT", "APP FORGET"):
+            # A double-click may straddle the reply. Cancel overlays an app
+            # row, so consume its second press even on a fast readback.
             self.cancel_click = True
-            if (not self.launcher_keys or self.controls or getattr(event, "state", 0) & CTRL_SHIFT
+            if ((not self.launcher_keys and self.view.page != "Forget")
+                    or self.controls or getattr(event, "state", 0) & CTRL_SHIFT
                     or self.root.focus_displayof() is None):
                 return
         if key:
@@ -1127,7 +1148,7 @@ class Viewer:
         elif self.view.page == "Apps":
             if not (31 <= x < 195 and 61 <= y < 132 and self.view.rows):
                 return
-        elif self.view.page == "Confirm":
+        elif self.view.page in ("Confirm", "Forget"):
             return
         elif self.view.page == "Switcher":
             if not (53 <= x < 267 and 57 <= y < 107):
@@ -1160,7 +1181,7 @@ class Viewer:
             return
         if key == "F11" and (not self.view or self.view.page != "Apps"):
             return
-        if key == "E" and self.view and self.view.page in ("Apps", "Confirm", "Output"):
+        if key == "E" and self.view and self.view.page in ("Apps", "Confirm", "Forget", "Output"):
             return
         self.busy = True
         self.panel.configure(cursor="")
@@ -1204,17 +1225,21 @@ class Viewer:
         self.panel.configure(width=self.picture.width(), height=self.picture.height(), cursor="")
         self.panel.itemconfigure(self.image, image=self.picture)
         self.view = WideView.parse(status, ram) if tag == "W" else None
+        if local_tasks and self.view and self.view.page == "Forget":
+            self.view = None
         if local_tasks and self.view and self.view.page == "Apps":
             self.view = self.view._replace(favorites_button=False, recent=False)
         self.toggle_slot = self.view.toggle_slot(ram) if self.view and not local_tasks else None
         self.launcher_keys = bool(self.view and self.view.panel and not local_tasks
                                   and not self.view.dock
-                                  and self.view.page not in ("Switcher", "Confirm", "Output"))
+                                  and self.view.page not in ("Switcher", "Confirm", "Forget", "Output"))
         if (local_tasks and self.view and self.view.can_cycle and
                 self.view.page not in ("Desktop", "Switcher")):
             self.view = self.view._replace(dock=True)
         hint = "Arrows / WASD"
-        if self.view and self.view.can_place:
+        if self.view and self.view.page == "Forget":
+            hint = "Y Clear all recent apps  /  Esc Cancel"
+        elif self.view and self.view.can_place:
             hint = "Ctrl+1/2/3  Ctrl+Tab  Ctrl+Shift+Arrows"
         elif self.view and self.view.can_cycle:
             hint += "  Ctrl+Tab Tasks"

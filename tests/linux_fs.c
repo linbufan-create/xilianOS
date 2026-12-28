@@ -95,6 +95,34 @@ static void directory_bases(void) {
   assert(linux_open(long_path, XOS_O_DIRECTORY, 0) == -36 && !fs_active(3));
 }
 
+static void directory_changes(void) {
+  char cwd[XOS_PATH_MAX] = "/sd";
+  unsigned char entry[24];
+  assert(linux_fchdir(LINUX_AT_FDCWD, cwd) == -9);
+  assert(linux_fchdir(1, cwd) == -20 && !strcmp(cwd, "/sd"));
+  assert(!fs_mkdir("/ram/d"));
+  int dir = linux_open("/ram/d/", 0, 0);
+  assert(dir == 3 && linux_dup(dir, 0, 0, 63) == 0);
+  assert(linux_dents(dir, entry, sizeof entry, 1) == 24);
+  assert(!linux_close(dir) && linux_fchdir(dir, cwd) == -9);
+  assert(!strcmp(cwd, "/sd"));
+  assert(!linux_fchdir(0, cwd) && !strcmp(cwd, "/ram/d"));
+  assert(linux_seek(0, 0, 1) == 1 && !linux_close(0));
+
+  // Both the old slot and descriptor zero are reused. A regular file
+  // must not inherit a directory path, and an error must preserve cwd.
+  int file = linux_open("/ram/reg", XOS_O_CREAT | XOS_O_RDWR, 0600);
+  assert(file == 0 && linux_resolve(file) == 3 && linux_fchdir(file, cwd) == -20);
+  assert(!strcmp(cwd, "/ram/d") && !linux_close(file) && !ram_unlink("/reg"));
+  int dev = linux_open("/dev/", XOS_O_DIRECTORY, 0);
+  assert(dev == 0 && !strcmp(cwd, "/ram/d"));
+  assert(!linux_fchdir(dev, cwd) && !strcmp(cwd, "/dev"));
+  assert(!linux_close(dev) && !fs_remove("/ram/d", 1));
+  linux_fd_begin();
+  assert(linux_fchdir(0, cwd) == -20 && linux_fchdir(dir, cwd) == -9);
+  assert(!strcmp(cwd, "/dev"));
+}
+
 int main(void) {
   unsigned char data[513], *p = data + 1;
   linux_fd_begin();
@@ -161,5 +189,7 @@ int main(void) {
   assert(!fs_remove("/ram/a", 0) && !fs_remove("/ram/b", 0) && !fs_remove("/ram/c", 0));
   rename_open_files();
   directory_bases();
+  directory_changes();
+  puts("XILIANOS LINUX FCHDIR HOST PASS");
   puts("XILIANOS LINUX FD AND DIRECTORY HOST PASS");
 }

@@ -43,6 +43,7 @@ for transfer_guest in (carrier, compressed):
     send(pm, install, "installed machine 1.0-1\nExit 0")
     send(pm, install, f"error: '{base}/a': duplicate target\nExit 1")
     send(pm, f"-Q -r {base}", "machine 1.0-1\nExit 0")
+    send(pm, f"-Qs -r {base} uname", "local/machine 1.0-1\n    Query the Linux uname system call\nExit 0")
     send(pm, f"-Ql -r {base} machine", f"machine {base}/bin/machine\nExit 0")
     send(pm, f"-Qk -r {base} machine", "machine: 1 total file, 0 missing files\nExit 0")
     send(pm, f"-Qqk -r {base} machine", "Exit 0")
@@ -107,7 +108,9 @@ cases.extend([
     (remove, "error: failed to commit transaction (could not remove database entry)\r\nExit 1"),
     ("cd /ram", "OK"),
     ("pacman -Ql machine", "machine /ram/bin/machine\r\nExit 0"),
+    ("pacman --query --search MACH linux", "local/machine 1.0-1\r\n    Query the Linux uname system call\r\nExit 0"),
     (remove, "removed machine 1.0-1\r\nExit 0"),
+    ("pacman -Qsq uname", "Exit 1"),
     (add, "installed machine 1.0-1\r\nExit 0"),
     ("write /ram/bin/machine preserved", "OK"),
     # -Qk checks existence only. Removal also checks the payload fingerprint.

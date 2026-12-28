@@ -31,6 +31,13 @@ shows whether the pacman executable is present. The
 [local package walkthrough](docs/pacman.md#local-transactions) installs
 a Linux i386 program with `-U`, invokes its uname syscall and removes it
 with `-R`. Use ustar packages, either raw or gzip-compressed.
+To [search installed packages](docs/pacman.md#searching-installed-packages),
+run `pacman -Qs uname`. This finds `machine` by its description even after
+you remove the installation archive. Add `-q` for names only. Use `-Ss` to
+search packages available in the offline repository instead. Use the
+current client throughout the session. Older clients can reject records
+that contain the new description field.
+
 Before installation, [inspect the archive](docs/pacman.md#inspecting-an-archive)
 with `pacman -Qpil /ram/local.pkg.tar`. This shows the package name,
 version, requirements and destination paths without touching the database.
@@ -182,7 +189,9 @@ to return to all apps with the same search. The USB viewer also accepts
 a click on the gold **Pinned** counter.
 Press **Ctrl+R** in the list to see the [last eight apps opened from
 the launcher](docs/desktop.md#recent-applications). Use the same shortcut
-to go back. The history is local to the running session.
+to go back. The history is local to the running session. In Recent, press
+**Delete** and confirm with **Y** to clear the entire history, including
+filtered entries. **Esc** cancels. Favorites and files stay in place.
 In the wide USB viewer,
 **Ctrl+Space** opens or closes the launcher. Type `motd` directly
 in the list and press Enter to apply the filter. **Ctrl+F** opens the search
@@ -613,7 +622,7 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | 301, 302 | unlinkat, renameat | Use AT_REMOVEDIR for directory removal. Rename resolves source and destination independently within /ram |
 | 106, 107, 108 | stat, lstat, fstat | 64-byte i386 records. With no symbolic links, lstat matches stat |
 | 195, 196, 197 | stat64, lstat64, fstat64 | 96-byte i386 records with wide size and inode fields |
-| 12, 183 | chdir, getcwd | Private directory per Linux launch. The returned byte count includes the final NUL |
+| 12, 133, 183 | chdir, fchdir, getcwd | Private directory per Linux launch. The returned byte count includes the final NUL |
 | 141, 220 | getdents, getdents64 | Variable records aligned to four or eight bytes, with dot entries, type and next cookie |
 | 41, 63, 330 | dup, dup2, dup3 | Duplicates share offset and append state. Separate opens have independent offsets |
 | 54 | ioctl | FBIOGET_VSCREENINFO and FBIOGET_FSCREENINFO on /dev/fb0 |
@@ -632,6 +641,13 @@ synthetic, timestamps are zero and FAT inode numbers are path hashes.
 Aliases may differ and collisions are possible. Modes are descriptive,
 without multi-user permission enforcement.
 
+[`fchdir`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L547-L566)
+changes the program's working directory using an open directory or its
+duplicate. Closing or reusing the descriptor leaves the working directory
+intact. A closed descriptor or `AT_FDCWD` returns `EBADF`. A regular file
+returns `ENOTDIR`. The [i386 probe](tests/linux_chdir.c) also checks that
+subsequent relative operations use the new directory.
+
 The [directory-relative calls](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_32.tbl#L309-L316)
 accept absolute paths regardless of the directory descriptor. For a
 relative path, use [AT_FDCWD](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fcntl.h#L84-L135)
@@ -644,16 +660,19 @@ the shell directory and an unrelated file survive.
 ```powershell
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_at.c -Output build/DIRFD.ELF
 python -B tests/linux_at.py build/XilianOS.bin build/DIRFD.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chdir.c -Output build/FCHDIR.ELF
+python -B tests/linux_chdir.py build/XilianOS.bin build/FCHDIR.ELF
 ```
 
 For a live comparison on an idle board with the corresponding kernel
 and `ABI.ELF`, run the following from the repository root. It checks the
-same freshly built dirfd ELF on WSL Ubuntu and in a new RAMFS directory.
-Only on a known pre-dirfd kernel, append `-LegacyDirFd` to require
-`ENOSYS` on all five calls. This checks an older kernel's refusal.
+same two freshly built probes on WSL Ubuntu and in private RAMFS directories.
+For an older kernel, `-LegacyDirFd` requires `ENOSYS` on all five directory-relative
+calls and `-LegacyFchdir` requires `ENOSYS` on `fchdir`. Each switch applies
+only to its matching probe. These controls verify the older kernel's refusal.
 
 ```powershell
-pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir
 ```
 
 The [rename probe](tests/linux_rename.c) uses raw i386 system calls to

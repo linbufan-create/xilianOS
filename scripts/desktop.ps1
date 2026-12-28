@@ -31,12 +31,12 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
   }
   $appKeys = @{
     Home='APP FIRST'; End='APP LAST'; PageUp='APP PAGEUP'; PageDown='APP PAGEDOWN'; Insert='APP PIN'
-    Tab='APP FAVORITES'; 'Ctrl+R'='APP RECENT'
+    Tab='APP FAVORITES'; 'Ctrl+R'='APP RECENT'; Delete='APP FORGET'
   }
   $localTasks = $false
   $response = Invoke-XosCommand ("ui " + $Mode.ToLowerInvariant())
   if ($response -cnotmatch '^UI (Menu|TUI|GUI) ') { throw "Cannot start desktop: $response" }
-  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Tab switches All/Favorites, Ctrl+R switches All/Recent, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
+  Write-Host 'HD applications: F9 opens, F11 searches, Home/End or PgUp/PgDn move, Insert pins or unpins, Tab switches All/Favorites, Ctrl+R switches All/Recent, Delete then Y clears Recent, Esc cancels. F10 runs a reviewed program. Enter returns from output, F12 recalls it.'
   Write-Host '1 TUI, 2 GUI, 3 or Q shell. F1 Files, F2 Notes, F3 System. HD: F4 Show Desktop, F5 Switch task, F6 Maximize/Restore, F7/F8 Snap left/right. Arrows/WASD move, Enter opens, Esc goes back, Tab toggles, M selects, Home returns, R refreshes, E edits the RAM note.'
   while ($true) {
     Write-Output $response
@@ -53,7 +53,7 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
         if ($pressed.Modifiers -ne [ConsoleModifiers]::Control) { continue }
         $key = 'Ctrl+R'
       }
-      if ($pressed.Modifiers -and ($key -ceq 'Insert' -or
+      if ($pressed.Modifiers -and ($key -cin 'Insert','Delete','Y' -or
           ($key -ceq 'Tab' -and $response.StartsWith('UI GUI Apps ')))) { continue }
     }
     $apps = $response -cmatch '^UI GUI Apps ([0-9]{1,2})/([0-9]{1,2})( Pinned| Recent)? \[HD\]\z'
@@ -62,10 +62,33 @@ function Invoke-XosKeys([string]$Mode, $Viewer) {
       $apps = ($index -le $count -and ($index -or !$count) -and $count -le 67 -and
                (!$Matches[3] -or $count -le 8))
     }
+    $forget = $response -ceq 'UI GUI Clear Recent [HD]'
+    if (!$Viewer -and $forget -and $key -ceq 'Y') { $key = 'APP FORGET ALL' }
     $confirm = $response -cmatch '^UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]\z'
     $output = $response -cmatch '^UI GUI Output [A-Za-z0-9._+-]{1,22} [1-6]/[1-6] \[HD\]\z'
     if (!$Viewer -and ($apps -or $confirm -or $output) -and $appKeys.ContainsKey($key)) {
       $key = $appKeys[$key]
+    }
+    # The request and confirmation belong to different views. A repeated
+    # Delete cannot confirm. Keep program launch and renderer keys separate.
+    if ($forget) {
+      if (!$localTasks -and $key -ceq 'APP FORGET ALL') {
+        $response = Invoke-XosCommand 'ui forget all'
+      } elseif ($key -cin 'Escape','Backspace') {
+        $response = Invoke-XosCommand 'ui back'
+      } elseif ($key -cin 'Q','3','D3','NumPad3') {
+        $response = Invoke-XosCommand 'ui exit'
+      }
+      continue
+    }
+    if ($key -ceq 'APP FORGET') {
+      if (!$localTasks -and $response -cmatch '^UI GUI Apps [1-8]/[1-8] Recent \[HD\]\z' -and $apps) {
+        $response = Invoke-XosCommand 'ui forget'
+        if ($response.StartsWith('Use ui menu|') -or $response -ceq 'Unknown command') {
+          $response = Invoke-XosCommand 'ui status'
+        }
+      }
+      continue
     }
     # Unscoped viewer input or a malformed overlay cannot switch renderers.
     if ($key -ceq 'Tab' -and $response -cmatch '^UI GUI (Apps|Confirm|Output) ') { continue }

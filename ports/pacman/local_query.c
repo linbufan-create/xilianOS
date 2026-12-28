@@ -9,6 +9,7 @@
 #include "local_query.h"
 #include "transaction.h"
 #include "dbops.h"
+#include "package.h"
 
 // Walk the parents before inspecting a leaf. Neither query may follow a
 // link in the private, single-writer trees used for Linux tests.
@@ -122,6 +123,33 @@ int pm_query_owner(const char *target, pmpkg_t **owner) {
 invalid:
   fprintf(stderr, "error: cannot read ownership records\n");
   return -1;
+}
+
+// Stage matches from the checked local records. Even quiet output must
+// wait for the last record, because a damaged one may hide a match.
+alpm_list_t *pm_query_search(pmdb_t *db, alpm_list_t *terms) {
+  if (pm_search_terms(terms)) return NULL;
+  alpm_list_t *matches = NULL;
+  pm_errno = 0;
+  alpm_list_t *cache = alpm_db_get_pkgcache(db);
+  if (pm_errno) goto invalid;
+  for (alpm_list_t *it = cache; it; it = it->next) {
+    pmpkg_t *pkg = it->data;
+    struct pm_deps deps;
+    char desc[PM_DESCRIPTION_LEN];
+    if (pm_db_read_metadata(db, pkg, &deps, desc)) goto invalid;
+    if (!pm_search_match(terms, pkg->name, desc)) continue;
+    // No upstream lazy INFRQ_DESC read. The cache releases the description
+    // along with the package, including on a later allocation failure.
+    if (*desc && !(pkg->desc = strdup(desc))) goto invalid;
+    matches = alpm_list_add(matches, pkg);
+    if (!matches || alpm_list_last(matches)->data != pkg) goto invalid;
+  }
+  return matches;
+invalid:
+  alpm_list_free(matches);
+  fprintf(stderr, "error: cannot read local package database\n");
+  return NULL;
 }
 
 // Build the reverse edges once, in the local cache's package-name order.

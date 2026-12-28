@@ -300,18 +300,32 @@ static void switcher(const struct desktop *d) {
 // therefore cannot accept a launch when the next frame arrives.
 static void applications(const struct ui_launcher *p) {
   const struct ui_result *item = &p->items[p->index];
-  if (p->mode == APPS_CONFIRM) {
+  if (p->mode == APPS_FORGET || p->mode == APPS_CONFIRM) {
     panel(35,34,256,96,DARK);
     panel(32,31,256,96,HILL);
     panel(33,32,254,94,PANEL);
+    panel(48,99,84,18,RIM);
+    text(60,105,PAPER,"Esc Cancel",10);
+  }
+  if (p->mode == APPS_FORGET) {
+    butterfly(54,40,PINK,CORAL);
+    text(68,43,SNOW,"Clear recent apps?",18);
+    char total[] = {'0'+p->recent_count, 0};
+    text(47,61,PEACH,"Recent entries to clear:",24);
+    text(197,61,SNOW,total,1);
+    text(47,75,PAPER,"This includes filtered-out apps.",32);
+    text(47,86,ICE,"Favorites and files stay intact.",32);
+    panel(201,99,77,18,PINK);
+    text(207,105,DARK,"Y Clear all",11);
+    return;
+  }
+  if (p->mode == APPS_CONFIRM) {
     app_icon(46,40,3);
     text(68,43,SNOW,"Run Linux i386 program?",23);
     text(47,61,JADE,"/ram/bin/",9);
     text(101,61,JADE,item->name,UI_APP_NAME);
     text(47,75,PAPER,"Runs once. No arguments.",24);
     text(47,86,PEACH,"Only run programs you trust.",28);
-    panel(48,99,84,18,RIM);
-    text(60,105,PAPER,"Esc Cancel",10);
     panel(201,99,71,18,JADE);
     text(216,105,DARK,"F10 Run",7);
     return;
@@ -344,7 +358,8 @@ static void applications(const struct ui_launcher *p) {
   text(37,44,JADE,">",1);
   text(50,44,*p->query ? SNOW : ICE,*p->query ? p->query : "F11 Search by name",UI_APP_NAME);
   panel(202,40,86,16,RIM);
-  text(230,44,ICE,"Clear",5);
+  if (p->catalog == APPS_RECENT) text(209,44,ICE,"Clear filter",12);
+  else text(230,44,ICE,"Clear",5);
   if (!p->count) {
     if (p->catalog == APPS_RECENT) {
       text(48,82,PEACH,p->recent_count ? "No recent matches" : "No recent apps",17);
@@ -375,16 +390,22 @@ static void applications(const struct ui_launcher *p) {
     if (r->pinned) star(191,y+8,SUN);
   }
   int binary = item->app == UI_TASKS;
-  panel(202,61,86,71,RIM);
+  int history = p->catalog == APPS_RECENT;
+  if (history) {
+    panel(202,61,86,17,HILL);
+    text(206,66,PINK,"Del Clear all",13);
+    panel(202,80,86,52,RIM);
+  } else panel(202,61,86,71,RIM);
+  int top = history ? 84 : 69;
   char number[11];
   ui_number(number,p->index+1);
-  text(220,69,PINK,number,2);
-  text(240,69,ICE,"/",1);
+  text(220,top,PINK,number,2);
+  text(240,top,ICE,"/",1);
   ui_number(number,p->count);
-  text(257,69,PINK,number,2);
-  text(215,86,PAPER,binary ? "Linux i386" : "Desktop app",11);
-  text(215,99,ICE,binary ? "/ram/bin" : "Built in",8);
-  text(209,117,JADE,binary ? "Enter Review" : "Enter Open",12);
+  text(257,top,PINK,number,2);
+  text(215,history ? 96 : 86,PAPER,binary ? "Linux i386" : "Desktop app",11);
+  text(215,history ? 107 : 99,ICE,binary ? "/ram/bin" : "Built in",8);
+  text(209,history ? 119 : 117,JADE,binary ? "Enter Review" : "Enter Open",12);
 }
 
 static void program_output(const struct ui_output *o) {

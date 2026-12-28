@@ -66,6 +66,7 @@ and accepts the shell commands below.
 | Insert (HD Apps list) | `ui pin` | Pin or unpin the selected favorite |
 | Tab (HD Apps list) | `ui favorites` | Switch between all applications and favorites only |
 | Ctrl+R (HD Apps list) | `ui recent` | Switch between all applications and recently launched apps |
+| Delete, then Y (Recent) | `ui forget`, then `ui forget all` | Review and clear all recent launches. Escape cancels. |
 | Home / End (HD Apps list) | `ui first` / `ui last` | Select the first or last match |
 | Page Up / Page Down (HD Apps list) | `ui pageup` / `ui pagedown` | Move four places toward the start or end |
 | R | `ui refresh` | Re-read the current directory |
@@ -270,6 +271,26 @@ list in time order. Pinning a favorite does not move it in Recent.
 Reopening or refreshing the list drops removed or non-executable files.
 The launcher remembers exact filenames, so check the path before
 confirming a launch if you replaced a file. Restarting clears the list.
+
+### Clearing recent applications
+
+In Recent, finish editing the search and make sure at least one entry
+is visible. **Clear filter** restores the full list if a search hides
+everything. Press **Delete** or click **Del Clear all** to review the
+total number of entries, including any hidden by the search.
+
+![Clear Recent dialog with four entries in the i386 guest](display/launcher-recent-clear.png)
+
+Press **Esc** or click **Esc Cancel** to return to the same selection.
+Press **Y** or click **Y Clear all** to forget every recent launch.
+Enter, Delete and F10 cannot approve the dialog. This leaves your
+search text, favorites, saved output and RAMFS files in place. Launching
+another app starts a new history.
+
+In line mode, open Recent with `ui apps` and `ui recent`. Run `ui forget`
+and wait for `UI GUI Clear Recent [HD]`. Use `ui back` to cancel or
+`ui forget all` to confirm. The confirmation command only works in
+this dialog.
 
 ### Reviewing program output
 
@@ -611,7 +632,8 @@ python -B tests/desktop_i386.py build/XilianOS.bin
 To export the desktop previews at USB viewer size, supply the path of the
 hardware checkout. This optional step uses Python with Tk and saves
 `task-switcher.png`, `maximized-files.png`, `snapped-windows.png`,
-`applications.png`, `launcher-ranking.png`, `launcher-favorites.png`, `launcher-pinned.png`, `launcher-recent.png`, `confirm-launch.png` and
+`applications.png`, `launcher-ranking.png`, `launcher-favorites.png`, `launcher-pinned.png`,
+`launcher-recent.png`, `launcher-recent-clear.png`, `confirm-launch.png` and
 `program-output.png` in a new directory under `build/`. The test also
 feeds eight captured placement
 transitions through the USB viewer with synthetic key events. Each
@@ -635,6 +657,11 @@ the return to All after removing the last visible favorite.
 The Recent replay runs `wc` with a nonzero exit, launches `id` twice,
 attempts to load an invalid ELF and checks the list after uninstalling
 `id`. The mirror test exercises the toolbar action and header hit area.
+The clear-history replay covers cancellation, confirmation and reopening
+a favorite. The offline sync test clears Recent after launching `motd`,
+then compares its saved output pixel for pixel. It also checks the
+installed description with `-Qsq`, verifies file fingerprints with
+`-Qqkk` and runs the program again.
 The desktop regression uses `id` for its application list and confirmation.
 The [package walkthrough](pacman.md#offline-repository) uses `motd`.
 The `motd` command below produces the Applications image above. These

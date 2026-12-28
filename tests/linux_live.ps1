@@ -8,8 +8,12 @@ param(
   [string]$ElfPath = "$PSScriptRoot/../build/ABI.ELF",
   [switch]$Uart,
   [switch]$DirFd,
-  [switch]$LegacyDirFd
+  [switch]$LegacyDirFd,
+  [switch]$Fchdir,
+  [switch]$LegacyFchdir
 )
+if ($LegacyFchdir -and !$Fchdir) { throw 'Use -LegacyFchdir only with -Fchdir.' }
+if ($Fchdir -and !$Uart) { throw 'Use -Fchdir with -Uart.' }
 if ($LegacyDirFd -and !$DirFd) { throw 'Use -LegacyDirFd only with -DirFd.' }
 if ($DirFd -and !$Uart) { throw 'Use -DirFd with -Uart.' }
 $ErrorActionPreference = 'Stop'
@@ -53,11 +57,13 @@ function Test-XosTransfer([string]$File, [string]$Parameters, [string]$Expected)
   Write-Output $result
 }
 
-function Test-XosDirFd {
+function Test-XosDirectoryProbe([ValidateSet('dirfd','fchdir')][string]$Kind, [bool]$Legacy) {
+  $source = if ($Kind -ceq 'dirfd') { 'linux_at.c' } else { 'linux_chdir.c' }
+  $label = $Kind.ToUpperInvariant()
   # One fresh executable for both runtimes. A partial implementation
   # or a different error must not satisfy the legacy control.
   $id = [guid]::NewGuid().ToString('N')
-  $name = "./build/live_at_$id.elf"
+  $name = "./build/live_$($Kind)_$id.elf"
   $file = Join-Path $root $name
   $base = "/ram/at" + $id.Substring(0,8)
   $referenceCode = @"
@@ -69,17 +75,17 @@ with tempfile.TemporaryDirectory(prefix="xos-at-") as folder:
         raise SystemExit("Linux reference left files")
 "@
   try {
-    $null = & "$root/scripts/build_app.ps1" -LinuxAbi -Source "$root/tests/linux_at.c" -Output $file
+    $null = & "$root/scripts/build_app.ps1" -LinuxAbi -Source "$root/tests/$source" -Output $file
     $hash = (Get-FileHash -LiteralPath $file).Hash
     $lines = @(& wsl.exe -d Ubuntu --cd $root --exec python3 -B -c $referenceCode $name)
-    if ($LASTEXITCODE) { throw "WSL dirfd reference returned $LASTEXITCODE" }
-    Assert-XosTranscript $lines @('i386 dirfd OK')
-    if ((Get-FileHash -LiteralPath $file).Hash -cne $hash) { throw 'Dirfd probe changed' }
-    Write-Output "Linux dirfd reference OK SHA256 $hash"
+    if ($LASTEXITCODE) { throw "WSL $Kind reference returned $LASTEXITCODE" }
+    Assert-XosTranscript $lines @("i386 $Kind OK")
+    if ((Get-FileHash -LiteralPath $file).Hash -cne $hash) { throw "$Kind probe changed" }
+    Write-Output "Linux $Kind reference OK SHA256 $hash"
     # A failed exclusive mkdir never authorizes removing an existing path.
     Assert-XosTranscript @(Invoke-XosLive @("mkdir $base")) @("mkdir $base",'OK')
     try {
-      $expect = if ($LegacyDirFd) { "i386 dirfd ENOSYS`r`nExit 77" } else { "i386 dirfd OK`r`nExit 0" }
+      $expect = if ($Legacy) { "i386 $Kind ENOSYS`r`nExit 77" } else { "i386 $Kind OK`r`nExit 0" }
       Test-XosTransfer $file $base $expect
       Assert-XosTranscript @(Invoke-XosLive @("ls $base")) @("ls $base",'(empty)')
     } finally {
@@ -88,8 +94,8 @@ with tempfile.TemporaryDirectory(prefix="xos-at-") as folder:
       Assert-XosTranscript @(Invoke-XosLive @("rmdir $base","ls $base")) @(
         "rmdir $base",'OK',"ls $base",'Not found')
     }
-    if ($LegacyDirFd) { Write-Output 'XILIANOS LIVE DIRFD LEGACY ENOSYS PASS' }
-    else { Write-Output 'XILIANOS LIVE DIRFD PASS' }
+    if ($Legacy) { Write-Output "XILIANOS LIVE $label LEGACY ENOSYS PASS" }
+    else { Write-Output "XILIANOS LIVE $label PASS" }
   } finally {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
   }
@@ -168,7 +174,8 @@ try {
     Test-XosTransfer $ElfPath 'alpha "two words"' "$ok`r`nExit 37"
     Test-XosTransfer $ElfPath 'wrong' 'Exit 11'
     Test-XosLarge
-    if ($DirFd) { Test-XosDirFd }
+    if ($DirFd) { Test-XosDirectoryProbe 'dirfd' $LegacyDirFd.IsPresent }
+    if ($Fchdir) { Test-XosDirectoryProbe 'fchdir' $LegacyFchdir.IsPresent }
     Test-XosTransfer $ElfPath '' "$ok`r`nExit 37"
     Write-Output 'XILIANOS LIVE UART ELF PASS'
   }

@@ -52,6 +52,9 @@ else:
     command(add + "1/a", "installed motd 1.0-1\nExit 0")
 reason = "motd-data\nExit 0" if args.named else "Exit 1"
 command("pacman -Qdq", reason)
+command("pacman -Qs MoTD DAY", "local/motd 1.0-1\n    Print the message of the day\nExit 0")
+command("pacman --query --search --quiet welcome", "motd-data\nExit 0")
+command("pacman -Qs PAC", "local/pacman 3.5.4-1\n    None\nExit 0")
 # The same archives drive both the offline update check and explicit -U.
 # A package missing from the catalog is foreign even with local dependents.
 command("pacman -Qtq", "motd\npacman\nExit 0")
@@ -76,7 +79,10 @@ if not args.named:
     command("ls /ram/bin/news.txt", "Not found")
 if args.asdeps:
     update_app = "pacman -S --asdeps --noconfirm motd"
+command("pacman -Ssq news", "motd\nmotd-data\nExit 0")
+command("pacman -Qsq news", "Exit 1")
 command(update_app, refused)
+command("pacman -Qsq day", "motd\nExit 0")
 if args.asdeps:
     command("pacman -Qe motd", "motd 1.0-1\nExit 0")
 command("pacman -Qu", updates)
@@ -89,6 +95,7 @@ command(update_data, "error: failed to commit transaction (could not remove data
 command("cd /ram", "OK")
 command("ls /ram/db/db.lck", "Not found")
 command("ls /ram/bin/news.txt", "Not found")
+command("pacman -Qs welcome", "local/motd-data 1.10-1\n    Welcome text\nExit 0")
 command("pacman -Qdq", reason)
 command("pacman -Qu", updates)
 command("pacman -Qql motd-data", "/ram/bin/motd.txt\nExit 0")
@@ -101,6 +108,7 @@ command("linux /ram/bin/motd", "Welcome to XilianOS, Cyrene!\nExit 0")
 command(update_data, "upgraded motd-data 1.11-1\nExit 0")
 command("pacman -Qu", "motd 1.0-1 -> 1.1-1\nExit 0")
 command("pacman -Qu motd-data", "Exit 1")
+command("pacman -Qs news", "local/motd-data 1.11-1\n    Welcome text and news\nExit 0")
 command("linux /ram/bin/motd", "Welcome back to XilianOS, Cyrene!\nExit 0")
 if not args.named:
     command("pacman -Up /ram/t34aa0003/a", "/ram/t34aa0003/a\nExit 0")
@@ -140,6 +148,9 @@ command("linux /ram/bin/motd -n", "The news file was installed by motd-data 1.11
 command("ls /ram/db/local/motd-1.0-1", "Not found")
 command("ls /ram/db/local/motd-data-1.10-1", "Not found")
 command("ls /ram/db/db.lck", "Not found")
+command("pacman -Qsq day", "Exit 1")
+command("pacman -Qs news", "local/motd 1.1-1\n    Read the welcome text or news\n"
+        "local/motd-data 1.11-1\n    Welcome text and news\nExit 0")
 command("pacman -R --noconfirm motd", "removed motd 1.1-1\nExit 0")
 command("pacman -Qtq", "motd-data\npacman\nExit 0")
 command("pacman -Qdtq", reason)
@@ -147,6 +158,7 @@ command("rm /ram/repo/data.pkg.tar.gz", "OK")
 command("rm /ram/repo/app.pkg.tar.gz", "OK")
 command("rmdir /ram/repo", "OK")
 command("pacman -R --noconfirm motd-data", "removed motd-data 1.11-1\nExit 0")
+command("pacman -Qsq news", "Exit 1")
 command("pacman -Q", "pacman 3.5.4-1\nExit 0")
 for i, name in enumerate(archives):
     transfer(image(name), "ELF OK\r\nFixture removed\r\nExit 0", f" clean 34aa000{i}")
@@ -174,6 +186,7 @@ command("pacman -R --noconfirm motd-data", "removed motd-data 1.11-1\nExit 0")
 boot(kernel, tuple(cases), packets)
 if args.asdeps:
     print("XILIANOS PACMAN UPGRADE OVERRIDE PASS")
+print("XILIANOS PACMAN INSTALLED SEARCH PASS")
 print("XILIANOS PACMAN UPGRADE REASON PASS")
 if args.named:
     print("XILIANOS PACMAN NAMED UPGRADE PASS")

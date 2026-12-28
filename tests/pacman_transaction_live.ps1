@@ -517,6 +517,16 @@ function Test-XosUpgrade {
       Test-XosGuest $pm "$install $($paths[1])/a" "installed motd 1.0-1`r`nExit 0"
       $appVersion = '1.0-1'
     }
+    # A local query must still see descriptions after removing both seed
+    # archives. A held lock must survive the read-only search unchanged.
+    Test-XosShell "write $base/db/db.lck held" @('OK')
+    try {
+      Test-XosGuest $pm "-Qs -r $base MoTD DAY" "local/motd 1.0-1`r`n    Print the message of the day`r`nExit 0"
+      Test-XosGuest $pm "--query --search -qr$base welcome" "motd-data`r`nExit 0"
+      Test-XosShell "cat $base/db/db.lck" @('held')
+    } finally {
+      Test-XosShell "rm $base/db/db.lck" @('OK')
+    }
     Test-XosGuest $pm "-Qtq -r $base" "motd`r`nExit 0"
     if (!$folder) {
       Test-XosShell "mkdir $repo" @('OK')
@@ -537,7 +547,11 @@ function Test-XosUpgrade {
       Test-XosShell "ls $base/bin/news.txt" @('Not found')
     }
     if ($AsDeps) { $updateApp = "-Sr$base --asdeps --noconfirm motd" }
+    # Only the newer offline packages mention news at this point.
+    Test-XosGuest $pm "-Ssq -r $base news" "motd`r`nmotd-data`r`nExit 0"
+    Test-XosGuest $pm "-Qsq -r $base news" 'Exit 1'
     Test-XosGuest $pm $updateApp $refused
+    Test-XosGuest $pm "-Qsq -r $base day" "motd`r`nExit 0"
     if ($AsDeps) { Test-XosGuest $pm "-Qe -r $base" "motd 1.0-1`r`nExit 0" }
     Test-XosGuest $pm "-Quq -r $base" "motd`r`nmotd-data`r`nExit 0"
     Test-XosGuest $checkApp "check $token" "Payload verified`r`nExit 0"
@@ -546,6 +560,7 @@ function Test-XosUpgrade {
     Test-XosGuest $pm $updateData "upgraded motd-data 1.11-1`r`nExit 0"
     $dataVersion = '1.11-1'
     $checkData = $newData
+    Test-XosGuest $pm "-Qs -r $base news" "local/motd-data 1.11-1`r`n    Welcome text and news`r`nExit 0"
     Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.1-1`r`nExit 0"
     Test-XosShell "linux $base/bin/motd" @('Welcome back to XilianOS, Cyrene!', 'Exit 0')
     if (!$ByName) {
@@ -583,6 +598,9 @@ function Test-XosUpgrade {
     Test-XosShell "ls $base/db/local/motd-1.0-1" @('Not found')
     Test-XosShell "ls $base/db/local/motd-data-1.10-1" @('Not found')
     Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosGuest $pm "-Qs -r $base news" ("local/motd 1.1-1`r`n    Read the welcome text or news`r`n" +
+                                          "local/motd-data 1.11-1`r`n    Welcome text and news`r`nExit 0")
+    Test-XosGuest $pm "-Qsq -r $base day" 'Exit 1'
     Test-XosShell "linux $base/bin/motd -n" @('The news file was installed by motd-data 1.11-1.', 'Exit 0')
   } finally {
     if ($appVersion) {
@@ -602,6 +620,7 @@ function Test-XosUpgrade {
     }
   }
   foreach ($path in $paths) { Test-XosShell "ls $path" @('Not found') }
+  Write-Output 'XILIANOS LIVE PACMAN INSTALLED SEARCH PASS'
 }
 
 # Stage the exact production pacman ELF under an exclusive RAMFS root.
@@ -615,6 +634,7 @@ function Test-XosSelfCheck {
     $staged = $true
     Test-XosShell "linux $base/bin/pacman -Qkk -r $base" @('pacman: 2 total files, 0 altered files','Exit 0')
     Test-XosShell "linux $base/bin/pacman -Qqkk -r $base" @('Exit 0')
+    Test-XosShell "linux $base/bin/pacman -Qs -r $base PAC" @('local/pacman 3.5.4-1','    None','Exit 0')
     # Preserve size and mode. Only the new fixture's config is changed.
     Test-XosShell "write $base/pm.conf #different" @('OK')
     Test-XosShell "linux $base/bin/pacman -Qqkk -r $base" @("pacman $base/pm.conf",'Exit 1')

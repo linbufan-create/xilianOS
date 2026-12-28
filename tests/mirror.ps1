@@ -100,9 +100,17 @@ $events += @('APP FAVORITES','F9','APP PIN','APP favorites','APP FAVORITES ','Ta
              'Enter','APP RECENT','F10','APP RECENT','Q',
              'Ctrl+R','F9','Ctrl+R','Home','Insert','Ctrl+R','Escape','Q',
              'F9','APP RECENT','Q','F5','F9','APP RECENT','Q',
+             'APP FORGET','F9','APP PIN','APP FORGET','APP RECENT','APP FORGET ALL',
+             'APP FORGET','APP FORGET','Enter','F10','APP FORGET ALL ','APP forget all',
+             'Y','APP FORGET ALL','APP FORGET ALL','APP FORGET','Q',
+             'F9','Insert','Ctrl+R','Delete','Delete','Enter','Escape','Y','Q',
+             'F9','Insert','Ctrl+R','Y','Delete','F10','Y','Y','Q',
+             'F9','APP RECENT','APP FORGET','APP FORGET ALL','Q',
              'F9','Tab','APP FAVORITES','APP RECENT','Q','F9','Tab','Ctrl+R','Q')
 $keys = @($events | & pwsh -NoProfile -File "$PSScriptRoot/desktop_keys.ps1")
 if ($LASTEXITCODE -or $keys[-1] -cne 'XILIANOS DESKTOP KEYS PASS') { throw 'Desktop keys failed' }
+if ($keys -cnotcontains 'XILIANOS CLEAR RECENT BRIDGE PASS') { throw 'Clear Recent tests missing' }
+Write-Output 'XILIANOS CLEAR RECENT BRIDGE PASS'
 if ($keys -cnotcontains 'XILIANOS RECENT APPS BRIDGE PASS') { throw 'Recent apps tests missing' }
 Write-Output 'XILIANOS RECENT APPS BRIDGE PASS'
 if ($keys -cnotcontains 'XILIANOS FAVORITES VIEW BRIDGE PASS') { throw 'Favorites view tests missing' }

@@ -79,7 +79,7 @@ def save_frames(items, hardware):
     return directory
 
 
-def save_previews(switcher, files, split, apps, review, output, ranked, favorites, pinned, recent, hardware):
+def save_previews(switcher, files, split, apps, review, output, ranked, favorites, pinned, recent, clear, hardware):
     return save_frames([("Task switcher", "task-switcher.png", switcher),
                         ("Maximized Files", "maximized-files.png", files),
                         ("Snapped windows", "snapped-windows.png", split),
@@ -89,7 +89,8 @@ def save_previews(switcher, files, split, apps, review, output, ranked, favorite
                         ("Launcher ranking", "launcher-ranking.png", ranked),
                         ("Launcher favorites", "launcher-favorites.png", favorites),
                         ("Favorites view", "launcher-pinned.png", pinned),
-                        ("Recent apps", "launcher-recent.png", recent)], hardware)
+                        ("Recent apps", "launcher-recent.png", recent),
+                        ("Clear recent", "launcher-recent-clear.png", clear)], hardware)
 
 
 def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus):
@@ -267,6 +268,47 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
             raise AssertionError("Missing All/Favorites click direction")
         if not all(recent_clicks):
             raise AssertionError("Missing Recent toolbar or return button")
+
+        # Use the real Recent list and modal planes in both directions.
+        # A key repeat or double-click must not accept a dialog, start a
+        # search after clearing, or select the row behind Cancel.
+        clear_actions = {
+            "ui forget": ("Delete", "APP FORGET", 242, 66),
+            "ui back": ("Escape", "Escape", 89, 106),
+            "ui forget all": ("y", "APP FORGET ALL", 236, 106),
+        }
+        checked = []
+        for index, (line, status) in enumerate(cases):
+            if line not in clear_actions:
+                continue
+            before = cases[index-1][1] == "UI GUI Clear Recent [HD]"
+            if before == (status == "UI GUI Clear Recent [HD]"):
+                continue
+            symbol, token, x, y = clear_actions[line]
+            for mouse in (False, True):
+                draw(index)
+                unit = viewer.picture.width() // 320
+                event = SimpleNamespace(keysym=symbol, x=x*unit, y=y*unit, state=0)
+                output = StringIO()
+                with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
+                    if mouse:
+                        viewer.click(event)
+                    else:
+                        viewer.key(event)
+                    if not viewer.busy:
+                        raise AssertionError((index, line, mouse))
+                    draw(index+1)
+                    if mouse:
+                        viewer.double_click(event)
+                    else:
+                        viewer.key(event)
+                        viewer.key_release(event)
+                if output.getvalue() != token+"\n" or viewer.busy or viewer.filter_text is not None:
+                    raise AssertionError((index, line, mouse, output.getvalue()))
+            checked.append(line)
+        if checked != ["ui forget", "ui back", "ui forget", "ui forget all"]:
+            raise AssertionError(checked)
+        print("XILIANOS I386 CLEAR RECENT REPLAY PASS")
 
         # Press over the window body, then release Alt before the button.
         # A delayed second press must neither select a row nor undo the drop.
@@ -716,6 +758,11 @@ def test(kernel, hardware=None):
     gui("ui apps", "Apps 1/7")
     gui("ui recent", "Apps 4/4 Recent")
     recent = gui("ui first", "Apps 1/4 Recent")
+    stationary += [gui("ui forget all", "Apps 1/4 Recent")]
+    clear = gui("ui forget", "Clear Recent")
+    stationary += [gui(s, "Clear Recent") for s in
+                   ("ui open", "ui launch", "ui forget", "ui pick 2", "ui pin", "ui forget all x")]
+    restored_history = gui("ui back", "Apps 1/4 Recent")
     gui("ui open", "Confirm wc")
     after_review = gui("ui back", "Apps 1/4 Recent")
     gui("ui next", "Apps 2/4 Recent")
@@ -739,6 +786,20 @@ def test(kernel, hardware=None):
     gui("ui find id", "Apps 0/0 Recent")
     stationary += [gui("ui open", "Apps 0/0 Recent")]
     gui("ui recent", "Apps 0/0")
+    gui("ui recent", "Apps 0/0 Recent")
+    stationary += [gui("ui forget", "Apps 0/0 Recent")]
+    gui("ui find wc", "Apps 1/1 Recent")
+    gui("ui pin", "Apps 1/1 Recent")
+    gui("ui forget", "Clear Recent")
+    empty_history = gui("ui forget all", "Apps 0/0 Recent")
+    stationary += [gui("ui forget all", "Apps 0/0 Recent")]
+    gui("ui find", "Apps 0/0 Recent")
+    gui("ui favorites", "Apps 1/1 Pinned")
+    gui("ui open", "Confirm wc")
+    launch("wc", "Usage: wc [-l|-w|-c] FILE\r\nExit 2")
+    gui("ui back", "Home Files")
+    gui("ui apps", "Apps 1/6")
+    gui("ui recent", "Apps 1/1 Recent")
     step("ui exit", "UI Shell")
     boot(kernel, tuple(cases), video=video)
 
@@ -828,6 +889,10 @@ def test(kernel, hardware=None):
             or row_label(recent, 3) != row_label(apps, 0)
             or row_label(repeated, 0) != row_label(apps, 3)):
         raise AssertionError("Wrong MRU order after duplicate launch or rejected ELF")
+    if (frames[recent][0] != frames[restored_history][0]
+            or len({frames[i][0] for i in (recent, clear, empty_history)}) != 3):
+        raise AssertionError("Clear Recent lost a selection or failed to show the dialog")
+    print("XILIANOS I386 CLEAR RECENT PASS")
     print("XILIANOS I386 RECENT APPS PASS")
 
     def half(i, x):
@@ -904,7 +969,7 @@ def test(kernel, hardware=None):
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], frames[ranked][0],
-                      pinned, only, frames[recent][0], hardware)
+                      pinned, only, frames[recent][0], frames[clear][0], hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 

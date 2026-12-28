@@ -70,7 +70,7 @@ def prepare(src: Path, out: Path) -> list[Path]:
 if(level == PM_LOG_ERROR && (!config->op || config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE ||
         config->op == PM_OP_UPGRADE || config->op == PM_OP_DATABASE)) stream = stderr;
 if(config->op == PM_OP_QUERY && level == PM_LOG_ERROR &&
-        (config->op_q_isfile || config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
+        (config->op_q_search || config->op_q_isfile || config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
          config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade ||
          config->op_q_deps || config->op_q_explicit)) stream = stderr;""",
            (1079, 1121))
@@ -120,6 +120,13 @@ if(pm_query_owner(filename, &info)) {
     continue;
 }
 if(info) {""", 206, "} else {", 229, "ret = 1;", 231, (234, 237),
+           # Upstream query_search formatting and cache lifetime. The bounded
+           # matcher always returns private nodes, even for an unfiltered list.
+           (239, 242), 244, "searchlist = pm_query_search(db_local, targets);",
+           (254, 258), (260, 266), 277, (292, 293),
+           'const char *desc = alpm_pkg_get_desc(pkg);',
+           'printf("%s", desc ? desc : _("None"));',
+           (295, 297), 301, (303, 304),
            # Preserve the upstream foreign-name lookup and query filters.
            # Reverse edges and newer candidates are borrowed from a checked
            # snapshot, including when named targets repeat.
@@ -173,7 +180,7 @@ if(pm_query_info(pkg, &deps, &requiredby)) return(0);""",
     printf("%s %s -> %s\n", alpm_pkg_get_name(pkg), alpm_pkg_get_version(pkg),
            alpm_pkg_get_version(pm_query_update(pkg)));
 } else""",
-           (484, 499), (552, 556), (523, 524),
+           (484, 506), (552, 556), (523, 524),
            # A failed cache load must not turn into "package not found" for
            # each requested name. An empty cache without an error is valid.
            r"""if(!config->op_q_isfile && (config->op_q_info || config->op_q_check == 2 ||
@@ -302,6 +309,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     printf("  -Rs, --remove --recursive    remove unneeded dependencies too (-Rsp to preview)\n");
     printf("  --asdeps or --asexplicit    set the install reason for all -S or -U additions\n");
     printf("  -Q --query    local database or archive    -T --deptest\n"
+           "  -Qs [TERM ...]    --query --search installed names and descriptions\n"
            "  -q --quiet    -l --list    -k --check    -b --dbpath PATH\n"
            "  -r --root ROOT    -h --help    -V --version\n");
 }''',
@@ -329,7 +337,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
            # 3.5.4 has one level. A second -k enables the local fingerprints.
            "case 'k': if(config->op_q_check < 3) ++config->op_q_check; break;",
-           (543, 545), "case XOS_OPT_FILE:", (546, 547), (549, 554),
+           (543, 545), "case XOS_OPT_FILE:", (546, 547), "case XOS_OPT_SEARCH:", (548, 554),
            # Share print options across -R/-U/-S. Keep --needed sync-only.
            (556, 559), "case XOS_OPT_PRINT:", (570, 572),
            "if(config->print_format || !pm_valid_print_format(optarg)) return(1);",
@@ -356,7 +364,11 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "if(alpm_list_count(pm_targets) != count + 1) { free(target); return(1); }",
            (790, 792),
            r"""if(config->op == PM_OP_QUERY &&
-        ((config->op_q_isfile && (config->op_q_owns || config->op_q_check ||
+        ((config->op_q_search && (config->op_q_isfile || config->op_q_info ||
+           config->op_q_owns || config->op_q_check || config->op_q_list ||
+           config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired ||
+           config->op_q_explicit || config->op_q_deps)) ||
+         (config->op_q_isfile && (config->op_q_owns || config->op_q_check ||
             config->op_q_upgrade || config->op_q_foreign || config->op_q_unrequired ||
             config->op_q_explicit || config->op_q_deps)) ||
          (config->op_q_upgrade && config->op_q_foreign) ||

@@ -246,7 +246,8 @@ static int check_dependencies(alpm_list_t *add) {
     pmpkg_t *installed = it->data;
     struct pm_deps current;
     if (installed == previous.pkg) {
-      if (pm_db_read_deps(db, installed, &previous.payload.deps)) return fail(PM_ERR_DB_OPEN);
+      if (pm_db_read_metadata(db, installed, &previous.payload.deps, previous.payload.description))
+        return fail(PM_ERR_DB_OPEN);
       continue;
     }
     if (pm_db_read_deps(db, installed, &current)) return fail(PM_ERR_DB_OPEN);
@@ -338,7 +339,8 @@ static int prepare_removals(alpm_list_t *list) {
     if (!set) return fail(PM_ERR_MEMORY);
     set->pkg = list->data;
     if (prepare_files(set, 1)) return -1;
-    if (pm_db_read_deps(db, set->pkg, &set->payload.deps)) return fail(PM_ERR_DB_OPEN);
+    if (pm_db_read_metadata(db, set->pkg, &set->payload.deps, set->payload.description))
+      return fail(PM_ERR_DB_OPEN);
     if (pm_db_verify(db, set->pkg, &set->payload)) return fail(PM_ERR_DB_REMOVE);
     sets[i] = set;
   }

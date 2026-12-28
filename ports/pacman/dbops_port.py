@@ -49,6 +49,9 @@ if(!pkgpath) return(-1);"""),
             # Keep 3.5.4's section delimiters and serialization. The bounded
             # archive stores dependency strings directly, in input order.
             unit += [upstream(830, 833),  # Only dependencies have a REASON field.
+                     # Serialize the same immutable bytes during install and rollback.
+                     upstream(780, 783).replace("if(info->desc)", "if(a->description[0])")
+                                       .replace("info->desc", "a->description"),
                      port("const struct pm_deps *deps = &a->deps;"),
                      upstream(834, 835).replace("info->depends", "deps->count"),
                      port("for(unsigned i = 0; i < deps->count; ++i) {"),
