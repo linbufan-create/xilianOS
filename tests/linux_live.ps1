@@ -12,8 +12,16 @@ param(
   [switch]$Fchdir,
   [switch]$LegacyFchdir,
   [switch]$Access,
-  [switch]$LegacyAccess
+  [switch]$LegacyAccess,
+  [switch]$Umask,
+  [switch]$LegacyUmask,
+  [switch]$Chmod,
+  [switch]$LegacyChmod
 )
+if ($LegacyChmod -and !$Chmod) { throw 'Use -LegacyChmod only with -Chmod.' }
+if ($Chmod -and !$Uart) { throw 'Use -Chmod with -Uart.' }
+if ($LegacyUmask -and !$Umask) { throw 'Use -LegacyUmask only with -Umask.' }
+if ($Umask -and !$Uart) { throw 'Use -Umask with -Uart.' }
 if ($LegacyAccess -and !$Access) { throw 'Use -LegacyAccess only with -Access.' }
 if ($Access -and !$Uart) { throw 'Use -Access with -Uart.' }
 if ($LegacyFchdir -and !$Fchdir) { throw 'Use -LegacyFchdir only with -Fchdir.' }
@@ -61,11 +69,13 @@ function Test-XosTransfer([string]$File, [string]$Parameters, [string]$Expected)
   Write-Output $result
 }
 
-function Test-XosDirectoryProbe([ValidateSet('dirfd','fchdir','access')][string]$Kind, [bool]$Legacy) {
+function Test-XosDirectoryProbe([ValidateSet('dirfd','fchdir','access','umask','chmod')][string]$Kind, [bool]$Legacy) {
   $source = switch ($Kind) {
     'dirfd'  { 'linux_at.c' }
     'fchdir' { 'linux_chdir.c' }
     'access' { 'linux_access.c' }
+    'umask'  { 'linux_umask.c' }
+    'chmod'  { 'linux_chmod.c' }
   }
   $label = $Kind.ToUpperInvariant()
   # One fresh executable for both runtimes. A partial implementation
@@ -78,7 +88,8 @@ function Test-XosDirectoryProbe([ValidateSet('dirfd','fchdir','access')][string]
 from pathlib import Path
 import subprocess, sys, tempfile
 with tempfile.TemporaryDirectory(prefix="xos-at-") as folder:
-    subprocess.run([sys.argv[1], folder], check=True, timeout=10)
+    # Match the XilianOS Linux launch mask regardless of the host shell.
+    subprocess.run([sys.argv[1], folder], check=True, timeout=10, umask=0o022)
     if list(Path(folder).iterdir()):
         raise SystemExit("Linux reference left files")
 "@
@@ -185,6 +196,8 @@ try {
     if ($DirFd) { Test-XosDirectoryProbe 'dirfd' $LegacyDirFd.IsPresent }
     if ($Fchdir) { Test-XosDirectoryProbe 'fchdir' $LegacyFchdir.IsPresent }
     if ($Access) { Test-XosDirectoryProbe 'access' $LegacyAccess.IsPresent }
+    if ($Umask) { Test-XosDirectoryProbe 'umask' $LegacyUmask.IsPresent }
+    if ($Chmod) { Test-XosDirectoryProbe 'chmod' $LegacyChmod.IsPresent }
     Test-XosTransfer $ElfPath '' "$ok`r`nExit 37"
     Write-Output 'XILIANOS LIVE UART ELF PASS'
   }

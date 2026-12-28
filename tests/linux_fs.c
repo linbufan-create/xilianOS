@@ -134,6 +134,80 @@ static void directory_changes(void) {
   assert(!strcmp(cwd, "/dev"));
 }
 
+static void creation_masks(void) {
+  unsigned char st[96];
+  linux_fd_begin();
+  const unsigned create = XOS_O_CREAT | XOS_O_RDWR;
+  unsigned old = 0022;
+  // Every permission bit must be independently maskable, including
+  // group/other write. High bits are neither stored nor returned.
+  for (unsigned mask = 0; mask <= 0777; ++mask) {
+    assert(linux_umask(mask | ~0777u) == (int)old);
+    old = mask;
+    int fd = linux_open("/ram/masked", create, 07777);
+    assert(fd == 3 && !linux_stat(NULL, fd, st, 1));
+    assert(word(st+16) == (0100000 | (0777 ^ mask)));
+    assert(!linux_close(fd) && !ram_unlink("/masked"));
+    assert(!linux_mkdir("/ram/masked", 07777));
+    assert(linux_mkdir("/ram/masked", 0) == -17);
+    assert(!linux_stat("/ram/masked", 0, st, 1));
+    assert(word(st+16) == (0040000 | (0777 ^ mask)));
+    assert(!fs_remove("/ram/masked", 1));
+  }
+
+  // The native path must ignore a guest's mask. Reopening a file with
+  // O_CREAT or truncating it still preserves the original permissions.
+  assert(linux_mkdir("/sd/masked", 0777) == -30);
+  assert(linux_mkdir("/dev/masked", 0777) == -30);
+  assert(!fs_mkdir("/ram/native"));
+  assert(!linux_stat("/ram/native", 0, st, 1) && word(st+16) == 0040755);
+  int raw = fs_open("/ram/native/item", create);
+  assert(raw >= 3 && !fs_close(raw));
+  int fd = linux_open("/ram/native/item", create | XOS_O_TRUNC, 0);
+  assert(fd == 3 && !linux_stat(NULL, fd, st, 1) && word(st+16) == 0100644);
+  assert(!linux_close(fd) && !ram_unlink("/native/item"));
+  assert(!fs_remove("/ram/native", 1));
+  linux_fd_begin();
+  assert(linux_umask(0022) == 0022);
+}
+
+static void change_modes(void) {
+  unsigned char st[96];
+  const char *item = "/ram/modes/item";
+  linux_fd_begin();
+  assert(linux_chmod(NULL, 0, 0777) == -1 && linux_chmod(NULL, 3, 0777) == -9);
+  assert(linux_chmod("/", 0, 0777) == -30 && linux_chmod("/sd/large", 0, 0) == -30);
+  assert(linux_chmod("/sd/missing", 0, 0) == -2 && linux_chmod("/dev", 0, 0) == -1);
+  assert(linux_chmod("/ram", 0, 0) == -1 && linux_chmod("/ram/no", 0, 0) == -2);
+  int root = linux_open("/ram", XOS_O_DIRECTORY, 0);
+  assert(root == 3 && linux_chmod(NULL, root, 0700) == -1 && !linux_close(root));
+  assert(!fs_mkdir("/ram/modes"));
+  int dir = linux_open("/ram/modes", XOS_O_DIRECTORY, 0);
+  int fd = linux_open(item, XOS_O_CREAT | XOS_O_RDWR, 0644);
+  assert(dir == 3 && fd == 4 && linux_dup(fd, 1, 0, 63) == 1);
+  assert(!linux_close(fd) && linux_chmod(NULL, fd, 0) == -9);
+  assert(linux_umask(0777) == 0022);
+  assert(!linux_chmod("/ram/modes/", 0, 0700));
+  assert(!linux_stat(NULL, dir, st, 1) && word(st+16) == 0040700);
+  assert(!linux_chmod(NULL, dir, 07777));
+  assert(!linux_stat("/ram/modes", 0, st, 1) && word(st+16) == 0040777);
+  assert(!linux_close(dir));
+  assert(!linux_chmod(NULL, 1, 0106755) && ram_executable(item) && !ram_installed(item));
+  assert(!linux_stat(item, 0, st, 1) && word(st+16) == 0100755);
+  assert(!linux_chmod(item, 0, 0600) && !ram_executable(item));
+  assert(linux_access(NULL, 1, 1) == -13);
+  assert(!ram_unlink("/modes/item") && linux_chmod(item, 0, 0) == -2);
+  int next = linux_open(item, XOS_O_CREAT | XOS_O_RDWR, 0777);
+  assert(next == 3 && !linux_chmod(NULL, 1, 0711));
+  assert(!linux_stat(NULL, 1, st, 1) && word(st+16) == 0100711 && !word(st+20));
+  assert(!linux_stat(item, 0, st, 1) && word(st+16) == 0100000 && word(st+20) == 1);
+  ram_mark_installed(fs_file(linux_resolve(next)));
+  assert(linux_chmod(NULL, next, 0) == -1 && linux_chmod(item, 0, 0700) == -1);
+  assert(ram_installed(item) && !linux_stat(item, 0, st, 1) && word(st+16) == 0100755);
+  assert(!linux_close(1) && !linux_close(next) && !ram_unlink("/modes/item"));
+  assert(!fs_remove("/ram/modes", 1));
+}
+
 static void access_checks(void) {
   unsigned char st[96];
   linux_fd_begin();
@@ -169,6 +243,7 @@ static void access_checks(void) {
   assert(!linux_access("/dev/fb0", 0, 6) && linux_access("/dev/fb0", 0, 1) == -13);
   int output = linux_open("/dev/console", XOS_O_WRONLY, 0);
   assert(output == 3 && linux_access(NULL, output, 6) == -13);
+  assert(linux_chmod("/dev/console", 0, 0) == -1 && linux_chmod(NULL, output, 0) == -1);
   assert(!linux_access(NULL, output, 2) && !linux_close(output));
 }
 
@@ -194,6 +269,8 @@ int main(void) {
   assert(linux_dup(a, 0, 0, 41) == -24);
   assert(linux_open("/ram/b", 66, 0600) == -24);
   assert(!linux_access("/ram/a", 0, 6) && !linux_access(NULL, 12, 6));
+  assert(!linux_chmod("/ram/a", 0, 0500) && linux_access(NULL, 12, 2) == -13);
+  assert(!linux_chmod(NULL, 12, 0644) && !linux_access("/ram/a", 0, 6));
   struct xos_stat st;
   assert(fs_stat("/ram/b", &st) == -2);
   for (unsigned i = 3; i < 32; ++i) assert(!linux_close(i));
@@ -241,7 +318,11 @@ int main(void) {
   rename_open_files();
   directory_bases();
   directory_changes();
+  creation_masks();
+  change_modes();
   access_checks();
+  puts("XILIANOS LINUX CHMOD HOST PASS");
+  puts("XILIANOS LINUX UMASK HOST PASS");
   puts("XILIANOS LINUX ACCESS HOST PASS");
   puts("XILIANOS LINUX FCHDIR HOST PASS");
   puts("XILIANOS LINUX FD AND DIRECTORY HOST PASS");

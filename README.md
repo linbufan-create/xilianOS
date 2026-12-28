@@ -58,6 +58,11 @@ To install four Linux programs in one transaction, build the
 before creating files. `pacman -R --noconfirm xostools` checks all four
 installed files before removing any of them.
 
+Build the [numeric chmod package](docs/pacman.md#changing-file-modes)
+with `python -B scripts/pacman_demo.py --chmod`. After installing it,
+run `linux /ram/bin/chmod 600 /ram/example` on your own RAMFS file.
+`pacman -Qkk` detects permission changes to tracked files.
+
 The [dependency example](docs/pacman.md#checking-local-dependencies) pairs a
 Linux i386 `motd` program with its welcome text. Use `pacman -T motd-data>=1.9`
 at the XilianOS prompt to check the installed version. Each package can
@@ -131,8 +136,10 @@ put one archive per name in `/ram/repo`. Use `pacman -Sup` to check the
 plan, then `pacman -Su --noconfirm` to apply it. For example, `motd`
 and the exact `motd-data` version it requires can change in one transaction.
 The client checks the resulting dependencies and preserves installation
-reasons. Install any entirely new dependencies separately. There is no
-network refresh.
+reasons. It also installs [new dependencies](docs/pacman.md#new-dependencies-during-upgrades)
+required by these updates, including dependencies of dependencies.
+`-Sup` shows the full plan. `-Qu` only lists newer installed names.
+No network refresh is involved.
 
 To [upgrade by name](docs/pacman.md#upgrading-by-name), put the new versions
 in the offline repository. Run `pacman -S --needed --noconfirm motd-data`
@@ -187,6 +194,10 @@ Maximized Files shows eight rows with sizes and previews two pages side by side.
 To [read and take notes side by side](docs/desktop.md#working-side-by-side),
 press F7 in Files, then F2 and F8 in Notes. Click either half to focus it.
 Only one app accepts input at a time. The other shows its last view.
+
+In the HD USB viewer, press **Alt+F2** and start typing an application
+name. Press **Enter** when Apps appears to filter the list. **Esc** drops
+the draft. You still need to review a program and press **F10** to run it.
 
 Press F9 to open the [application launcher](docs/desktop.md#finding-and-launching-applications).
 F11 filters built-in apps and executables in `/ram/bin`. Exact names
@@ -633,7 +644,9 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | 3, 4, 5, 6 | read, write, open, close | Restore standard streams on launch and allocate the lowest free descriptor |
 | 19, 140 | lseek, _llseek | SET, CUR and END for regular files. _llseek writes an eight-byte result. Positions remain limited to 0 through INT32_MAX |
 | 38 | rename | Move or atomically replace regular files within /ram. The source keeps its inode. Directory moves are unsupported |
-| 295, 296 | openat, mkdirat | Open or create relative to a directory descriptor. New RAMFS directories use mode 0755 |
+| 15, 94, 306 | chmod, fchmod, fchmodat | Change permission bits on RAMFS files and directories by path or descriptor |
+| 39, 60 | mkdir, umask | Create a RAMFS directory or exchange the current launch's creation mask |
+| 295, 296 | openat, mkdirat | Open or create relative to a directory descriptor. New RAMFS objects honor the mask |
 | 300 | fstatat64 | 96-byte status records, AT_SYMLINK_NOFOLLOW and AT_EMPTY_PATH with an empty string |
 | 301, 302 | unlinkat, renameat | Use AT_REMOVEDIR for directory removal. Rename resolves source and destination independently within /ram |
 | 106, 107, 108 | stat, lstat, fstat | 64-byte i386 records. With no symbolic links, lstat matches stat |
@@ -657,6 +670,21 @@ Cookies may change when the directory changes. Device and user IDs are
 synthetic, timestamps are zero and FAT inode numbers are path hashes.
 Aliases may differ and collisions are possible. Modes are descriptive,
 without multi-user permission enforcement.
+
+Each Linux program starts with a file creation mask of `0022`.
+[`umask`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807)
+returns the old mask and keeps the low nine bits of the new one.
+For example, the [i386 probe](tests/linux_umask.c) checks that a request
+for `0666` initially creates a `0644` file. With `0027`, a request for
+`0777` creates a `0750` directory. Reopening an existing object leaves
+its permissions unchanged. These bits are metadata for the single-user VFS.
+
+[Mode changes](tests/linux_chmod.c) set the low nine permission bits
+independently of `umask`. `fchmod` follows the open object even after
+unlink and recreation of its name. Raw `fchmodat` takes three arguments.
+The SD volume stays read-only. The RAMFS mount root, devices, standard
+streams and files marked as installed by XPM reject changes. Setting an
+execute bit does not register a file with XPM.
 
 [Access checks](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L439-L520)
 use the same owner bits as `stat`. Raw `faccessat` takes three arguments.
@@ -688,18 +716,23 @@ pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chdir.
 python -B tests/linux_chdir.py build/XilianOS.bin build/FCHDIR.ELF
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_access.c -Output build/ACCESS.ELF
 python -B tests/linux_access.py build/XilianOS.bin build/ACCESS.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_umask.c -Output build/UMASK.ELF
+python -B tests/linux_umask.py build/XilianOS.bin build/UMASK.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chmod.c -Output build/CHMOD.ELF
+python -B tests/linux_chmod.py build/XilianOS.bin build/CHMOD.ELF
 ```
 
 For a live comparison on an idle board with the corresponding kernel
 and `ABI.ELF`, run the following from the repository root. It checks the
-same three freshly built probes on WSL Ubuntu and in private RAMFS directories.
+same five freshly built probes on WSL Ubuntu and in private RAMFS directories.
 For an older kernel, `-LegacyDirFd` requires `ENOSYS` on all five directory-relative
-calls. `-LegacyFchdir` requires `ENOSYS` on `fchdir` and `-LegacyAccess`
-requires `ENOSYS` on all three access calls. Each switch applies
+calls. `-LegacyFchdir`, `-LegacyAccess` and `-LegacyUmask` require `ENOSYS`
+on `fchdir`, all three access calls and `umask` respectively. `-LegacyChmod`
+checks for `ENOSYS` on all three mode changes. Each switch applies
 only to its matching probe. These controls verify the older kernel's refusal.
 
 ```powershell
-pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access -Umask -Chmod
 ```
 
 The [rename probe](tests/linux_rename.c) uses raw i386 system calls to

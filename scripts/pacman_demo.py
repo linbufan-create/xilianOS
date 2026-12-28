@@ -99,8 +99,9 @@ def build_package(work, name, stem, description, files, *, version="1.0-1", deps
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--upgrade", action="store_true", help="build two motd releases and a conflict")
+    group.add_argument("--upgrade", action="store_true", help="build motd upgrades, a split data package and a conflict")
     group.add_argument("--motd", action="store_true", help="build motd plus its data dependency")
+    group.add_argument("--chmod", action="store_true", help="package the numeric Linux chmod utility")
     group.add_argument("--tools", action="store_true", help="bundle echo, id, uname and wc")
     group.add_argument("--archive", type=Path, help="wrap a local .pkg.tar or .pkg.tar.gz for put")
     args = parser.parse_args()
@@ -125,6 +126,16 @@ def main():
             build_package(work, "motd", "pm_app_next", "Read the welcome text or news",
                           {"bin/motd": (work / "motd_next.elf").read_bytes()},
                           version="1.1-1", deps=("motd-data=1.11-1",))
+            # The next release splits news out of motd-data. Upgrading
+            # the old pair now pulls a third package into the transaction.
+            build_package(work, "motd-news", "pm_split_news", "Separate news file",
+                          {"bin/news.txt": b"News supplied by motd-news 1.0-1.\n"}, mode=0o644)
+            build_package(work, "motd-data", "pm_split_data", "Welcome text with separate news",
+                          {"bin/motd.txt": b"Welcome back to XilianOS, Cyrene!\n"},
+                          version="1.12-1", mode=0o644, deps=("motd-news=1.0-1",))
+            build_package(work, "motd", "pm_split_app", "Read messages from the split packages",
+                          {"bin/motd": (work / "motd_next.elf").read_bytes()},
+                          version="1.2-1", deps=("motd-data=1.12-1",))
             build_package(work, "motd-data", "pm_data_conflict", "No news file",
                           {"bin/motd.txt": b"This package cannot satisfy the pinned dependency.\n"},
                           version="2.0-1", mode=0o644)
@@ -142,7 +153,11 @@ def main():
         return
     # Deliberately put the multi-file archive in a different order from
     # libalpm's file list so the test exercises non-monotonic payload offsets.
-    if args.tools:
+    if args.chmod:
+        name, stem = "chmod", "pm_chmod"
+        description = "Change RAMFS permissions with an octal mode"
+        programs = ("chmod",)
+    elif args.tools:
         name, stem = "xostools", "pm_tools"
         description = "Small Linux i386 command line utilities"
         programs = ("wc", "id", "uname", "echo")
@@ -153,7 +168,9 @@ def main():
     files = {}
     for item in programs:
         filename = item if args.tools else name
-        payload = work / (filename + ".elf")
+        # Keep the program distinct from the CHMOD.ELF syscall probe
+        # even on a case-insensitive host filesystem.
+        payload = work / ("chmod_tool.elf" if args.chmod else filename + ".elf")
         guest(ROOT / "apps/tools" / (item + ".c"), payload)
         files["bin/" + filename] = payload.read_bytes()
     build_package(work, name, stem, description, files)

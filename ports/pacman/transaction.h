@@ -9,6 +9,7 @@ int pm_repo_scan(alpm_list_t **packages);
 int pm_repo_open_view(alpm_list_t **dbs);
 int pm_repo_begin_upgrade(pmtrans_t *trans, alpm_list_t **dbs);
 int pm_repo_upgrading(const pmtrans_t *trans);
+alpm_list_t *pm_upgrade_cache(void);
 void pm_repo_release_targets(pmtrans_t *trans);
 int pm_search_terms(alpm_list_t *terms);
 int pm_search_match(alpm_list_t *terms, const char *name, const char *description);

@@ -5,7 +5,11 @@
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
       [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
       [switch]$ByName, [switch]$Multi, [switch]$GroupRemove, [switch]$AsDeps, [switch]$SysUpgrade,
-      [switch]$Database, [switch]$LegacyRename, [switch]$Recursive)
+      [switch]$Database, [switch]$LegacyRename, [switch]$Recursive, [switch]$AutoDeps)
+if ($AutoDeps -and ($ByName -or $SysUpgrade -or $Upgrade -or $AsDeps)) {
+  throw 'Use -AutoDeps on its own.'
+}
+if ($AutoDeps) { $Upgrade = $true }
 if ($Recursive -and !$GroupRemove) { throw 'Use -Recursive with -Sync -Multi -GroupRemove.' }
 if ($LegacyRename -and !$Database) { throw 'Use -LegacyRename with -Database.' }
 if ($Database -and ($Tools -or $Dependencies -or $Upgrade -or $Sync -or $SelfCheck)) {
@@ -472,6 +476,91 @@ function Test-XosMultiSync {
   foreach ($id in $ids) { Test-XosShell "ls /ram/t$id" @('Not found') }
 }
 
+# Install the original pair. A later update to motd-data now requires
+# motd-news, an archive that was not installed or explicitly requested.
+function Test-XosAutoDeps {
+  $ids = @($token)
+  for ($i = 1; $i -lt $fixtures.Count; ++$i) {
+    $ids += [guid]::NewGuid().ToString('N').Substring(0,8)
+  }
+  $repo = "$base/repo"
+  $names = @('base.pkg.tar', 'old.pkg.tar.gz', 'app.pkg.tar.gz', 'data.pkg.tar.gz', 'news.pkg.tar.gz')
+  $ready = $copied = $first = 0
+  $folder = $installed = $updated = $false
+  $refused = "error: motd-data requires motd-news=1.0-1`r`n" +
+             "error: failed to prepare transaction (could not satisfy dependencies)`r`nExit 1"
+  $commit = "-Su --noconfirm -r $base"
+  try {
+    foreach ($fixture in $fixtures) {
+      Test-XosGuest $fixture "init $($ids[$ready])" "Archive ready`r`nExit 0"
+      ++$ready
+    }
+    Test-XosShell "mkdir $repo" @('OK')
+    $folder = $true
+    while ($copied -lt $names.Count) {
+      Test-XosShell "cp /ram/t$($ids[$copied])/a $repo/$($names[$copied])" @('OK')
+      ++$copied
+      if ($copied -eq 2) {
+        Test-XosGuest $pm "-S --noconfirm -r $base motd" "installed motd-data 1.10-1`r`ninstalled motd 1.0-1`r`nExit 0"
+        $installed = $true
+        while ($first -lt $copied) {
+          Test-XosShell "rm $repo/$($names[$first])" @('OK')
+          ++$first
+        }
+      } elseif ($copied -eq 4) {
+        Test-XosGuest $pm "-Sup -r $base" $refused
+        Test-XosGuest $pm $commit $refused
+        Test-XosShell "ls $base/db/db.lck" @('Not found')
+        Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
+        Test-XosShell "linux $base/bin/motd -n" @('Usage: motd', 'Exit 2')
+      }
+    }
+    Test-XosGuest $pm "-Qu -r $base" "motd 1.0-1 -> 1.2-1`r`nmotd-data 1.10-1 -> 1.12-1`r`nExit 0"
+    Test-XosShell "write $base/db/db.lck held" @('OK')
+    try {
+      Test-XosGuest $pm "-Supr$base --print-format=%n-%v" (
+        "motd-news-1.0-1`r`nmotd-data-1.12-1`r`nmotd-1.2-1`r`nExit 0")
+      Test-XosShell "cat $base/db/db.lck" @('held')
+    } finally {
+      Test-XosShell "rm $base/db/db.lck" @('OK')
+    }
+    Test-XosShell "ls $base/bin/news.txt" @('Not found')
+    Test-XosGuest $pm $commit "installed motd-news 1.0-1`r`nupgraded motd-data 1.12-1`r`nupgraded motd 1.2-1`r`nExit 0"
+    $updated = $true
+    Test-XosGuest $pm "-Qd -r $base" "motd-data 1.12-1`r`nmotd-news 1.0-1`r`nExit 0"
+    Test-XosGuest $pm "-Qdt -r $base" 'Exit 1'
+    Test-XosGuest $pm "-Qe -r $base" "motd 1.2-1`r`nExit 0"
+    Test-XosGuest $pm "-Qo -r $base $base/bin/news.txt" (
+      "$base/bin/news.txt is owned by motd-news 1.0-1`r`nExit 0")
+    Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
+    Test-XosGuest $pm "-Sup -r $base" 'Exit 0'
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    foreach ($verify in $splitChecks) {
+      Test-XosGuest $verify "check $token" "Payload verified`r`nExit 0"
+    }
+    Test-XosShell "linux $base/bin/motd -n" @('News supplied by motd-news 1.0-1.', 'Exit 0')
+  } finally {
+    if ($installed) {
+      $removed = if ($updated) {
+        "removed motd 1.2-1`r`nremoved motd-data 1.12-1`r`nremoved motd-news 1.0-1`r`nExit 0"
+      } else {
+        "removed motd 1.0-1`r`nremoved motd-data 1.10-1`r`nExit 0"
+      }
+      Test-XosGuest $pm "-Rs --noconfirm -r $base motd" $removed
+    }
+    while ($first -lt $copied) {
+      Test-XosShell "rm $repo/$($names[$first])" @('OK')
+      ++$first
+    }
+    if ($folder) { Test-XosShell "rmdir $repo" @('OK') }
+    while ($ready -gt 0) {
+      --$ready
+      Test-XosGuest $fixtures[$ready] "clean $($ids[$ready])" "Fixture removed`r`nExit 0"
+    }
+  }
+  foreach ($id in $ids) { Test-XosShell "ls /ram/t$id" @('Not found') }
+}
+
 function Test-XosUpgrade {
   $ids = @($token)
   for ($i = 1; $i -lt $fixtures.Count; ++$i) {
@@ -699,6 +788,13 @@ if ($Upgrade) {
   $fixtures = @($originalData, "$root/build/pm_motd_gzip.elf", "$root/build/pm_data_next_gzip.elf",
                 "$root/build/pm_app_next_gzip.elf", "$root/build/pm_data_conflict_gzip.elf")
   $guests = @($pm, $originalApp, $newData, $newApp) + $fixtures
+  if ($AutoDeps) {
+    $splitChecks = @("$root/build/pm_split_app.elf", "$root/build/pm_split_data.elf",
+                     "$root/build/pm_split_news.elf")
+    $fixtures = @($originalData, "$root/build/pm_motd_gzip.elf", "$root/build/pm_split_app_gzip.elf",
+                  "$root/build/pm_split_data_gzip.elf", "$root/build/pm_split_news_gzip.elf")
+    $guests = @($pm) + $splitChecks + $fixtures
+  }
 }
 if ($Tools) { $options += '--tools' }
 if ($SelfCheck) {
@@ -727,6 +823,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
     if ($SelfCheck) { Test-XosSelfCheck }
     elseif ($Multi) { Test-XosMultiSync }
     elseif ($Sync) { Test-XosSync }
+    elseif ($AutoDeps) { Test-XosAutoDeps }
     elseif ($Upgrade) { Test-XosUpgrade }
     else { Test-XosDependencies }
   } finally {
@@ -737,6 +834,7 @@ if ($Dependencies -or $Upgrade -or $Sync -or $SelfCheck) {
   elseif ($GroupRemove) { Write-Output 'XILIANOS LIVE PACMAN MULTI-REMOVE PASS' }
   elseif ($Multi) { Write-Output 'XILIANOS LIVE PACMAN MULTI-TARGET SYNC PASS' }
   elseif ($Sync) { Write-Output 'XILIANOS LIVE PACMAN OFFLINE SYNC PASS' }
+  elseif ($AutoDeps) { Write-Output 'XILIANOS LIVE PACMAN AUTO DEPENDENCIES PASS' }
   elseif ($SysUpgrade) { Write-Output 'XILIANOS LIVE PACMAN SYSUPGRADE PASS' }
   elseif ($ByName) { Write-Output 'XILIANOS LIVE PACMAN NAMED UPGRADE PASS' }
   elseif ($Upgrade) { Write-Output 'XILIANOS LIVE PACMAN UPGRADE PASS' }

@@ -322,7 +322,8 @@ static int prepare_files(struct file_set *set, int snapshot, const struct file_s
   // The compact local database has no ISIZE field. Count the actual
   // snapshot bytes, which must match all fingerprints before printing.
   if (snapshot) pkg->isize = total;
-  return shared_file(a, snapshot ? pkg : owner->pkg) ? fail(PM_ERR_FILE_CONFLICTS) : 0;
+  pmpkg_t *prior = owner ? owner->pkg : NULL;
+  return shared_file(a, snapshot ? pkg : prior) ? fail(PM_ERR_FILE_CONFLICTS) : 0;
 }
 
 // Return the group size for packages outside the explicit removal set.
@@ -396,9 +397,8 @@ static int prepare_removals(alpm_list_t *list) {
   return 0;
 }
 
-// An offline system upgrade changes versions of installed packages only.
-// Keep a one-to-one old/new snapshot pair for every target. Unchanged
-// packages still participate in the final dependency and cycle checks.
+// An upgrade keeps old snapshots for replacements and NULL for fresh
+// dependencies. Unchanged packages participate in the final graph too.
 static struct file_set *replaced[PM_REPO_LIMIT];
 
 struct upgrade_node {
@@ -409,15 +409,18 @@ struct upgrade_node {
 
 static int snapshot_upgrade(pmdb_t *db, struct upgrade_node *node, pmpkg_t *old,
                             pmpkg_t *candidate, unsigned index) {
-  struct file_set *before = index ? malloc(sizeof *before) : &previous;
+  struct file_set *before = NULL;
   struct file_set *after = find_set(candidate);
-  if (!before) return fail(PM_ERR_MEMORY);
   if (!after || old == candidate) return fail(PM_ERR_PKG_INVALID);
-  before->pkg = old;
-  if (prepare_files(before, 1, NULL)) return -1;
-  if (pm_db_read_metadata(db, old, &before->payload.deps, before->payload.description))
-    return fail(PM_ERR_DB_OPEN);
-  if (pm_db_verify(db, old, &before->payload)) return fail(PM_ERR_DB_REMOVE);
+  if (old) {
+    before = index ? malloc(sizeof *before) : &previous;
+    if (!before) return fail(PM_ERR_MEMORY);
+    before->pkg = old;
+    if (prepare_files(before, 1, NULL)) return -1;
+    if (pm_db_read_metadata(db, old, &before->payload.deps, before->payload.description))
+      return fail(PM_ERR_DB_OPEN);
+    if (pm_db_verify(db, old, &before->payload)) return fail(PM_ERR_DB_REMOVE);
+  }
   // Only the same owner can keep a path. Even a simultaneous replacement
   // cannot take another package's old path during rollback.
   if (prepare_files(after, 0, before)) return -1;
@@ -426,7 +429,7 @@ static int snapshot_upgrade(pmdb_t *db, struct upgrade_node *node, pmpkg_t *old,
   if ((unsigned)snprintf(path, sizeof path, "%slocal/%s-%s", alpm_option_get_dbpath(),
                          candidate->name, candidate->version) >= sizeof path ||
       !lstat(path, &st) || errno != ENOENT) return fail(PM_ERR_FILE_CONFLICTS);
-  candidate->reason = alpm_pkg_get_reason(old);
+  candidate->reason = old ? alpm_pkg_get_reason(old) : PM_PKG_REASON_DEPEND;
   node->before = before;
   node->after = after;
   return 0;
@@ -485,33 +488,80 @@ static int order_upgrades(pmdb_t *db, alpm_list_t *list, struct upgrade_node *no
   return list ? fail(PM_ERR_TRANS_TYPE) : 0;
 }
 
+static int append_candidate(alpm_list_t **list, pmpkg_t *pkg) {
+  *list = alpm_list_add(*list, pkg);
+  if (!*list || alpm_list_last(*list)->data != pkg) return fail(PM_ERR_MEMORY);
+  return 0;
+}
+
+// Walk incoming packages only, extending the same transaction in discovery
+// order. An unchanged local record must never initiate an unrelated install.
+// Each archive has a unique name. Missing versions of names already in
+// the final cache are conflicts, not permission to downgrade or add twice.
+static int expand_upgrades(alpm_list_t *list, alpm_list_t **future) {
+  pm_errno = 0;
+  alpm_list_t *repo = pm_upgrade_cache();
+  if (!repo || pm_errno) return fail(PM_ERR_DB_OPEN);
+  unsigned visited = 0;
+  for (alpm_list_t *it = list; it; it = it->next) {
+    pmpkg_t *pkg = it->data;
+    const struct pm_archive *archive = pm_loaded_archive(pkg);
+    if (!archive || ++visited > PM_REPO_LIMIT) return fail(PM_ERR_PKG_INVALID);
+    for (unsigned j = 0; j < archive->deps.count; ++j) {
+      const char *spec = archive->deps.items[j];
+      pm_errno = 0;
+      pmpkg_t *dep = alpm_find_satisfier(*future, spec);
+      if (pm_errno) return -1;
+      if (dep) continue;
+      dep = alpm_find_satisfier(repo, spec);
+      if (pm_errno) return -1;
+      if (!dep || _alpm_pkg_find(*future, dep->name)) {
+        fprintf(stderr, "error: %s requires %s\n", pkg->name, spec);
+        return fail(PM_ERR_UNSATISFIED_DEPS);
+      }
+      // list already contains an upgrade. Appending keeps its head and
+      // makes each new node visible to libalpm for print and release.
+      if (append_candidate(&list, dep) || append_candidate(future, dep)) return -1;
+    }
+  }
+  return 0;
+}
+
 static int prepare_upgrades(alpm_list_t *list) {
   pmdb_t *db = alpm_option_get_localdb();
   pm_errno = 0;
   alpm_list_t *cache = alpm_db_get_pkgcache(db);
   if (!cache || pm_errno) return fail(PM_ERR_DB_OPEN);
-  unsigned count = alpm_list_count(cache);
-  struct upgrade_node *nodes = calloc(count, sizeof *nodes);
-  if (!nodes) return fail(PM_ERR_MEMORY);
-  unsigned i = 0, changed = 0;
   alpm_list_t *future = NULL;
+  struct upgrade_node *nodes = NULL;
   int result = -1;
-  for (alpm_list_t *it = cache; it; it = it->next, ++i) {
+  for (alpm_list_t *it = cache; it; it = it->next) {
     pmpkg_t *old = it->data;
     pmpkg_t *pkg = _alpm_pkg_find(list, old->name);
-    if (pkg) {
-      if (changed == PM_REPO_LIMIT) { pm_errno = PM_ERR_TRANS_TYPE; goto out; }
-      if (snapshot_upgrade(db, &nodes[i], old, pkg, changed++)) goto out;
-      for (unsigned j = 0; j < i; ++j) {
-        if (nodes[j].after && overlapping_paths(nodes[j].after, nodes[i].after)) {
-          pm_errno = PM_ERR_FILE_CONFLICTS;
-          goto out;
-        }
-      }
-    } else pkg = old;
+    if (append_candidate(&future, pkg ? pkg : old)) goto out;
+  }
+  if (expand_upgrades(list, &future)) goto out;
+  unsigned count = alpm_list_count(future);
+  nodes = calloc(count, sizeof *nodes);
+  if (!nodes) { pm_errno = PM_ERR_MEMORY; goto out; }
+  unsigned i = 0, changed = 0;
+  // The first nodes mirror the installed cache. New dependencies have
+  // no previous owner and must pass the full exclusive-create checks.
+  alpm_list_t *prior = cache;
+  for (alpm_list_t *it = future; it; it = it->next, ++i) {
+    pmpkg_t *pkg = it->data;
+    pmpkg_t *old = prior ? prior->data : NULL;
+    if (prior) prior = prior->next;
     nodes[i].pkg = pkg;
-    future = alpm_list_add(future, pkg);
-    if (!future || alpm_list_last(future)->data != pkg) { pm_errno = PM_ERR_MEMORY; goto out; }
+    if (pkg == old) continue;
+    if (changed == PM_REPO_LIMIT) { pm_errno = PM_ERR_TRANS_TYPE; goto out; }
+    if (snapshot_upgrade(db, &nodes[i], old, pkg, changed++)) goto out;
+    for (unsigned j = 0; j < i; ++j) {
+      if (nodes[j].after && overlapping_paths(nodes[j].after, nodes[i].after)) {
+        pm_errno = PM_ERR_FILE_CONFLICTS;
+        goto out;
+      }
+    }
   }
   result = order_upgrades(db, list, nodes, future, count);
 out:
@@ -684,7 +734,7 @@ static int rollback_batch(pmdb_t *db, unsigned count, enum _pmerrno_t cause) {
 static int commit_upgrades(pmdb_t *db) {
   unsigned first = batch_count;
   while (first) {
-    if (remove_files(db, replaced[first - 1])) goto restore;
+    if (replaced[first - 1] && remove_files(db, replaced[first - 1])) goto restore;
     --first;
   }
   for (unsigned i = 0; i < batch_count; ++i) {
@@ -694,13 +744,14 @@ static int commit_upgrades(pmdb_t *db) {
     }
   }
   for (unsigned i = 0; i < batch_count; ++i)
-    printf("upgraded %s %s\n", batch[i]->pkg->name, batch[i]->pkg->version);
+    printf("%s %s %s\n", replaced[i] ? "upgraded" : "installed",
+           batch[i]->pkg->name, batch[i]->pkg->version);
   return 0;
 restore:
   // Exclusive creates protect an unexpected path after an incomplete
   // rollback. Continue restoring the other packages even after a fault.
   for (unsigned i = first; i < batch_count; ++i)
-    restore_previous(db, replaced[i], replaced[i]->payload.count, pm_errno);
+    if (replaced[i]) restore_previous(db, replaced[i], replaced[i]->payload.count, pm_errno);
   return -1;
 }
 

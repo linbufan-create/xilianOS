@@ -53,6 +53,7 @@ and accepts the shell commands below.
 | F6 | `ui maximize` | Maximize the active HD window or restore its original position |
 | F7 / F8 | `ui snap left` / `ui snap right` | Tile the active HD window on the left or right. Repeat to restore it. |
 | Ctrl+Space | HD USB mirror only | Open or close the application list |
+| Alt+F2 | HD USB mirror only | Open Apps and start typing a search |
 | Ctrl+F | HD USB mirror only | Search the open application list |
 | F9 | `ui apps` | Open or dismiss the HD application launcher |
 | F10 | `ui launch` | Run the reviewed program once and display its console output |
@@ -166,6 +167,18 @@ before using them. If an older kernel rejects the command, the bridge
 reads `ui status` and leaves the list alone.
 
 ![Searching for E with echo ranked above Files in the i386 guest](display/launcher-ranking.png)
+
+For a quick search in the HD USB viewer, press **Alt+F2** on Home,
+over a window or with the desktop showing. Start typing immediately.
+The viewer keeps your draft locally while the board opens Apps. Once
+the results list appears, press **Enter** to apply the filter. An early
+Enter is ignored. **Esc** discards the draft and leaves the list open.
+Press Esc again to return to your previous layout.
+
+If Apps is already open, Alt+F2 focuses the existing list, including
+Favorites or Recent. It keeps any unfinished search. Switching focus
+away from the viewer cancels the draft. If your host intercepts Alt+F2,
+open Apps with **F9** and type in the list.
 
 In the current wide USB viewer, start typing in the Apps list to replace
 the search text. Letters and digits, including WASD, R, Q and 1 to 3,
@@ -663,6 +676,10 @@ readback and suppresses a second click after the new frame arrives.
 The launcher replay checks all four navigation keys against the i386
 guest. It covers an empty search, a six-item list and five ranked
 matches. A held key must not skip another page when the next frame arrives.
+The Alt+F2 replay starts five searches from the captured desktop and
+tiled windows, with the first character typed before the launcher frame
+arrives. It checks that only `F9` and the submitted `FIND` reach the
+bridge. A held Enter must never open a result.
 The favorites replay pins `uname` and Notes, checks that the same screen
 returns after leaving for the shell, then unpins both and compares the
 restored list to its original frame. Native checks also exercise name

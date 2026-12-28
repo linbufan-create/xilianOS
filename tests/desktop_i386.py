@@ -192,6 +192,43 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
                 raise AssertionError((index, query, output.getvalue()))
             filter_actions += 1
 
+        # Replay Alt+F2 from the actual desktop or split window preceding
+        # a launcher search. Type the first letter before the Apps reply.
+        quick_queries = []
+        for index, (line, status) in enumerate(cases):
+            if not line.startswith("ui find ") or cases[index-1][0] != "ui apps":
+                continue
+            draw(index-1)
+            query = line.removeprefix("ui find ")
+            chord = SimpleNamespace(keysym="F2", state=0x20000)
+            enter = SimpleNamespace(keysym="Return", state=0, char="\r")
+            output = StringIO()
+            with patch.object(window, "focus_displayof", return_value=window), \
+                    patch("mirror.simpledialog.askstring") as dialog, redirect_stdout(output):
+                viewer.key(chord)
+                for i, char in enumerate(query):
+                    event = SimpleNamespace(keysym=char, char=char, state=int(char.isupper()))
+                    viewer.key(event)
+                    viewer.key_release(event)
+                    if i == 0:
+                        if not viewer.busy or viewer.filter_text != char:
+                            raise AssertionError((index, "opening search", viewer.filter_text))
+                        draw(index)
+                        viewer.key(SimpleNamespace(keysym="F2", state=0))
+                        viewer.key_release(chord)
+                if viewer.filter_text != query or viewer.busy:
+                    raise AssertionError((index, query, viewer.filter_text))
+                viewer.key(enter)
+                draw(index+1)
+                viewer.key(enter)
+                viewer.key_release(enter)
+            if dialog.called or viewer.busy or output.getvalue() != f"F9\nFIND {query}\n":
+                raise AssertionError((index, query, output.getvalue()))
+            quick_queries.append(query)
+        if quick_queries != ["fil", "TeS", "ID", "wc", "echo"]:
+            raise AssertionError(quick_queries)
+        print("XILIANOS I386 QUICK SEARCH REPLAY PASS")
+
         # Match each scoped viewer token to a real guest navigation command.
         # Hold over readback to ensure a pin isn't undone or a page skipped.
         list_keys = {"ui first": "Home", "ui last": "End", "ui pageup": "Prior",

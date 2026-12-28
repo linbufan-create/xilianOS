@@ -1413,6 +1413,8 @@ def check_launcher_keys(viewer, desktop, legacy):
                      panel("Output id 1/1", 0), panel("Apps 4/3", 0)):
             viewer.draw(line)
             assert "Ctrl+Space" not in viewer.hint.cget("text")
+            assert "Alt+F2 Search" not in viewer.last
+            tap("F2", 8)
             tap("f")
             press("space")
             assert not viewer.busy
@@ -1474,6 +1476,120 @@ def check_launcher_keys(viewer, desktop, legacy):
         assert not viewer.busy
         tap("space", 0)  # A fresh plain press still opens the selection.
         assert out.getvalue() == "F9\nFIND test-app\nFIND\nF9\nSpacebar\n"
+
+
+def check_quick_search(viewer, legacy):
+    # Run a search across a slow frame. The viewer can collect text early,
+    # but must never submit, navigate or activate a result on readback.
+    home = panel("Home Files", 0)
+    apps = panel("Apps 1/3", 0)
+    out = StringIO()
+
+    def tap(symbol, state=0, char=""):
+        event = SimpleNamespace(keysym=symbol, state=state, char=char)
+        viewer.key(event)
+        viewer.key_release(event)
+
+    def expect(draft, sent=""):
+        assert viewer.filter_text == draft, viewer.filter_text
+        assert bool(viewer.panel.find_withtag("app-filter")) == (draft is not None)
+        assert out.getvalue() == sent, out.getvalue()
+        out.seek(0)
+        out.truncate()
+
+    with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
+                                            return_value=viewer.root) as focus, \
+            patch.object(simpledialog, "askstring") as dialog:
+        for scale, alt in ((1, 8), (2, 0x20000)):
+            viewer.wide_scale = scale
+            viewer.draw(panel("Folder 3/9 @left+Notes", 0))
+            assert "Alt+F2 Search" in viewer.last
+            viewer.key(SimpleNamespace(keysym="F2", state=alt))
+            assert viewer.opening_search and viewer.busy
+            expect("", "F9\n")
+            for c in "q3x":
+                tap(c, char=c)
+            tap("BackSpace")
+            tap("slash", char="/")
+            tap("F10")
+            viewer.click(SimpleNamespace(x=80*3*scale, y=65*3*scale))
+            viewer.key(SimpleNamespace(keysym="Return", state=0))
+            expect("q3")
+            viewer.draw(apps)
+            assert not viewer.busy and not viewer.opening_search
+            tap("F2")  # Still held from Alt+F2.
+            tap("Return")  # Held across the reply.
+            tap("F2", alt)
+            expect("q3")
+            tap("a", char="a")
+            tap("Return")
+            expect(None, "FIND q3a\n")
+            viewer.draw(panel("Apps 0/0 Recent", 0))
+            tap("F2", alt)
+            expect("")
+            tap("Escape")
+            expect(None)
+
+        for line in (home, panel("Desktop Notes", 1), panel("Notes @max", 1)):
+            viewer.draw(line)
+            tap("F2", 8)
+            tap("x", char="x")
+            tap("Escape")
+            viewer.draw(apps)
+            expect(None, "F9\n")
+            viewer.draw(line)
+            tap("F2", 8)
+            viewer.focus_out(None)
+            viewer.draw(apps)
+            expect(None, "F9\n")
+
+        # One shot only. A missing or unexpected reply discards the draft.
+        for line in (home, legacy, panel("Apps 1/3", 0, tag="W0"), panel("Apps 2/3", 0),
+                     panel("Apps 1/2 Pinned", 0), panel("Confirm id", 0)):
+            viewer.draw(home)
+            tap("F2", 8)
+            tap("q", char="q")
+            viewer.draw(line)
+            expect(None, "F9\n")
+            viewer.draw(apps)
+            expect(None)
+
+        for line in (legacy, panel("Home Files", 0, tag="W0"), panel("Switcher Files", 0),
+                     panel("Clear Recent", 0), panel("Confirm id", 0), panel("Output id 1/1", 0)):
+            viewer.draw(line)
+            viewer.key(SimpleNamespace(keysym="F2", state=8))
+            viewer.draw(home)
+            tap("F2")
+            expect(None)
+
+        viewer.draw(panel("System", 2))
+        viewer.click(SimpleNamespace(x=60*6, y=30*6))
+        assert viewer.drag
+        tap("F2", 8)
+        expect(None)
+        viewer.focus_out(None)
+        viewer.draw(panel("Notes", 1))
+        for state in (8 | 1, 0x20000 | 4):
+            tap("F2", state)
+        viewer.inbox.put(home)
+        tap("F2", 8)
+        viewer.inbox.get_nowait()
+        focus.return_value = None
+        tap("F2", 8)
+        focus.return_value = viewer.root
+        viewer.open_window_menu()
+        assert viewer.window_menu
+        tap("F2", 8)
+        assert viewer.window_menu
+        viewer.dismiss_window_menu()
+        viewer.busy = True
+        tap("F2", 8)
+        viewer.draw(apps)
+        expect(None)
+        dialog.assert_not_called()
+        viewer.draw(home)
+        tap("F2")  # An independent plain F2 still selects Notes.
+        expect(None, "F2\n")
 
 
 def check_inline_filter(viewer, legacy):
@@ -2028,6 +2144,7 @@ def run(root, hardware):
     check_window_menu(viewer)
     check_placement_keys(viewer, desktop, frame)
     check_launcher_keys(viewer, desktop, frame)
+    check_quick_search(viewer, frame)
     check_inline_filter(viewer, frame)
     check_app_list_keys(viewer, frame)
     check_apps(viewer, desktop)
@@ -2082,6 +2199,17 @@ def dock_key(root, hardware):
     viewer.draw(line)
     if not viewer.view or not viewer.view.dock or viewer.view.page not in ("Home", "System"):
         raise SystemExit("Expected an HD kernel without a switcher on Home or System")
+    # Use both Tk encodings of Alt and a held F2 after releasing Alt.
+    # This frame has neither an Apps page nor a filter. A stray F2 would
+    # open Notes, so reject any output before returning a key to the board.
+    for alt in (8, 0x20000):
+        output = StringIO()
+        with redirect_stdout(output), patch.object(viewer.root, "focus_displayof", return_value=viewer.root):
+            viewer.key(SimpleNamespace(keysym="F2", state=alt))
+            viewer.key(SimpleNamespace(keysym="F2", state=0))
+            viewer.key_release(SimpleNamespace(keysym="F2"))
+        if output.getvalue() or viewer.busy or viewer.opening_search or viewer.filter_text is not None:
+            raise SystemExit("Legacy frame accepted a quick search or opened Notes")
     # Exercise the active button on the actual legacy frame without
     # forwarding the probe. It must still select a task, never toggle it.
     unit = viewer.picture.width() // 320

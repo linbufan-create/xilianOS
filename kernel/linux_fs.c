@@ -17,16 +17,27 @@ struct description {
 };
 static struct descriptor fds[FD_COUNT];
 static struct description open_files[7];
+static unsigned creation_mask;
 // One canonical directory path per VFS slot, shared by all dup aliases.
 // RAMFS cannot move directories or unlink an open directory. The other
 // mounts are read-only, so the path remains valid until the last close.
 static char directory_paths[4][XOS_PATH_MAX];
 
 void linux_fd_begin(void) {
+  // Each Linux launch starts with the shell default. A previous guest
+  // may leave a restrictive mask even on an abnormal exit.
+  creation_mask = 0022;
   memset(open_files, 0, sizeof open_files);
   for (int i = 0; i < FD_COUNT; ++i)
     fds[i] = (struct descriptor){i < 3 ? i : -1, 0};
   open_files[1].flags = open_files[2].flags = XOS_O_WRONLY;
+}
+
+// Linux v6.12 kernel/sys.c, sys_umask. Only one guest can run at once.
+int linux_umask(unsigned mask) {
+  unsigned previous = creation_mask;
+  creation_mask = mask & 0777;
+  return previous;
 }
 
 int linux_resolve(unsigned fd) {
@@ -153,6 +164,28 @@ static unsigned fat_path(const char *path, unsigned *parent) {
 
 static const char *ram_path(const char *path) { return path[4] ? path + 4 : "/"; }
 
+int linux_chmod(const char *path, unsigned fd, unsigned mode) {
+  if (path) {
+    if (xos_ram_path(path)) return ram_chmod(ram_path(path), NULL, mode);
+    struct xos_stat st;
+    int rc = fs_stat(path, &st);
+    if (rc) return rc;
+    return xos_dev_path(path) ? -1 : -30;
+  }
+  int raw = linux_resolve(fd);
+  if (raw < 0) return raw;
+  if (raw < 3) return -1;
+  struct file *f = fs_file(raw);
+  if (!f) return -9;
+  if (f->ops != &ram_ops) return f->ops == &dev_ops ? -1 : -30;
+  return ram_chmod(NULL, f, mode);
+}
+
+int linux_mkdir(const char *path, unsigned mode) {
+  if (!xos_ram_path(path)) return fs_mkdir(path);
+  return ram_mkdir_mode(ram_path(path), mode & ~creation_mask);
+}
+
 int linux_open(const char *path, unsigned flags, unsigned mode) {
   int fd = free_fd(0);
   if (fd < 0) return fd;
@@ -187,7 +220,7 @@ int linux_open(const char *path, unsigned flags, unsigned mode) {
   memset(o, 0, sizeof *o);
   o->flags = flags & (3u | XOS_O_APPEND | XOS_O_DIRECTORY | O_LARGEFILE);
   if (ram) {
-    if (create) ram_set_mode(f, mode);
+    if (create) ram_set_mode(f, mode & ~creation_mask);
     unsigned perm, links;
     o->ino = ram_identity(NULL, f, &perm, &links);
     o->parent = ram_parent(f);

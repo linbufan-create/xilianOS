@@ -177,6 +177,13 @@ int pm_repo_upgrading(const pmtrans_t *trans) {
   return trans && trans == upgrading;
 }
 
+// Reuse the fully validated cache for new requirements of -Su targets.
+// This cannot register a different database or reopen an archive.
+alpm_list_t *pm_upgrade_cache(void) {
+  if (!handle || !pm_repo_upgrading(handle->trans) || !handle->dbs_sync) return NULL;
+  return alpm_db_get_pkgcache(handle->dbs_sync->data);
+}
+
 void pm_repo_release_targets(pmtrans_t *trans) {
   if (pm_repo_upgrading(trans)) upgrading = NULL;
   else alpm_list_free_inner(trans->add, (alpm_list_fn_free)_alpm_pkg_free);

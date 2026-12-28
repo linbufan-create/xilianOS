@@ -45,6 +45,8 @@ linux /ram/bin/machine -m
 pacman -R --noconfirm machine
 ```
 
+用 `python -B scripts/pacman_demo.py --chmod` 构建[数字模式 chmod 软件包](docs/pacman.md#changing-file-modes)。安装后可以对自己创建的 RAMFS 文件执行 `linux /ram/bin/chmod 600 /ram/example`。如果修改的是 pacman 管理的文件，`pacman -Qkk` 会报告权限变化。
+
 [多文件安装示例](docs/pacman.md#installing-multiple-programs)将 `echo`、`id`、`uname` 和 `wc` 四个静态 Linux i386 程序打成一个 `xostools` 包。在未安装同名工具的会话中，使用 `python -B scripts/pacman_demo.py --tools` 构建，再用 `build/pm_tools_gzip.elf` 传输。板端执行 `pacman -U --noconfirm /ram/local.pkg.tar.gz` 安装，`pacman -Qk xostools` 检查文件，`linux /ram/bin/uname -m` 运行其中一个程序。`pacman -R --noconfirm xostools` 卸载前会核对全部文件的路径、大小、权限和内容校验值。任何一个被修改，都将阻止整包卸载。
 
 [版本依赖示例](docs/pacman.md#checking-local-dependencies)把欢迎文字和读取它的 Linux i386 程序分成 `motd-data`、`motd` 两个包。板端执行 `pacman -T motd-data>=1.9`，版本满足时返回 0，缺少依赖时列出未满足的条件并返回 127。每个包可声明最多 8 项直接依赖。用 `-U` 安装单个归档时，需要先装好依赖。如果只卸载 `motd-data`，仍依赖它的程序会阻止卸载。
@@ -73,7 +75,7 @@ pacman -R --noconfirm machine
 
 对已安装且有文件校验记录的包，可以用 `pacman -D --asdeps --noconfirm machine` 标为依赖，或用 `pacman -D --asexplicit --noconfirm machine` 标为显式安装。[修改安装原因](docs/pacman.md#changing-an-installed-packages-reason)只更新一条数据库记录，无需重装程序。实际改写需要支持 RAMFS `rename` 的内核。
 
-要[一次升级多个已安装包](docs/pacman.md#offline-system-upgrade)，将新归档放进 `/ram/repo`，每个包名只放一个版本。先用 `pacman -Sup` 预览，再用 `pacman -Su --noconfirm` 执行。这样，即使 `motd` 要求特定版本的 `motd-data`，也能在同一笔事务中升级两者。客户端按升级后的版本组合检查依赖，保留每个包原有的安装原因。需要全新依赖时请预先安装。整个过程离线运行。
+要[一次升级多个已安装包](docs/pacman.md#offline-system-upgrade)，将新归档放进 `/ram/repo`，每个包名只放一个版本。先用 `pacman -Sup` 预览，再用 `pacman -Su --noconfirm` 执行。这样，即使 `motd` 要求特定版本的 `motd-data`，也能在同一笔事务中升级两者。客户端按升级后的版本组合检查依赖，保留每个包原有的安装原因。升级引入的[新依赖](docs/pacman.md#new-dependencies-during-upgrades)会从同一离线仓库递归补齐。`-Qu` 只列出有新版的已安装包，`-Sup` 还能看到将要新装的依赖。
 
 [按包名升级](docs/pacman.md#upgrading-by-name)时，将新版归档放进离线仓库，每个包名只保留一个版本。先运行 `pacman -S --needed --noconfirm motd-data`，再运行 `pacman -S --needed --noconfirm motd`。每条命令只升级指定的包，遇到同版本直接跳过，拒绝降级。新版程序如果新增依赖，需要先单独安装。实板测试用 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName`。
 
@@ -94,6 +96,8 @@ pacman -R --noconfirm machine
 新版宽屏 USB 镜像支持 [Ctrl+Shift 加方向键](docs/desktop.md#placing-windows-with-the-keyboard)。左、右键分别贴靠左右半屏，上键最大化，下键逐级还原。从半屏最大化后，按一次下键回到半屏，松开再按可恢复原来的浮窗位置。拖动浮窗标题栏，或按住 **Alt** 用鼠标左键从浮窗内部拖动。靠近顶部可预览最大化，靠近左右边缘可预览分屏。松开鼠标应用布局，按 Esc 或移出焦点可取消。文件管理器最大化后每页显示 8 行及文件大小，预览支持双页并排阅读。
 
 在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。
+
+在宽屏 USB 镜像中，按 **Alt+F2** 就可以直接输入应用名称。应用列表出现后按 **Enter** 筛选，按 **Esc** 放弃草稿。启动程序仍需查看确认卡并按 **F10**。
 
 按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。搜索忽略英文字母大小写，依次显示名称完全匹配、开头匹配和其他包含关键词的结果，同组保留原顺序，绿色下划线标出匹配位置。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。宽屏列表中，Home 和 End 选中首项和末项，Page Up 和 Page Down 每次移动四项，到头即停。跳转保留筛选条件，不会启动程序。按 **Insert** 可[收藏或取消收藏](docs/desktop.md#launcher-favorites)选中项，最多收藏 8 个应用。搜索框为空时，带金色星标的收藏排在前面。收藏保存在本次系统会话中，重启后清除。
 
@@ -368,7 +372,9 @@ linux /sd/ABI.ELF alpha "two words"
 | 3、4、5、6 | read、write、open、close | 每次启动恢复标准输入输出，打开文件时优先使用最低空闲编号 |
 | 19、140 | lseek、_llseek | 常规文件支持 SET、CUR、END，_llseek 写回 8 字节结果。位置仍限 0 至 INT32_MAX |
 | 38 | rename | 在 /ram 内移动或原子替换普通文件，保留源文件的 inode，暂不支持移动目录 |
-| 295、296 | openat、mkdirat | 相对目录描述符打开文件或创建目录。RAMFS 新目录固定使用 0755 |
+| 15、94、306 | chmod、fchmod、fchmodat | 按路径或描述符修改 RAMFS 文件与目录权限 |
+| 39、60 | mkdir、umask | 创建 RAMFS 目录，或设置当前程序的创建掩码并返回旧值 |
+| 295、296 | openat、mkdirat | 相对目录描述符打开文件或创建目录。新建 RAMFS 对象会应用创建掩码 |
 | 300 | fstatat64 | 96 字节状态记录，支持 AT_SYMLINK_NOFOLLOW 和显式空字符串的 AT_EMPTY_PATH |
 | 301、302 | unlinkat、renameat | 用 AT_REMOVEDIR 删除目录。改名时可在 /ram 内分别指定源目录与目标目录 |
 | 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
@@ -384,6 +390,10 @@ linux /sd/ABI.ELF alpha "two words"
 
 目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
 
+每次启动 Linux 程序，文件创建掩码都从 `0022` 开始。[`umask`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1803-L1807) 返回旧掩码并保留新值的低 9 位。[i386 测试程序](tests/linux_umask.c)会检查默认掩码下请求 `0666` 得到 `0644` 文件，设置 `0027` 后请求 `0777` 得到 `0750` 目录。已存在的对象再次打开时权限不变。这些权限位用于单用户 VFS 的元数据和查询。
+
+[修改权限](tests/linux_chmod.c)时只保留低 9 位，`umask` 不参与。`fchmod` 操作的是已打开的对象，删除后用同名路径创建的新文件不受影响。原始 `fchmodat` 接受三个参数。SD 卷保持只读，RAMFS 挂载根目录、设备、标准流及由 XPM 标记为已安装的文件拒绝修改。添加执行位不会把文件登记到 XPM。
+
 [权限查询](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L439-L520)沿用 `stat` 的所有者权限位。原始 `faccessat` 只取三个参数。`faccessat2` 接受 `AT_EACCESS` 和 `AT_SYMLINK_NOFOLLOW`。在单用户、无符号链接的 VFS 中，这两个标志不改变结果。`AT_EMPTY_PATH` 配合空字符串还能[检查已删除但仍打开的文件](tests/linux_access.c)。在只读 SD 卷查询写权限返回 `EROFS`。这些调用只提供查询，不引入用户隔离。
 
 [`fchdir`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L547-L566) 可以通过已打开的目录或它的描述符副本切换程序的工作目录。随后关闭或复用该描述符，工作目录仍保持不变。已关闭的描述符和 `AT_FDCWD` 返回 `EBADF`，普通文件返回 `ENOTDIR`。[i386 测试程序](tests/linux_chdir.c)还会验证后续的相对路径访问是否落在新目录下。
@@ -397,12 +407,16 @@ pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chdir.
 python -B tests/linux_chdir.py build/XilianOS.bin build/FCHDIR.ELF
 pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_access.c -Output build/ACCESS.ELF
 python -B tests/linux_access.py build/XilianOS.bin build/ACCESS.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_umask.c -Output build/UMASK.ELF
+python -B tests/linux_umask.py build/XilianOS.bin build/UMASK.ELF
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_chmod.c -Output build/CHMOD.ELF
+python -B tests/linux_chmod.py build/XilianOS.bin build/CHMOD.ELF
 ```
 
-实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。三份新编译的 ELF 会分别在 WSL Ubuntu 的临时目录和实板的独立 RAMFS 目录内执行。只有验证旧内核时才加相应的参数。`-LegacyDirFd` 要求五个目录相对路径调用都返回 `ENOSYS`，`-LegacyFchdir` 要求 `fchdir` 返回 `ENOSYS`，`-LegacyAccess` 要求三个权限查询都返回 `ENOSYS`。这些选项只验证旧内核拒绝调用的行为。
+实板空闲且本机保留对应的内核和 `ABI.ELF` 时，可运行下面的对照测试。五份新编译的 ELF 会分别在 WSL Ubuntu 的临时目录和实板的独立 RAMFS 目录内执行。只有验证旧内核时才加相应的参数。`-LegacyDirFd` 要求五个目录相对路径调用都返回 `ENOSYS`，`-LegacyFchdir` 要求 `fchdir` 返回 `ENOSYS`，`-LegacyAccess` 要求三个权限查询都返回 `ENOSYS`，`-LegacyUmask` 要求 `umask` 返回 `ENOSYS`，`-LegacyChmod` 要求三个权限修改调用都返回 `ENOSYS`。这些选项只验证旧内核拒绝调用的行为。
 
 ```powershell
-pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access
+pwsh -NoProfile -File tests/linux_live.ps1 -Port COM4 -KernelPath build/XilianOS.bin -Uart -DirFd -Fchdir -Access -Umask -Chmod
 ```
 
 [改名测试](tests/linux_rename.c)直接调用 i386 系统调用，检查 inode、无效指针，以及目标文件被替换后旧描述符副本的读操作。构建当前内核后，用 Python Unicorn 运行[串口回放](tests/linux_rename.py)，同一个 ELF 会在模拟器内执行两次。在支持 i386 的 Linux 上，可以把新建的可写空目录作为唯一参数传给同一份 `RENAME.ELF`，对照运行结果。

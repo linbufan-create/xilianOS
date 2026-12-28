@@ -480,6 +480,7 @@ class Viewer:
         self.view = None
         self.toggle_slot = None
         self.launcher_keys = False
+        self.opening_search = False  # Alt+F2 is waiting for the first Apps frame.
         self.filter_text = None  # An empty draft is a request to clear the filter.
         self.window_menu = None
         self.stale_menu = None
@@ -715,8 +716,10 @@ class Viewer:
         list_key = (symbol in APP_LIST_KEYS and self.view
                     and self.view.page in ("Apps", "Confirm", "Forget", "Output"))
         forget = self.view and self.view.page == "Forget"
+        search_chord = symbol == "F2" and state & ALT
         menu_chord = symbol == "F3" and state & ALT
-        if (not repeat and not apps and not forget and not list_key and not self.window_menu and not menu_chord
+        if (not repeat and not self.opening_search and not search_chord
+                and not apps and not forget and not list_key and not self.window_menu and not menu_chord
                 and digit not in TASK_DIGITS and not (ctrl and launcher) and not recent and not move_pin):
             return False
         self.shortcut_release = None
@@ -734,6 +737,24 @@ class Viewer:
                     self.send("APP FORGET ALL")
                 elif symbol in ("Escape", "BackSpace", "q", "Q", "3"):
                     self.send(key_name(symbol))
+            return True
+        if self.opening_search:
+            # Accept typing during the UART round trip. Never queue an Enter,
+            # a click or a second command for an unconfirmed launcher frame.
+            if (not ctrl and not state & ALT and symbol not in ("Return", "KP_Enter")
+                    and self.root.focus_displayof() is not None):
+                self.filter_key(event)
+            return True
+        if search_chord:
+            # Consume rejected chords too. A held F2 must not open Notes
+            # when Alt is released or a modal view closes.
+            if (self.launcher_keys and not ctrl and not state & 1 and self.filter_text is None
+                    and not self.window_menu and not self.busy and not self.closing and not self.drag
+                    and not self.cycle and self.inbox.empty() and self.root.focus_displayof() is not None):
+                if self.view.page != "Apps":
+                    self.send("F9")
+                    self.opening_search = True
+                self.edit_filter("")
             return True
         if menu_chord:
             # Consume even a rejected chord so releasing Alt while holding
@@ -842,6 +863,7 @@ class Viewer:
         return event.x // scale, event.y // scale
 
     def cancel_filter(self):
+        self.opening_search = False
         if self.filter_text is not None:
             self.filter_text = None
             self.panel.delete("app-filter")
@@ -856,8 +878,9 @@ class Viewer:
         # Cover just the search field in wide.c and dim the previous
         # results. The board does not see any keystrokes until Enter.
         s = self.picture.width() // 320
-        self.panel.create_rectangle(31*s, 61*s, 288*s, 132*s, outline="", fill="#151328",
-                                    stipple="gray50", tags="app-filter")
+        if not self.opening_search:
+            self.panel.create_rectangle(31*s, 61*s, 288*s, 132*s, outline="", fill="#151328",
+                                        stipple="gray50", tags="app-filter")
         self.panel.create_rectangle(31*s, 40*s, 195*s, 56*s, outline="#9be9d8",
                                     width=s, fill="#241f40", tags="app-filter")
         font = ("Consolas", -8*s, "bold")
@@ -868,7 +891,10 @@ class Viewer:
         caret = self.panel.bbox(label)[2] if text else 48*s
         self.panel.create_line(caret, 43*s, caret, 53*s, fill="#ffcbeb", width=s,
                                tags=("app-filter", "filter-caret"))
-        self.status.config(text=f"Local filter   /   {len(text)}/22   /   Enter to apply, Esc to cancel")
+        if self.opening_search:
+            self.status.config(text="Opening Apps   /   Type to search, Esc to cancel")
+        else:
+            self.status.config(text=f"Local filter   /   {len(text)}/22   /   Enter to apply, Esc to cancel")
 
     def filter_key(self, event):
         symbol = event.keysym
@@ -1065,6 +1091,8 @@ class Viewer:
                 self.view.floating_at(x, y) and self.root.focus_displayof() is not None)
 
     def click(self, event):
+        if self.opening_search:
+            return
         if self.filter_text is not None:
             key = self.view.key(*self.position(event))
             if key == "FIND":
@@ -1232,6 +1260,7 @@ class Viewer:
         print(key, flush=True)
 
     def draw(self, line):
+        draft = self.filter_text if self.opening_search else None
         self.cancel_filter()
         self.dismiss_window_menu(stale=True)
         tag, encoded, status = line.split(" ", 2)
@@ -1283,12 +1312,21 @@ class Viewer:
         if self.launcher_keys and self.view.page == "Apps":
             self.last = (f"{status[3:]}  /  USB serial  /  Home End PgUp PgDn"
                          "  /  Insert pin/unpin  /  Tab All/Favorites")
+        elif self.launcher_keys:
+            # Keep the toolbar within the one-times 960px viewport.
+            self.last = f"{status[3:]} / USB serial / Alt+F2 Search"
         if self.view and self.view.can_place and not (self.view.maximized or self.view.tile):
-            self.last += "   /   Alt+Drag window"
+            self.last += " / Alt+Drag"
         if self.view and self.view.can_place:
-            self.last += "   /   Right-click title or Alt+F3"
+            self.last += " / Right-click title or Alt+F3"
         self.status.configure(text=self.last)
         self.busy = False
+        # Only transfer a draft to the expected, unfiltered first page.
+        # Never attach text to stale, legacy or modal replies.
+        if (draft is not None and self.launcher_keys and self.view.page == "Apps"
+                and re.fullmatch(r"UI GUI Apps 1/[1-9][0-9]? \[HD\]", status)
+                and not self.closing and self.inbox.empty() and self.root.focus_displayof() is not None):
+            self.edit_filter(draft)
         if self.check:
             pixels = self.root.tk.call(photo, "data", "-format", "PPM")
             if frame != pixels:

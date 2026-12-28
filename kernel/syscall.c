@@ -146,7 +146,7 @@ static int user_path(uint32_t addr) {
   return -36;
 }
 
-enum { LINUX_ACCESS = 33 };
+enum { LINUX_CHMOD = 15, LINUX_ACCESS = 33 };
 
 static int file_call(unsigned nr, unsigned dirfd, uint32_t addr,
                      unsigned b, unsigned c, unsigned stat_bytes) {
@@ -164,9 +164,11 @@ static int file_call(unsigned nr, unsigned dirfd, uint32_t addr,
     if (!rc) rc = path_resolve(base, name, resolved);
     if (rc) return rc;
     path = resolved;
+    if (nr == LINUX_CHMOD) return linux_chmod(path, 0, b);
     if (nr == LINUX_ACCESS) return linux_access(path, 0, b);
     if (nr == XOS_STAT) return linux_stat(path, 0, (void *)b, stat_bytes == 96);
     if (nr == XOS_OPEN) return linux_open(path, b, c);
+    if (nr == XOS_MKDIR) return linux_mkdir(path, b);
     if (nr == XOS_UNLINK && xos_ram_path(path))
       return ram_unlink(path[4] ? path + 4 : "/");
   }
@@ -228,6 +230,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     if (legacy_nr == 24) return LINUX_ID;
     switch (nr) {
       case 20: case 65: case 224: return 1; // pid, pgrp, tid
+      case 60: return linux_umask(a);
       case 64: return 0; // no parent task
       case 132: case 147: return a <= 1 ? 1 : -3; // getpgid, getsid
       case 47: case 49: case 50:
@@ -236,6 +239,8 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         int rc = user_path(a);
         return rc ? rc : path_cd(guest_cwd, (const char *)a);
       }
+      case LINUX_CHMOD: return file_call(LINUX_CHMOD, LINUX_AT_FDCWD, a, b, 0, 0);
+      case 94: return linux_chmod(NULL, a, b); // fchmod
       case LINUX_ACCESS: return access_at(LINUX_AT_FDCWD, a, b, 0);
       case 133: return linux_fchdir(a, guest_cwd);
       case 38: { // rename, regular files within RAMFS only
@@ -250,6 +255,7 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         if (c & ~AT_REMOVEDIR) return -22;
         return file_call(c ? XOS_RMDIR : XOS_UNLINK, a, b, 0, 0, 0);
       case 302: return rename_at(a, b, c, d);
+      case 306: return file_call(LINUX_CHMOD, a, b, c, 0, 0); // raw fchmodat
       case 307: return access_at(a, b, c, 0); // raw faccessat takes three arguments
       case 439: return access_at(a, b, c, d); // faccessat2
       case 183: { // getcwd returns the number of bytes including the terminating NUL.

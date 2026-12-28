@@ -1,7 +1,9 @@
 #requires -Version 7.2
 # SPDX-License-Identifier: GPL-3.0-only
 # Use a randomly named RAMFS directory. No reset or boot media operations.
-param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Resident)
+param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port,
+      [switch]$Resident, [switch]$UartClient)
+if ($UartClient -and !$Resident) { throw 'Use -UartClient with -Resident.' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $boot = "$root/scripts/boot.ps1"
@@ -20,8 +22,23 @@ function Get-XosView([string[]]$Commands) {
   return $lines[-1]
 }
 
+function Test-XosGuest([string]$File, [string]$Parameters, [string]$Expected) {
+  if ((Get-FileHash -LiteralPath $File).Hash -cne $hashes[$File]) {
+    throw "Guest changed during test: $File"
+  }
+  Write-Output "$([IO.Path]::GetFileName($File)) $Parameters"
+  $reply = & "$root/scripts/run_elf.ps1" -Port $Port -File $File -Arguments $Parameters
+  if ($reply -cne $Expected) { throw "Expected [$Expected], got [$reply]" }
+  Write-Output $reply
+}
+
+if (!$Resident -or $UartClient) {
+  & python -B "$root/scripts/build_pacman.py"
+  if ($LASTEXITCODE) { throw 'pacman build failed' }
+}
 if ($Resident) {
-  # Check an existing trusted bootstrap without uploading or creating files.
+  # Query the existing trusted bootstrap. The optional second client runs
+  # from the UART ELF staging area and never replaces the installed client.
   $start = Get-XosView @('ui status')
   if ($start -cnotin @('UI Shell', $view)) { throw 'Expected idle shell or HD Files home' }
   try {
@@ -40,6 +57,20 @@ if ($Resident) {
       if ($lines[$i+2] -cne $expected[$i]) { throw "Unexpected reply to resident query at line $i" }
       Write-Output $lines[$i+2]
     }
+    if ($UartClient) {
+      $hashes = @{}
+      $hashes[$pm] = (Get-FileHash -LiteralPath $pm).Hash
+      Write-Output "$pm SHA256 $($hashes[$pm])"
+      Test-XosGuest $pm '-Q pacman' "pacman 3.5.4-1`r`nExit 0"
+      Test-XosGuest $pm '-Qql pacman' "/ram/bin/pacman`r`n/ram/pm.conf`r`nExit 0"
+      Test-XosGuest $pm '-Qo /ram/bin/pacman' "/ram/bin/pacman is owned by pacman 3.5.4-1`r`nExit 0"
+      $after = @($queries | & pwsh -NoProfile -File $boot -Port $Port -Attach)
+      if ($LASTEXITCODE -or $after.Count -ne $lines.Count -or
+          ($after[2..($after.Count-1)] -join "`n") -cne ($expected -join "`n")) {
+        throw 'Resident queries changed after the transient client'
+      }
+      Write-Output 'XILIANOS LIVE PACMAN UART CLIENT PASS'
+    }
   } finally {
     $commands = if ($start -ceq $view) { @('gui','ui status') } else { 'ui status' }
     if ((Get-XosView $commands) -cne $start) { throw 'Initial view was not restored' }
@@ -48,18 +79,6 @@ if ($Resident) {
   return
 }
 
-function Test-XosGuest([string]$File, [string]$Parameters, [string]$Expected) {
-  if ((Get-FileHash -LiteralPath $File).Hash -cne $hashes[$File]) {
-    throw "Guest changed during test: $File"
-  }
-  Write-Output "$([IO.Path]::GetFileName($File)) $Parameters"
-  $reply = & "$root/scripts/run_elf.ps1" -Port $Port -File $File -Arguments $Parameters
-  if ($reply -cne $Expected) { throw "Expected [$Expected], got [$reply]" }
-  Write-Output $reply
-}
-
-& python -B "$root/scripts/build_pacman.py"
-if ($LASTEXITCODE) { throw 'pacman build failed' }
 & pwsh -NoProfile -File "$root/scripts/build_app.ps1" -LinuxAbi -Source "$root/tests/pacman_fixture.c" -Output $fixture
 if ($LASTEXITCODE) { throw 'fixture build failed' }
 $hashes = @{}

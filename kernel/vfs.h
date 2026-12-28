@@ -44,6 +44,8 @@ int ram_identity(const char *path, struct file *file, unsigned *mode, unsigned *
 unsigned ram_used_kib(void);
 unsigned ram_parent(struct file *file);
 void ram_set_mode(struct file *file, unsigned mode);
+int ram_chmod(const char *path, struct file *file, unsigned mode);
+int ram_mkdir_mode(const char *path, unsigned mode);
 int ram_unlink(const char *path);
 int ram_rename(const char *from, const char *to);
 void ram_mark_installed(struct file *file);

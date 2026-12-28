@@ -168,7 +168,7 @@ def enter_gate(cpu, vector, vectors):
     vectors[-1].add(vector)
 
 
-def boot(image, cases, packets=None, *, video=None):
+def boot(image, cases, packets=None, *, video=None, syscalls=None):
     cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
     cpu.mem_map(0, RAM_END)
     cpu.mem_write(ENTRY, image)
@@ -209,7 +209,15 @@ def boot(image, cases, packets=None, *, video=None):
 
     cpu.hook_add(uc.UC_HOOK_INSN, read_port, None, 1, 0, x86.UC_X86_INS_IN)
     cpu.hook_add(uc.UC_HOOK_INSN, write_port, None, 1, 0, x86.UC_X86_INS_OUT)
-    cpu.hook_add(uc.UC_HOOK_INTR, enter_gate, vectors)
+    def observe_gate(cpu, vector, entries):
+        # Capture the command index, syscall number and first two arguments
+        # before the guest's own interrupt handler consumes the registers.
+        if vector == 0x80:
+            syscalls.append((len(entries)-1, cpu.reg_read(x86.UC_X86_REG_EAX),
+                             cpu.reg_read(x86.UC_X86_REG_EBX), cpu.reg_read(x86.UC_X86_REG_ECX)))
+        enter_gate(cpu, vector, entries)
+
+    cpu.hook_add(uc.UC_HOOK_INTR, enter_gate if syscalls is None else observe_gate, vectors)
     cpu.emu_start(ENTRY, RAM_END, timeout=10_000_000)
     pc = cpu.reg_read(x86.UC_X86_REG_EIP)
     if rx or cpu.query(uc.UC_QUERY_TIMEOUT) or cpu.mem_read(pc - 1, 1) != b"\xf4":

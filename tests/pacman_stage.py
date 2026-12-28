@@ -33,6 +33,12 @@ if __name__ == "__main__":
     cases.extend([("ls /ram", "(empty)"), ("xpm -S uname", "Installed /ram/bin/uname")])
     stage("pacman 3.5.4-1 staged in RAMFS\r\nExit 0")
     stage("pacman stage refused: /ram/db\r\nExit 1")
+    # Read the existing database with a transient client from UART, then
+    # run the resident client again and verify the original fingerprints.
+    transfer(pm, "ELF OK\r\npacman 3.5.4-1\r\nExit 0", " -Q pacman")
+    transfer(pm, "ELF OK\r\n/ram/bin/pacman\r\n/ram/pm.conf\r\nExit 0", " -Qql pacman")
+    transfer(pm, "ELF OK\r\n/ram/bin/pacman is owned by pacman 3.5.4-1\r\nExit 0",
+             " -Qo /ram/bin/pacman")
     cases.extend([
         ("pacman -Q", "pacman 3.5.4-1\r\nExit 0"),
         ("pacman -Qq", "pacman\r\nExit 0"),

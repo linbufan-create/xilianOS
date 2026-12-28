@@ -151,7 +151,44 @@ An older query-only session can run the new client without replacing the
 resident program or restarting. Build with `python -B scripts/build_pacman.py`
 and run each operation over UART with the terminal closed, for example
 `pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pacman.elf -Arguments "-Q"`.
-The isolated live test below exercises this route.
+To compare both clients without replacing either file, run
+`pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident -UartClient`.
+It queries the resident program, streams the freshly built client over UART
+for three read-only queries and rechecks the original program. This requires
+an existing trusted bootstrap in RAMFS.
+
+### Changing file modes
+
+The [numeric chmod tool](../apps/tools/chmod.c) is a standalone Linux
+i386 program. Use a kernel with syscall 15, a staged pacman and a free
+`/ram/local.pkg.tar.gz` inbox. Close the serial terminal for the transfer.
+
+```powershell
+python -B scripts/pacman_demo.py --chmod
+pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/pm_chmod_gzip.elf -Arguments put
+pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
+```
+
+After installation, substitute the path of an existing RAMFS file you own.
+
+```text
+pacman -U --noconfirm /ram/local.pkg.tar.gz
+pacman -Qkk chmod
+linux /ram/bin/chmod 600 /ram/example
+```
+
+Use three octal digits, optionally prefixed with a zero, and one path.
+For a name starting with a dash, use `./-name`. The utility does not
+recurse or accept symbolic modes or special bits. It exits with 0 on
+success, 2 for invalid syntax and 1 on syscall failure. A kernel without
+`chmod` reports that the call is unavailable. On XilianOS these mode bits
+are single-user metadata and affect launcher eligibility.
+
+The [kernel test](../tests/pacman_chmod.py) installs this tool and a
+data package. It changes the data file from `0644` to `0600`, checks that
+`-Qk` finds the file but `-Qkk` detects the change, and requires both
+removal preview and commit to refuse the modified package. It restores
+the recorded mode, checks the contents and removes both packages.
 
 ### Installing multiple programs
 
@@ -542,10 +579,10 @@ taking a writer lock. Without a format it prints the archive paths.
 `-Su --noconfirm` takes one writer lock and computes its own plan again.
 The upgraded program reads `news.txt` from the data package.
 
-- Pass no target names. Only installed packages with a strictly newer
-  same-name archive participate. An equal or older archive does nothing.
-  A repository-only package stays uninstalled, even if a new version
-  needs it. Install that dependency separately before retrying.
+- Pass no target names. The client starts with installed packages with
+  a strictly newer same-name archive. It then adds any required [new
+  dependencies](#new-dependencies-during-upgrades) to the same transaction.
+  An equal or older archive cannot replace an installed provider.
   `-Suu`, `--needed`, `--asdeps` and `--asexplicit` are rejected.
 - The client checks the offline archives and installed `desc` metadata.
   If nothing is newer, preview prints nothing and commit reports
@@ -555,9 +592,9 @@ The upgraded program reads `news.txt` from the data package.
   proposed final versions, including every unchanged consumer. It
   rejects cycles, conflicting paths, transfers of ownership, damaged
   target files and existing destination records before removing anything.
-  It preserves each package's installation reason.
-- The client snapshots all targets, removes old versions in reverse
-  plan order and installs providers before consumers. It prints success
+  Existing packages retain their reasons. New providers count as dependencies.
+- The client snapshots the packages being replaced, removes old versions
+  in reverse plan order and installs providers before consumers. It prints success
   only after every install succeeds. If a step fails it tries to remove
   the new versions and restore all removed versions from memory. A second
   error can interrupt recovery. There is no journal or power-loss recovery.
@@ -565,6 +602,39 @@ The upgraded program reads `news.txt` from the data package.
   nodes and 640 KiB data pool. Archives, directories, installed files,
   database entries and temporary files all use this space. A successful
   preview does not guarantee enough room to commit.
+
+### New dependencies during upgrades
+
+Suppose you have `motd 1.0-1` and `motd-data 1.10-1` installed. A new
+release now keeps the news in a separate package. Place these three
+archives from `scripts/pacman_demo.py --upgrade` in the offline repository,
+one version per name.
+
+| Package | Requires | Provides |
+| --- | --- | --- |
+| `motd 1.2-1` | `motd-data=1.12-1` | `bin/motd` |
+| `motd-data 1.12-1` | `motd-news=1.0-1` | `bin/motd.txt` |
+| `motd-news 1.0-1` | None | `bin/news.txt` |
+
+`pacman -Qu` shows two updates. To see all three actions in dependency
+order, run `pacman -Sup --print-format=%n-%v`. With the news archive
+missing, both preview and commit refuse the plan. Once the full set is
+available, the following commands apply it and verify the result.
+
+```text
+pacman -Su --noconfirm
+pacman -Qd
+pacman -Qo /ram/bin/news.txt
+pacman -Qqkk
+linux /ram/bin/motd -n
+```
+
+`-Qd` lists the data and news packages. The application stays explicit.
+An already installed provider that meets the final requirements is reused.
+Each newly selected package can introduce further dependencies. Shared
+providers are installed once. Unrelated archives are left alone. An
+unchanged package with a missing dependency cannot trigger an installation
+by itself. File ownership cannot move between packages during a transaction.
 
 ### Upgrading by name
 
@@ -585,7 +655,7 @@ nothing and exits with 1. The upgraded application reads `news.txt`
 from the data package. The client looks up the name in the validated
 directory, so the archive filename can differ from the package name.
 
-An upgrade requires all new dependencies to be installed in advance.
+A named `-S` upgrade needs all its new dependencies installed in advance.
 Each upgrade holds its own lock and commits only the named change.
 If you stop between these commands, the old application can still read
 the upgraded data. For a fresh installation `-S` can also install new
@@ -1130,8 +1200,16 @@ offline database. The port omits downgrade, ignore and replacement rules.
 The [repository adapter](../ports/pacman/repository.c) lends candidate
 objects to the transaction. The sync cache retains ownership of those
 objects. The [local transaction adapter](../ports/pacman/transaction.c)
-builds the final dependency graph, orders the replacements and manages
-snapshots and rollback. This differs from a full Arch repository resolver.
+checks each incoming package against the proposed final versions using
+`alpm_find_satisfier`. Missing names are looked up in the same cache.
+The adapter appends only required providers, orders the resulting graph
+and tracks which entries have old snapshots. If an install fails, it
+removes the new entries in reverse order and restores only the snapshots.
+This differs from a full Arch repository resolver.
+
+The [i386 POSIX adapter](../ports/pacman/posix.c) uses syscall 33 for
+libalpm's `access` checks. On an older kernel, only `ENOSYS` for `F_OK`
+falls back to `stat64`. Permission errors propagate unchanged.
 
 The [local query adapter](../ports/pacman/local_query.c) validates the
 full path and checks every candidate's libalpm file list against the
@@ -1219,6 +1297,9 @@ client, bootstrap and query fixture.
 python -B scripts/pacman_demo.py
 python -B scripts/pacman_demo.py --tools
 python -B scripts/pacman_demo.py --upgrade
+python -B scripts/pacman_demo.py --chmod
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/chmod_wsl.py build/chmod_tool.elf -v
+python -B tests/pacman_chmod.py
 python -B scripts/pacman_demo.py --archive build/machine-1.0-1-i386.pkg.tar
 python -B tests/prepare_tinf.py -v
 python -B tests/pacman_archive.py
@@ -1257,6 +1338,7 @@ python -B tests/pacman_upgrade.py --named
 python -B tests/pacman_upgrade.py --named --asdeps
 python -B tests/pacman_upgrade.py --named --sysupgrade
 python -B tests/pacman_upgrade.py --named --sysupgrade --desktop
+python -B tests/pacman_autodeps.py
 python -B tests/pacman_sync.py
 python -B tests/pacman_multi_sync.py
 python -B tests/pacman_recurse.py build/XilianOS.bin
@@ -1264,6 +1346,7 @@ python -B tests/pacman_database.py build/XilianOS.bin
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
+pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident -UartClient
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Gzip
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Tools -Gzip
@@ -1361,6 +1444,21 @@ On an idle board with the [live test prerequisites](#tests), run
 The script stages a private pair, checks both previews under a lock marker,
 commits the upgrade and repeats it. It verifies both installation reasons,
 payloads and `motd -n` before removing only the temporary fixtures.
+
+The [split-package test](../tests/pacman_autodeps.py) traces libalpm's
+`access` calls. Add `--legacy` with an older raw kernel path to require
+the `stat64` fallback. In the emulated RAMFS it leaves just enough nodes
+to install the new dependency and replace the data package, then forces
+creation of the final `files` record to fail. It checks the original
+versions, reasons and payloads and verifies the retry. The WSL suite
+also tests short writes to a payload and to the database during a mixed
+transaction.
+
+On a running board use
+`pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -AutoDeps`.
+This uses a private root without filling RAMFS. It checks the missing
+dependency first, then supplies it and verifies the plan, owner, all
+three payloads, application output and recursive removal.
 
 The [named upgrade tests](../tests/pacman_named_upgrade_wsl.py) check
 changed file sets, version skips, held locks, malformed repositories,

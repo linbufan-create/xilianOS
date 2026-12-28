@@ -108,9 +108,15 @@ static int ram_stat(const char *path, struct xos_stat *st) {
   return 0;
 }
 
-static int ram_mkdir(const char *path) {
+int ram_mkdir_mode(const char *path, unsigned mode) {
   int i = lookup(path, XOS_DT_DIR, 1);
-  return i < 0 ? i : 0;
+  if (i < 0) return i;
+  nodes[i].mode = mode & 0777;
+  return 0;
+}
+
+static int ram_mkdir(const char *path) {
+  return ram_mkdir_mode(path, 0755);
 }
 
 static int ram_remove(const char *path, int directory) {
@@ -191,8 +197,19 @@ unsigned ram_parent(struct file *file) {
   return ((struct node *)file->object)->parent + 1;
 }
 
+// Resolve by object for fchmod: an unlinked file can still have aliases
+// after another file has taken its original name. The mount root and
+// XPM's verified installation markers have fixed permissions.
+int ram_chmod(const char *path, struct file *file, unsigned mode) {
+  int i = file ? (int)((struct node *)file->object - nodes) : lookup(path, 0, 0);
+  if (i < 0) return i;
+  if (!i || nodes[i].installed) return -1;
+  nodes[i].mode = mode & 0777;
+  return 0;
+}
+
 void ram_set_mode(struct file *file, unsigned mode) {
-  ((struct node *)file->object)->mode = mode & 0755;
+  ((struct node *)file->object)->mode = mode & 0777;
 }
 
 // Only the trusted shell can mark a file after installation and readback.

@@ -14,7 +14,7 @@
 #error "The pacman port requires Linux i386 system calls"
 #endif
 
-enum { SYS_STAT64 = 195, SYS_LSTAT64 = 196, SYS_FSTAT64 = 197, SYS_GETDENTS64 = 220 };
+enum { SYS_ACCESS = 33, SYS_STAT64 = 195, SYS_LSTAT64 = 196, SYS_FSTAT64 = 197, SYS_GETDENTS64 = 220 };
 _Static_assert(sizeof(struct stat) == 96 && offsetof(struct stat, st_mode) == 16 &&
                offsetof(struct stat, st_nlink) == 20 && offsetof(struct stat, st_size) == 44 &&
                offsetof(struct stat, st_ino) == 88, "i386 stat64 layout");
@@ -61,9 +61,12 @@ int fstat(int fd, struct stat *st) {
 }
 
 int access(const char *path, int mode) {
-  struct stat st;
   if (mode & ~(R_OK | W_OK | X_OK)) return result(-EINVAL);
-  if (mode != F_OK) return result(-ENOSYS);
+  int rc = xos_call(NULL, SYS_ACCESS, (uintptr_t)path, mode, 0);
+  // Pre-access kernels support only an existence check via stat64.
+  // Never turn EACCES, EROFS or an unsupported mode into success.
+  if (rc != -ENOSYS || mode != F_OK) return result(rc);
+  struct stat st;
   return stat(path, &st);
 }
 
