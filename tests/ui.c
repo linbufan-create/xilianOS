@@ -134,6 +134,7 @@ static void graphics(void) {
   ignored("ui snap right");
   ignored("ui apps");
   ignored("ui pin");
+  ignored("ui favorites");
   ignore_app_jumps();
   ignored("ui move 0 14");
   ignored("ui row 3");
@@ -741,6 +742,13 @@ static void pinned_apps(void) {
   }
   ignored("ui pin");  // The ninth item cannot displace a favorite.
   wide_text(187,26,3,10,1,"8/8");
+  key("ui favorites");
+  key("ui pagedown");
+  wide_text(220,69,2,7,2,"5");
+  wide_text(257,69,2,7,2,"8");
+  key("ui favorites");
+  wide_text(220,69,2,7,2,"5");
+  wide_text(257,69,2,7,2,"9");
   for (unsigned i = 0; i < 8; ++i) {
     key("ui first");
     assert(color_at(wide_frame,191,69) == 10);
@@ -750,6 +758,78 @@ static void pinned_apps(void) {
   assert(!launches);
   for (unsigned i = 0; i < 6; ++i) assert(!fs_remove(paths[i],0));
   puts("XILIANOS UI LAUNCHER FAVORITES PASS");
+}
+
+static void favorites_view(void) {
+  const char *paths[] = {"/ram/bin/id","/ram/bin/id-x","/ram/bin/myid"};
+  for (unsigned i = 0; i < 3; ++i) program(paths[i]);
+  ignored("ui favorites");
+  key("ui apps");
+  ignored("ui  favorites");
+  ignored("ui favorites now");
+  key("ui last");
+  key("ui favorites");
+  wide_text(57,26,9,15,1,"Favorites");
+  wide_text(117,26,3,10,1,"0/8");
+  wide_text(154,26,7,11,3,"Tab All");
+  wide_text(48,82,16,9,1,"No favorites yet");
+  wide_text(48,98,20,13,1,"Tab All, then Insert");
+  ignored("ui open");
+  ignored("ui pick 1");
+  ignored("ui launch");
+  ignored("ui pin");
+  ignore_app_jumps();
+  key("ui favorites");  // Restore the last page, not the first row.
+  wide_text(57,84,UI_APP_NAME,15,3,"id");
+  key("ui find iD");
+  key("ui last");
+  key("ui pin");
+  key("ui first");
+  key("ui pin");
+  key("ui next");
+  key("ui favorites");  // Hidden prefix between pinned exact and substring.
+  wide_text(50,44,UI_APP_NAME,15,2,"iD");
+  wide_text(57,66,UI_APP_NAME,15,3,"id");
+  wide_text(57,84,UI_APP_NAME,14,1,"myid");
+  assert(color_at(wide_frame,69,92) == 11);
+  key("ui favorites");
+  wide_text(57,84,UI_APP_NAME,15,3,"id-x");
+  key("ui favorites");
+  key("ui next");
+  key("ui refresh");
+  wide_text(57,84,UI_APP_NAME,15,3,"myid");
+  key("ui open");
+  wide_text(47,61,9+UI_APP_NAME,11,1,paths[2]);
+  ignored("ui favorites");
+  key("ui back");
+  wide_text(57,84,UI_APP_NAME,15,3,"myid");
+  key("ui favorites");  // Follow the new selection in the full list.
+  wide_text(57,102,UI_APP_NAME,15,3,"myid");
+  key("ui favorites");
+  key("ui find id-x");
+  wide_text(48,82,21,9,1,"No matching favorites");
+  ignored("ui open");
+  key("ui find");
+  wide_text(57,66,UI_APP_NAME,15,3,"myid");  // Discovery order restored.
+  wide_text(57,84,UI_APP_NAME,14,1,"id");
+  assert(!fs_remove(paths[2],0));
+  key("ui pin");  // Do not unpin the successor when the file disappeared.
+  wide_text(57,66,UI_APP_NAME,15,3,"id");
+  wide_text(117,26,3,10,1,"1/8");
+  key("ui pin");
+  wide_text(48,82,16,9,1,"No favorites yet");
+  ignored("ui open");
+  key("ui favorites");
+  wide_text(57,66,UI_APP_NAME,15,3,"id");
+  key("ui favorites");
+  key("ui back");
+  key("ui apps");
+  wide_text(57,26,12,15,1,"Applications");
+  wide_text(57,66,UI_APP_NAME,15,3,"Files");
+  key("ui back");
+  assert(!launches);
+  for (unsigned i = 0; i < 2; ++i) assert(!fs_remove(paths[i],0));
+  puts("XILIANOS UI FAVORITES VIEW PASS");
 }
 
 static void launch_test_app(void) {
@@ -765,6 +845,7 @@ static void applications(void) {
   assert(!fs_mkdir("/ram/bin"));
   ranked_apps();
   pinned_apps();
+  favorites_view();
   program("/ram/bin/test-app");
   program("/ram/bin/unsafe name");
   program("/ram/bin/12345678901234567890123");
@@ -814,6 +895,7 @@ static void applications(void) {
   assert(launches == 1 && ui_active());
   output_row(0,"Loader rejected image");
   ignored("ui pin");
+  ignored("ui favorites");
   ignore_app_jumps();
   output_row(1,"");
   ignored("ui launch");

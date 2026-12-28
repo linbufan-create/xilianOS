@@ -1616,7 +1616,7 @@ def check_inline_filter(viewer, legacy):
 def check_app_list_keys(viewer, legacy):
     apps = panel("Apps 2/6", 0)
     keys = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
-            "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN"}
+            "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN", "Tab": "APP FAVORITES"}
     out = StringIO()
 
     def press(key, state=0, stamp=0):
@@ -1637,7 +1637,7 @@ def check_app_list_keys(viewer, legacy):
     with redirect_stdout(out), patch.object(viewer.root, "focus_displayof",
                                             return_value=viewer.root) as focus:
         viewer.draw(apps)
-        assert "PgDn" in viewer.last and "Insert" in viewer.last
+        assert "PgDn" in viewer.last and "Insert" in viewer.last and "Tab All/Favorites" in viewer.last
         for key, token in keys.items():
             for state in (1, 4, 8, 0x20000):
                 tap(key, state)
@@ -1665,10 +1665,15 @@ def check_app_list_keys(viewer, legacy):
         assert viewer.filter_text == "x" and viewer.panel.find_withtag("filter-caret")
         tap("Escape")
         expect()
-        for frame in (panel("Apps 1/3", 0, tag="W0"), panel("Confirm id", 0),
-                      panel("Output id 1/2", 0), panel("Apps 0/0", 0)):
+        for frame in (panel("Apps 1/3", 0, tag="W0"), panel("Apps 1/2 Pinned", 0, tag="W0"),
+                      panel("Confirm id", 0), panel("Output id 1/2", 0),
+                      panel("Apps 0/0", 0), panel("Apps 0/0 Pinned", 0)):
             viewer.draw(frame)
             for key in keys:
+                if key == "Tab" and viewer.launcher_keys:
+                    tap(key)  # Empty views must always offer a way back.
+                    expect("APP FAVORITES\n")
+                    continue
                 press(key)
                 viewer.draw(apps)
                 tap(key)  # A rejected press stays reserved across readback.
@@ -1683,6 +1688,37 @@ def check_app_list_keys(viewer, legacy):
             expect()
             tap("Home")
             expect("Home\n")
+            viewer.draw(frame)
+            tap("Tab")
+            expect("Tab\n")
+        for scale in (1, 2):
+            viewer.wide_scale = scale
+            unit = 3*scale
+            point = SimpleNamespace(x=160*unit, y=28*unit, state=0)
+            for frame in (apps, panel("Apps 1/2 Pinned", 0, tag="W0"), panel("Confirm test", 0)):
+                viewer.draw(frame)
+                viewer.click(point)  # Blank Pinned count, old frame or modal.
+                expect()
+            pinned = panel("Apps 0/0 Pinned", 0)
+            viewer.draw(pinned)
+            tap("x")
+            viewer.click(point)
+            assert viewer.filter_text is None
+            viewer.double_click(point)
+            for state in (1, 4, 8, 0x20000):
+                viewer.click(SimpleNamespace(x=point.x, y=point.y, state=state))
+            focus.return_value = None
+            viewer.click(point)
+            focus.return_value = viewer.root
+            viewer.inbox.put(pinned)
+            viewer.click(point)
+            viewer.draw(viewer.inbox.get_nowait())
+            expect()
+            viewer.click(point)
+            expect("APP FAVORITES\n")
+            viewer.draw(pinned)
+            viewer.double_click(point)
+            expect()
 
 
 def check_apps(viewer, desktop):
@@ -1698,10 +1734,15 @@ def check_apps(viewer, desktop):
     assert wide_key(status, 31, 40) == wide_key(status, 194, 55) == "F11"
     assert wide_key(status, 202, 40) == wide_key(status, 287, 55) == "FIND"
     assert wide_key(status, 235, 27) == wide_key(confirm, 48, 99) == "Escape"
+    pinned = "UI GUI Apps 5/6 Pinned [HD]"
+    assert wide_key(pinned, 141, 22) == wide_key(pinned, 208, 36) == "APP FAVORITES"
+    assert wide_key(pinned, 141, 21) is None and wide_key(pinned, 209, 36) is None
+    assert wide_key(pinned, 31, 79) == "PICK 2" and wide_key(pinned, 31, 97) is None
     assert wide_key(confirm, 201, 99) == wide_key(confirm, 271, 116) == "F10"
     for x, y in ((200, 99), (272, 99), (201, 98), (201, 117), (310, 165), (65, 65)):
         assert wide_key(confirm, x, y) is None
-    for page in ("Apps 0/1", "Apps 5/4", "Apps 4/68", "Confirm ../id", "Confirm id -u"):
+    for page in ("Apps 0/1", "Apps 5/4", "Apps 4/68", "Apps 1/9 Pinned",
+                 "Apps 0/1 Pinned", "Apps 1/1 pinned", "Confirm ../id", "Confirm id -u"):
         assert wide_key(f"UI GUI {page} [HD]", 220, 7) is None
     original = simpledialog.askstring
     try:

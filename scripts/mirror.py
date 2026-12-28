@@ -29,7 +29,7 @@ APP_QUERY = re.compile(r"[A-Za-z0-9._+-]{0,22}")
 # Tk calls Page Up and Page Down Prior and Next. Use list-specific
 # tokens so a delayed Home cannot reset the underlying workspace.
 APP_LIST_KEYS = {"Home": "APP FIRST", "End": "APP LAST", "Insert": "APP PIN",
-                 "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN"}
+                 "Prior": "APP PAGEUP", "Next": "APP PAGEDOWN", "Tab": "APP FAVORITES"}
 
 
 def channel(n):
@@ -127,6 +127,7 @@ class WideView(NamedTuple):
     output_page: int = 0
     output_pages: int = 0
     dock: bool = False
+    favorites_button: bool = False
 
     @classmethod
     def parse(cls, status, ram=None):
@@ -136,13 +137,18 @@ class WideView(NamedTuple):
             if i > count:
                 return None
             return cls("Output", "", 0, 0, 0, True, output_page=i, output_pages=count)
-        apps = re.fullmatch(r"UI GUI Apps ([0-9]{1,2})/([0-9]{1,2}) \[HD\]", status)
+        apps = re.fullmatch(r"UI GUI Apps ([0-9]{1,2})/([0-9]{1,2})( Pinned)? \[HD\]", status)
         if apps:
             i, count = int(apps[1]), int(apps[2])
-            if i > count or count > 67 or (count and not i):
+            if i > count or count > (8 if apps[3] else 67) or (count and not i):
                 return None
             rows = min(4, count - (i-1)//4*4) if count else 0
-            return cls("Apps", "", 0, 0, rows, True)
+            # The All view has a clickable Pinned count only when it
+            # actually draws the gold P at (145,26). Tab All is always shown.
+            start = 26*160+72
+            label = (ram is not None and ram[start:start+3] == b"\x1a\xaa\xa1"
+                     and ram[start+160:start+163] == b"\x1a\x11\x1a")
+            return cls("Apps", "", 0, 0, rows, True, favorites_button=bool(apps[3] or label))
         if re.fullmatch(r"UI GUI Confirm [A-Za-z0-9._+-]{1,22} \[HD\]", status):
             return cls("Confirm", "", 0, 0, 0, True)
         overlay = re.fullmatch(r"UI GUI (Desktop|Switcher) (Files|Notes|System) \[HD\]", status)
@@ -281,6 +287,8 @@ class WideView(NamedTuple):
                 return None
             if 230 <= x < 289 and 21 <= y < 38:
                 return "Escape"
+            if self.favorites_button and 141 <= x < 209 and 22 <= y < 37:
+                return "APP FAVORITES"
             if 40 <= y < 56:
                 if 31 <= x < 195:
                     return "F11"
@@ -695,7 +703,8 @@ class Viewer:
                     or self.root.focus_displayof() is None or state & ALT):
                 return True
             if list_key:
-                if not ctrl and not state & 1 and self.filter_text is None and self.view.rows:
+                if (not ctrl and not state & 1 and self.filter_text is None
+                        and (self.view.rows or symbol == "Tab")):
                     self.send(APP_LIST_KEYS[symbol])
                 return True
             if not ctrl:
@@ -1038,6 +1047,12 @@ class Viewer:
             self.hover(event)
             return
         key = self.view.key(x, y)
+        if key == "APP FAVORITES":
+            # A double-click may straddle the reply and undo the switch.
+            self.cancel_click = True
+            if (not self.launcher_keys or self.controls or getattr(event, "state", 0) & CTRL_SHIFT
+                    or self.root.focus_displayof() is None):
+                return
         if key:
             self.send(key)
 
@@ -1165,6 +1180,8 @@ class Viewer:
         self.panel.configure(width=self.picture.width(), height=self.picture.height(), cursor="")
         self.panel.itemconfigure(self.image, image=self.picture)
         self.view = WideView.parse(status, ram) if tag == "W" else None
+        if local_tasks and self.view and self.view.favorites_button:
+            self.view = self.view._replace(favorites_button=False)
         self.toggle_slot = self.view.toggle_slot(ram) if self.view and not local_tasks else None
         self.launcher_keys = bool(self.view and self.view.panel and not local_tasks
                                   and not self.view.dock
@@ -1188,7 +1205,8 @@ class Viewer:
         plane = {"P": "160x120 RGB332", "T": "80x30 ANSI16", "W": "320x180 indexed"}[tag]
         self.last = f"{status[3:]}   /   {plane}   /   USB serial"
         if self.launcher_keys and self.view.page == "Apps":
-            self.last += "  /  Home End PgUp PgDn  /  Insert pin/unpin"
+            self.last = (f"{status[3:]}  /  USB serial  /  Home End PgUp PgDn"
+                         "  /  Insert pin/unpin  /  Tab All/Favorites")
         if self.view and self.view.can_place and not (self.view.maximized or self.view.tile):
             self.last += "   /   Alt+Drag window"
         if self.view and self.view.can_place:

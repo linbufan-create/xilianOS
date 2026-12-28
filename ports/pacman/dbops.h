@@ -14,6 +14,11 @@ struct pm_checks {
   } entries[PM_MAX_FILES];
 };
 
+// Includes 23-byte package and version fields, one newline per dependency,
+// and room for 5 size digits, 3 mode digits, 10 checksum digits and a 31-byte path.
+enum { PM_DESC_CAP = 128 + PM_MAX_DEPS * PM_DEP_LEN + 64 * PM_MAX_FILES };
+int pm_db_reason_load(pmdb_t *db, pmpkg_t *info, char *original);
+int pm_db_reason_save(pmdb_t *db, pmpkg_t *info, const char *original);
 int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out);
 int pm_db_read_files(pmdb_t *db, pmpkg_t *info, alpm_list_t **out);
 // 0: checked records, 1: valid records without fingerprints, -1: invalid.
@@ -46,9 +51,6 @@ static int pm_db_parents(const char *base) {
   return 0;
 }
 
-// Includes 23-byte package and version fields, one newline per dependency,
-// and room for 5 size digits, 3 mode digits, 10 checksum digits and a 31-byte path.
-enum { PM_DESC_CAP = 128 + PM_MAX_DEPS * PM_DEP_LEN + 64 * PM_MAX_FILES };
 struct pm_db_records {
   char desc[PM_DESC_CAP], files[16 + 32 * PM_MAX_FILES];
   unsigned marker;
@@ -276,7 +278,7 @@ static int pm_db_parse_deps(char *p, pmpkg_t *info, struct pm_deps *out,
 }
 
 static int pm_db_read_desc(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
-                           struct pm_checks *checks, alpm_list_t *files) {
+                           struct pm_checks *checks, alpm_list_t *files, char *original) {
   if (!out) return -1;
   out->count = 0;
   char *dir = pm_db_path(db, info, NULL, NULL);
@@ -298,6 +300,8 @@ static int pm_db_read_desc(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
   }
   if (close(fd) || done != (unsigned)st.st_size) return -1;
   text[done] = 0;
+  // Parsing splits fields in place. Preserve every original byte for -D.
+  if (original) memcpy(original, text, done+1);
   if (strlen(text) != done || pm_db_parse_deps(text, info, out, checks, files)) {
     out->count = 0;
     return -1;
@@ -306,7 +310,7 @@ static int pm_db_read_desc(pmdb_t *db, pmpkg_t *info, struct pm_deps *out,
 }
 
 int pm_db_read_deps(pmdb_t *db, pmpkg_t *info, struct pm_deps *out) {
-  return pm_db_read_desc(db, info, out, NULL, NULL);
+  return pm_db_read_desc(db, info, out, NULL, NULL, NULL);
 }
 
 // Reserve the stream first, then atomically create a new name. fopen("w")
@@ -376,7 +380,7 @@ int pm_db_read_files(pmdb_t *db, pmpkg_t *info, alpm_list_t **out) {
   return 0;
 }
 
-int pm_db_read_checks(pmdb_t *db, pmpkg_t *info, struct pm_checks *out) {
+static int pm_db_snapshot(pmdb_t *db, pmpkg_t *info, struct pm_checks *out, char *original) {
   if (!out) return -1;
   out->count = 0;
   alpm_list_t *files;
@@ -385,8 +389,12 @@ int pm_db_read_checks(pmdb_t *db, pmpkg_t *info, struct pm_checks *out) {
   for (alpm_list_t *p = files; p; p = p->next)
     if (!pm_canonical(p->data)) return -1;
   struct pm_deps deps;
-  if (pm_db_read_desc(db, info, &deps, out, files)) return -1;
+  if (pm_db_read_desc(db, info, &deps, out, files, original)) return -1;
   return out->count ? 0 : 1;
+}
+
+int pm_db_read_checks(pmdb_t *db, pmpkg_t *info, struct pm_checks *out) {
+  return pm_db_snapshot(db, info, out, NULL);
 }
 
 static int pm_db_entries(char *pkgpath) {
@@ -417,6 +425,55 @@ static int pm_db_entries(char *pkgpath) {
     }
   }
   return closedir(dir) || !ok || seen != 3 ? -1 : 0;
+}
+
+// -D holds the upstream transaction lock throughout. Validate both records
+// before the same-reason fast path, even for an explicit (absent) reason.
+int pm_db_reason_load(pmdb_t *db, pmpkg_t *info, char *original) {
+  struct pm_checks checks;
+  char *dir = pm_db_path(db, info, NULL, NULL);
+  if (!dir) return -1;
+  int invalid = !strcmp(info->name, "pacman") || pm_db_entries(dir);
+  free(dir);
+  return invalid || pm_db_snapshot(db, info, &checks, original) ? -1 : 0;
+}
+
+// A change touches only the reason field. Never truncate or unlink desc.
+// An older kernel can reject rename with ENOSYS without losing the original.
+int pm_db_reason_save(pmdb_t *db, pmpkg_t *info, const char *original) {
+  static const char marker[] = "%REASON%\n1\n\n";
+  char next[PM_DESC_CAP], desc[PATH_MAX], stage[PATH_MAX];
+  unsigned pos = pm_db_header(next, sizeof next, info);
+  if (pos >= sizeof next || strncmp(next, original, pos)) return -1;
+  const char *tail = original + pos;
+  if (info->reason == PM_PKG_REASON_DEPEND) {
+    if (pos + sizeof marker > sizeof next || !strncmp(tail, marker, sizeof marker-1)) return -1;
+    memcpy(next+pos, marker, sizeof marker-1);
+    pos += sizeof marker-1;
+  } else {
+    if (info->reason != PM_PKG_REASON_EXPLICIT || strncmp(tail, marker, sizeof marker-1)) return -1;
+    tail += sizeof marker-1;
+  }
+  if (strlen(tail) >= sizeof next - pos) return -1;
+  strcpy(next+pos, tail);
+
+  char *dir = pm_db_path(db, info, NULL, NULL);
+  if (!dir) return -1;
+  unsigned n = snprintf(stage, sizeof stage, "%s.reason", dir);
+  unsigned m = snprintf(desc, sizeof desc, "%sdesc", dir);
+  free(dir);
+  if (n >= sizeof stage || m >= sizeof desc) return -1;
+  FILE *fp = pm_db_create(stage);
+  if (!fp) return -1;
+  fputs(next, fp);
+  struct stat old, tmp;
+  if (pm_db_finish(fp) || pm_db_contents(stage, next) || pm_db_contents(desc, original) ||
+      lstat(desc, &old) || lstat(stage, &tmp) || old.st_mode != tmp.st_mode) {
+    return unlink(stage) ? PM_DB_INCOMPLETE : -1;
+  }
+  if (!rename(stage, desc)) return 0;
+  if (errno == ENOSYS) fprintf(stderr, "error: kernel lacks rename for database updates\n");
+  return unlink(stage) ? PM_DB_INCOMPLETE : -1;
 }
 
 static int pm_db_restore(const char *path, const char *text) {

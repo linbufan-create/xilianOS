@@ -29,13 +29,19 @@ static unsigned allocated;
 
 unsigned ram_used_kib(void) { return allocated * (BLOCK / 1024); }
 
-// Return a node index or negative errno. Only the last component can be created.
-static int lookup(const char *path, unsigned create, int exclusive) {
+struct destination {
+  const char *name;
+  unsigned parent, len;
+};
+
+// Only the last component can be created. A rename destination uses the
+// same checks but returns its location without allocating a temporary node.
+static int walk(const char *path, unsigned create, int exclusive, struct destination *dest) {
   unsigned parent = 0;
   nodes[0].type = XOS_DT_DIR;
   nodes[0].mode = 0755;
   while (*path == '/') ++path;
-  if (!*path) return exclusive ? -17 : 0;
+  if (!*path) return dest ? -21 : exclusive ? -17 : 0;
   for (;;) {
     const char *name = path;
     while (*path && *path != '/') {
@@ -52,6 +58,14 @@ static int lookup(const char *path, unsigned create, int exclusive) {
       struct node *p = nodes + i;
       if (!p->type) empty = i;
       else if (p->parent == parent && !memcmp(name, p->name, len) && !p->name[len]) break;
+    }
+    if (dest && !*path) {
+      if (i != NODES && nodes[i].type == XOS_DT_DIR) return -21;
+      if (slash) return -20;
+      dest->parent = parent;
+      dest->name = name;
+      dest->len = len;
+      return i == NODES ? 0 : (int)i;
     }
     if (i == NODES) {
       if (*path || !create) return -2;
@@ -70,6 +84,10 @@ static int lookup(const char *path, unsigned create, int exclusive) {
     if (!*path) return exclusive ? -17 : (int)i;
     parent = i;
   }
+}
+
+static int lookup(const char *path, unsigned create, int exclusive) {
+  return walk(path, create, exclusive, NULL);
 }
 
 static unsigned blocks(unsigned n) { return (n + BLOCK - 1) / BLOCK; }
@@ -124,14 +142,40 @@ static int ram_open(struct file *f, const char *path) {
   return 0;
 }
 
-// Native remove retains EBUSY. Linux unlink detaches an open file from
-// the namespace until the last independent open description is closed.
+// Linux unlink and rename detach an open file until the last independent
+// open description is closed. Native remove retains EBUSY.
+static void detach(struct node *p) {
+  if (p->refs) p->parent = NODES;
+  else {
+    truncate_node(p);
+    p->type = 0;
+  }
+}
+
 int ram_unlink(const char *path) {
   int i = lookup(path, 0, 0);
   if (i < 0) return i;
   if (nodes[i].type == XOS_DT_DIR) return -21;
-  if (!nodes[i].refs) return ram_remove(path, 0);
-  nodes[i].parent = NODES;
+  detach(nodes + i);
+  return 0;
+}
+
+int ram_rename(const char *from, const char *to) {
+  int src = lookup(from, 0, 0);
+  if (src < 0) return src;
+  struct node *p = nodes + src;
+  if (p->type != XOS_DT_REG) return -95; // No directory moves or cwd changes.
+  struct destination dest;
+  int dst = walk(to, 0, 0, &dest);
+  if (dst < 0) return dst;
+  if (dst == src) return 0;
+
+  // The kernel runs a single foreground task. No allocation, I/O or
+  // fallible operation remains after this point. Keep the source inode.
+  if (dst) detach(nodes + dst);
+  p->parent = dest.parent;
+  memcpy(p->name, dest.name, dest.len + 1);
+  p->installed = 0; // XPM verified its original path, not this new name.
   return 0;
 }
 

@@ -4,7 +4,12 @@
 # No reboot, persistent storage operation, cwd change or resident replacement.
 param([Parameter(Mandatory)][ValidatePattern('^COM[1-9][0-9]*\z')][string]$Port, [switch]$Gzip,
       [switch]$Tools, [switch]$Dependencies, [switch]$Upgrade, [switch]$Sync, [switch]$SelfCheck,
-      [switch]$ByName, [switch]$Multi, [switch]$GroupRemove, [switch]$AsDeps)
+      [switch]$ByName, [switch]$Multi, [switch]$GroupRemove, [switch]$AsDeps,
+      [switch]$Database, [switch]$LegacyRename)
+if ($LegacyRename -and !$Database) { throw 'Use -LegacyRename with -Database.' }
+if ($Database -and ($Tools -or $Dependencies -or $Upgrade -or $Sync -or $SelfCheck)) {
+  throw 'Use -Database only with the machine fixture.'
+}
 if ($AsDeps -and !$ByName) { throw 'Use -AsDeps with -Upgrade -ByName.' }
 if ($GroupRemove -and !$Multi) { throw 'Use -GroupRemove with -Sync -Multi.' }
 if ($Multi -and !$Sync) { throw 'Use -Multi with -Sync.' }
@@ -681,6 +686,41 @@ try {
   $add = "-U --noconfirm -r $base $base/a"
   Test-XosGuest $pm $add "installed $package 1.0-1`r`nExit 0"
   $installed = $true
+  if ($Database) {
+    # -D uses the same production ELF. Old kernels must refuse a real
+    # change, with a specific ENOSYS diagnostic and no unlink of desc.
+    $record = "$base/db/local/machine-1.0-1"
+    $manual = "-Dr$base --asexplicit --noconfirm machine"
+    $auto = "-Dr$base --asdeps --noconfirm machine"
+    $explicit = "machine: install reason has been set to 'explicitly installed'`r`nExit 0"
+    $dependency = "machine: install reason has been set to 'installed as dependency'`r`nExit 0"
+    Test-XosGuest $pm $manual $explicit
+    Test-XosShell "write $record/.reason held" @('OK')
+    try {
+      Test-XosGuest $pm $auto (
+          "error: could not set install reason for package machine (could not open database)`r`nExit 1")
+    } finally {
+      Test-XosShell "cat $record/.reason" @('held')
+      Test-XosShell "rm $record/.reason" @('OK')
+    }
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosGuest $pm "-Qeq -r $base" "machine`r`nExit 0"
+    if ($LegacyRename) {
+      Test-XosGuest $pm $auto ("error: kernel lacks rename for database updates`r`n" +
+          "error: could not set install reason for package machine (could not update database)`r`nExit 1")
+      Test-XosGuest $pm "-Qdtq -r $base" 'Exit 1'
+    } else {
+      Test-XosGuest $pm $auto $dependency
+      Test-XosGuest $pm "-Qdtq -r $base" "machine`r`nExit 0"
+      Test-XosGuest $pm "-Qe -r $base" 'Exit 1'
+      Test-XosGuest $pm "-Qqkk -r $base" 'Exit 0'
+      Test-XosGuest $pm $auto $dependency
+      Test-XosGuest $pm $manual $explicit
+    }
+    Test-XosShell "ls $base/db/db.lck" @('Not found')
+    Test-XosShell "ls $record/.reason" @('Not found')
+    Test-XosGuest $pm "-Qeq -r $base" "machine`r`nExit 0"
+  }
   Test-XosGuest $pm $add "error: '$base/a': duplicate target`r`nExit 1"
   Test-XosGuest $pm "-Q -r $base" "$package 1.0-1`r`nExit 0"
   $listing = @($members | ForEach-Object { "$package $base/bin/$_" })
@@ -724,4 +764,6 @@ try {
 }
 if ($Tools) { Write-Output 'XILIANOS LIVE PACMAN MULTI-FILE PASS' }
 if ($Gzip) { Write-Output 'XILIANOS LIVE PACMAN GZIP PASS' }
+if ($LegacyRename) { Write-Output 'XILIANOS LIVE PACMAN DATABASE LEGACY REJECTION PASS' }
+elseif ($Database) { Write-Output 'XILIANOS LIVE PACMAN DATABASE RENAME PASS' }
 Write-Output 'XILIANOS LIVE PACMAN TRANSACTION PASS'

@@ -41,7 +41,7 @@ and accepts the shell commands below.
 | --- | --- | --- |
 | M | `ui menu` | Choose an interface |
 | T / G | `tui` / `gui` | Switch directly |
-| Tab | `ui toggle` | Switch renderers in place |
+| Tab outside the HD launcher | `ui toggle` | Switch renderers in place |
 | F1 | `ui files` | Resume Files from Notes or System, or show Storage |
 | F2 / F3 | `ui notes` / `ui system` | Switch directly to Notes or System |
 | F4 | `ui desktop` | Hide or restore the foreground window on the wide desktop |
@@ -64,6 +64,7 @@ and accepts the shell commands below.
 | Escape or Backspace | `ui back` | Parent folder or previous view |
 | Home (outside the HD Apps list) | `ui home` | Open the launcher and leave any saved file view |
 | Insert (HD Apps list) | `ui pin` | Pin or unpin the selected favorite |
+| Tab (HD Apps list) | `ui favorites` | Switch between all applications and favorites only |
 | Home / End (HD Apps list) | `ui first` / `ui last` | Select the first or last match |
 | Page Up / Page Down (HD Apps list) | `ui pageup` / `ui pagedown` | Move four places toward the start or end |
 | R | `ui refresh` | Re-read the current directory |
@@ -220,7 +221,7 @@ Open the HD launcher with **F9**, select a built-in app or a trusted
 program from `/ram/bin`, then tap **Insert**. A gold star marks the
 favorite. Tap **Insert** again to unpin it. Holding the key in the
 serial console can repeat the toggle. From the serial shell,
-use `ui pin` with the Apps list open. Changing a favorite keeps the
+use `ui pin` with the Apps list open. In the full list, changing a favorite keeps the
 selection on the same application and never runs it.
 
 ![Notes and uname pinned in the i386 guest launcher](display/launcher-favorites.png)
@@ -229,6 +230,17 @@ Clear the search box to see favorites first. Each group keeps its
 original order. During a search the stars remain visible and text
 matching takes priority. In the USB viewer, finish editing the filter
 before pressing Insert.
+
+Press **Tab** in the HD Apps list or click the gold **Pinned** counter in
+the wide USB viewer to see favorites only. Return with **Tab** or click
+**Tab All**. In the shell, `ui favorites` toggles the same view.
+The search text applies to both lists. Switching back immediately
+restores the original selection, even if no favorites match. Moving
+to a different favorite selects it in the full list too. Unpinning
+the last visible item leaves an empty list. Tab returns to that item
+in All. Finish editing a search before switching views.
+
+![Favorites view with Notes and uname in the i386 guest](display/launcher-pinned.png)
 
 The counter shows how many of the eight slots are in use. At `8/8`,
 unpin an app before adding another. Favorites survive a trip to the
@@ -578,7 +590,7 @@ python -B tests/desktop_i386.py build/XilianOS.bin
 To export the desktop previews at USB viewer size, supply the path of the
 hardware checkout. This optional step uses Python with Tk and saves
 `task-switcher.png`, `maximized-files.png`, `snapped-windows.png`,
-`applications.png`, `launcher-ranking.png`, `launcher-favorites.png`, `confirm-launch.png` and
+`applications.png`, `launcher-ranking.png`, `launcher-favorites.png`, `launcher-pinned.png`, `confirm-launch.png` and
 `program-output.png` in a new directory under `build/`. The test also
 feeds eight captured placement
 transitions through the USB viewer with synthetic key events. Each
@@ -596,7 +608,9 @@ matches. A held key must not skip another page when the next frame arrives.
 The favorites replay pins `uname` and Notes, checks that the same screen
 returns after leaving for the shell, then unpins both and compares the
 restored list to its original frame. Native checks also exercise name
-collisions, stale entries and a full list of favorites.
+collisions, stale entries and a full list of favorites. The filtered
+view replay checks list switching, a search with no pinned matches and
+the return to All after removing the last visible favorite.
 The desktop regression uses `id` for its application list and confirmation.
 The [package walkthrough](pacman.md#offline-repository) uses `motd`.
 The `motd` command below produces the Applications image above. These

@@ -35,6 +35,8 @@ struct ui_launcher {
   struct ui_result items[UI_APP_LIMIT];
   unsigned pin_count;
   struct ui_result pins[UI_PIN_LIMIT];  // Session only. Lookup uses app and exact name.
+  unsigned favorites;
+  struct ui_result return_to;  // Selected item temporarily hidden by the favorites view.
 };
 
 struct desktop {

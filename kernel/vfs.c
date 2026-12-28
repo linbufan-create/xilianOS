@@ -41,6 +41,12 @@ int fs_remove(const char *path, int directory) {
   return ops->remove ? ops->remove(path, directory) : -30;
 }
 
+int fs_rename(const char *from, const char *to) {
+  const struct fs_ops *ops = route(&from);
+  if (ops != route(&to)) return -18; // EXDEV
+  return ops == &ram_ops ? ram_rename(from, to) : -30;
+}
+
 int fs_open(const char *path, unsigned flags) {
   const struct fs_ops *ops = route(&path);
   if (flags != XOS_O_DIRECTORY) {

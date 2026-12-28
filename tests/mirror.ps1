@@ -92,8 +92,15 @@ $events += @('APP LAST','F9','APP PAGEDOWN','APP FIRST','APP LAST','APP PAGEUP',
              'F5','F9','APP FIRST','APP LAST','APP PAGEUP','APP PAGEDOWN','Q')
 $events += @('APP PIN','F9','APP PIN','APP pin','APP PIN ','Enter','APP PIN','F10','APP PIN','Q',
              'Insert','F9','Insert','Q','F9','APP PIN','Q','F5','F9','APP PIN','Q')
+$events += @('APP FAVORITES','F9','APP PIN','APP favorites','APP FAVORITES ','Tab','APP FAVORITES',
+             'Enter','APP FAVORITES','F10','APP FAVORITES','Q',
+             'F9','Tab','Insert','Home','Tab','Escape','Tab','Q',
+             'F9','APP FAVORITES','Q','F5','F9','APP FAVORITES','Q',
+             'F9','Tab','APP FAVORITES','Q','F9','Tab','Q')
 $keys = @($events | & pwsh -NoProfile -File "$PSScriptRoot/desktop_keys.ps1")
 if ($LASTEXITCODE -or $keys[-1] -cne 'XILIANOS DESKTOP KEYS PASS') { throw 'Desktop keys failed' }
+if ($keys -cnotcontains 'XILIANOS FAVORITES VIEW BRIDGE PASS') { throw 'Favorites view tests missing' }
+Write-Output 'XILIANOS FAVORITES VIEW BRIDGE PASS'
 if ($keys -cnotcontains 'XILIANOS LAUNCHER BRIDGE PASS') { throw 'Launcher bridge tests missing' }
 Write-Output 'XILIANOS LAUNCHER BRIDGE PASS'
 $opts = @(if ($Wide) { '--wide' })

@@ -44,6 +44,11 @@ off_t lseek(int fd, off_t offset, int whence) {
 int mkdir(const char *path, unsigned mode) {
   return result(xos_mkdir(xlc_api, path, mode));
 }
+#ifdef XLC_LINUX_FS
+int rename(const char *oldpath, const char *newpath) {
+  return result(xos_call(xlc_api, 38, (uintptr_t)oldpath, (uintptr_t)newpath, 0));
+}
+#endif
 int unlink(const char *path) {
   return result(xos_unlink(xlc_api, path));
 }

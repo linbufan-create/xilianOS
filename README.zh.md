@@ -67,6 +67,8 @@ pacman -R --noconfirm machine
 
 在 `-S` 或 `-U` 中加 [`--asdeps` 或 `--asexplicit`](docs/pacman.md#setting-the-installation-reason)，可以将本次实际安装或升级的所有包标为依赖或显式安装，包括自动拉取的新依赖。默认升级保留原来的安装原因。`--needed` 跳过的包始终保留原标记。
 
+对已安装且有文件校验记录的包，可以用 `pacman -D --asdeps --noconfirm machine` 标为依赖，或用 `pacman -D --asexplicit --noconfirm machine` 标为显式安装。[修改安装原因](docs/pacman.md#changing-an-installed-packages-reason)只更新一条数据库记录，无需重装程序。实际改写需要支持 RAMFS `rename` 的内核。
+
 [按包名升级](docs/pacman.md#upgrading-by-name)时，将新版归档放进离线仓库，每个包名只保留一个版本。先运行 `pacman -S --needed --noconfirm motd-data`，再运行 `pacman -S --needed --noconfirm motd`。每条命令只升级指定的包，遇到同版本直接跳过，拒绝降级。新版程序如果新增依赖，需要先单独安装。实板测试用 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByName`。
 
 [从归档升级](docs/pacman.md#upgrading-a-local-package)使用 `pacman -U --noconfirm` 加同名高版本归档。客户端会先检查旧文件是否被修改、新版的依赖是否满足，以及升级会不会破坏依赖它的其他包。若写入失败，会尝试从内存恢复旧文件和数据库记录。运行 `pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade` 可在已准备好默认配置的空闲板卡上，用独立的临时目录验证两次升级。
@@ -88,6 +90,10 @@ pacman -R --noconfirm machine
 在文件管理器按 F7 贴靠左侧，按 F2 切到便笺后按 F8 贴靠右侧，即可[边读文件边记笔记](docs/desktop.md#working-side-by-side)。串口镜像也支持把标题栏拖到屏幕两边。点击另一侧可切换焦点，再按同侧快捷键可还原窗口。系统仍为单任务，未聚焦的一侧显示缓存画面。
 
 按 F9 打开[应用启动器](docs/desktop.md#finding-and-launching-applications)，按 F11 搜索内置应用和 `/ram/bin` 下的可执行文件。搜索忽略英文字母大小写，依次显示名称完全匹配、开头匹配和其他包含关键词的结果，同组保留原顺序，绿色下划线标出匹配位置。新版宽屏 USB 镜像也可用 **Ctrl+空格** 打开或收起启动器，在应用列表里直接输入名称，按回车筛选，再按一次回车选择结果。输入时按 Esc 放弃编辑，退格删字，提交空白搜索可清除筛选。列表内字母和数字用于搜索，用方向键或滚轮浏览结果。宽屏列表中，Home 和 End 选中首项和末项，Page Up 和 Page Down 每次移动四项，到头即停。跳转保留筛选条件，不会启动程序。按 **Insert** 可[收藏或取消收藏](docs/desktop.md#launcher-favorites)选中项，最多收藏 8 个应用。搜索框为空时，带金色星标的收藏排在前面。收藏保存在本次系统会话中，重启后清除。
+
+在宽屏应用列表按 **Tab** 或在 USB 镜像中点击金色 **Pinned** 计数，只查看收藏。再按一次 **Tab** 或点 **Tab All** 回到全部应用。切换时保留搜索条件，取消最后一个可见收藏后，返回全部应用仍可定位到刚取消的项目。
+
+![i386 桌面仅显示收藏的 Notes 和 uname](docs/display/launcher-pinned.png)
 
 **Ctrl+F** 和 F11 仍可打开搜索对话框。如果输入法占用了 Ctrl+空格，仍可用 F9。选择 `motd`，核对路径后按 F10 运行，或按 Esc 取消。启动器目前只支持无参数程序。程序结束后，宽屏桌面会显示输出和退出码。按 Enter 回到之前的窗口，按 F12 可重看上次的输出，不会再次运行程序。
 
@@ -349,6 +355,7 @@ linux /sd/ABI.ELF alpha "two words"
 | --- | --- | --- |
 | 3、4、5、6 | read、write、open、close | 每次启动恢复标准输入输出，打开文件时优先使用最低空闲编号 |
 | 19、140 | lseek、_llseek | 常规文件支持 SET、CUR、END，_llseek 写回 8 字节结果。位置仍限 0 至 INT32_MAX |
+| 38 | rename | 在 /ram 内移动或原子替换普通文件，保留源文件的 inode，暂不支持移动目录 |
 | 106、107、108 | stat、lstat、fstat | 64 字节 i386 结构。当前无符号链接，lstat 与 stat 相同 |
 | 195、196、197 | stat64、lstat64、fstat64 | 96 字节 i386 结构，包含宽文件大小和 inode 字段 |
 | 12、183 | chdir、getcwd | Linux 程序可切换工作目录，返回长度包含末尾的 NUL |
@@ -357,9 +364,16 @@ linux /sd/ABI.ELF alpha "two words"
 | 54 | ioctl | /dev/fb0 支持 FBIOGET_VSCREENINFO 和 FBIOGET_FSCREENINFO |
 | 55、221 | fcntl、fcntl64 | 支持 F_DUPFD、F_DUPFD_CLOEXEC、F_GETFD、F_SETFD、F_GETFL 和 F_SETFL 的追加标志 |
 
-每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。CLOEXEC 按描述符保存，目前没有 execve。RAMFS 文件在 unlink 后仍可通过已有描述符读写，最后一个打开实例关闭时回收数据。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
+每个程序有 32 个描述符编号，底层同时容纳 4 个独立打开的文件或目录。CLOEXEC 按描述符保存，目前没有 execve。RAMFS 文件被 unlink 或被改名操作替换后，仍可通过已有描述符读写原文件，最后一个打开实例关闭时回收数据。跨挂载点改名返回 `-EXDEV`。SD 挂载仍只读，Linux 程序不能通过这些调用写卡。
 
 目录缓冲区装不下下一项时保留该项。若连首项也放不下，返回 `-EINVAL`。可用 `lseek(fd, 0, SEEK_SET)` 回到开头，也可恢复先前返回的目录位置。目录变化后位置不保证稳定。元数据使用合成设备号和用户身份，时间字段为零。FAT inode 由路径生成，别名可能不同，哈希也可能碰撞。模式位仅供报告，没有多用户权限隔离。
+
+[改名测试](tests/linux_rename.c)直接调用 i386 系统调用，检查 inode、无效指针，以及目标文件被替换后旧描述符副本的读操作。构建当前内核后，用 Python Unicorn 运行[串口回放](tests/linux_rename.py)，同一个 ELF 会在模拟器内执行两次。在支持 i386 的 Linux 上，可以把新建的可写空目录作为唯一参数传给同一份 `RENAME.ELF`，对照运行结果。
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_rename.c -Output build/RENAME.ELF
+python -B tests/linux_rename.py build/XilianOS.bin build/RENAME.ELF
+```
 
 [独立文件测试](tests/linux_files.c)在私有目录中以排他方式创建 stage2，测试成功后删除。常规内核可运行 `linux :files /ram`，成功时输出 `i386 files OK` 和 `Exit 0`。使用 `linux :files /sd/XOSTEST.TXT readonly` 仅检查已有文件的元数据、定位和读取。以下板级测试从 XL32 READY 开始，使用合成 FAT32 卷，不改写实卡。WSL Ubuntu 和开发板执行相同的 FILES.ELF。
 

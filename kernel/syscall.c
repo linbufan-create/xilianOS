@@ -190,6 +190,11 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
         int rc = user_path(a);
         return rc ? rc : path_cd(guest_cwd, (const char *)a);
       }
+      case 38: { // rename, regular files within RAMFS only
+        int rc = user_path(a);
+        if (!rc) rc = user_path(b);
+        return rc ? rc : path_rename(guest_cwd, (const char *)a, (const char *)b);
+      }
       case 183: { // getcwd returns the number of bytes including the terminating NUL.
         unsigned n = path_size(guest_cwd);
         if (n > b) return -34;

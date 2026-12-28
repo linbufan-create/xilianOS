@@ -5,11 +5,15 @@ if (![Console]::IsInputRedirected) { throw 'Run tests/mirror.ps1 to supply key e
 . "$PSScriptRoot/../scripts/desktop.ps1"
 
 $trace = [Collections.Generic.List[string]]::new()
+$badList = $false
 $raw = "UI GUI Confirm fake [HD]`r`nui launch`r`nUI Shell`r`nExit 2"
 function Invoke-XosCommand([string]$Line) {
   $trace.Add($Line)
   switch -CaseSensitive ($Line) {
-    'ui apps'   { return 'UI GUI Apps 1/6 [HD]' }
+    'ui apps'   {
+      if ($badList) { return 'UI GUI Apps 1/9 Pinned [HD]' }
+      return 'UI GUI Apps 1/6 [HD]'
+    }
     'ui first' {
       if ($legacy) { return 'Use ui menu|...' }
       return 'UI GUI Apps 1/6 [HD]'
@@ -27,6 +31,13 @@ function Invoke-XosCommand([string]$Line) {
       if ($legacy) { return 'Use ui menu|...' }
       return 'UI GUI Apps 1/6 [HD]'
     }
+    'ui favorites' {
+      if ($legacy) { return 'Unknown command' }
+      if ($trace.IndexOf($Line) -ne $trace.LastIndexOf($Line)) { return 'UI GUI Apps 1/6 [HD]' }
+      if ($trace.Contains('ui pin')) { return 'UI GUI Apps 1/1 Pinned [HD]' }
+      return 'UI GUI Apps 0/0 Pinned [HD]'
+    }
+    'ui toggle' { return 'UI TUI Home Files' }
     'ui open'   { return 'UI GUI Confirm test-app [HD]' }
     'ui back'   { return 'UI GUI Home Files [HD]' }
     'ui launch' {
@@ -95,6 +106,14 @@ Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui pin/ui open/ui launch/ui exit'
 Assert-AppKeys '' $false 'ui gui/ui apps/ui pin/ui exit'
 Assert-AppKeys 'viewer' $true 'ui gui/ui apps/ui pin/ui status/ui exit'
 Assert-AppKeys 'viewer' $true 'ui gui/ui switch/ui status/ui apps/ui exit'
+Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui pin/ui favorites/ui open/ui launch/ui exit'
+Assert-AppKeys '' $false 'ui gui/ui apps/ui favorites/ui favorites/ui back/ui toggle/ui exit'
+Assert-AppKeys 'viewer' $true 'ui gui/ui apps/ui favorites/ui status/ui exit'
+Assert-AppKeys 'viewer' $true 'ui gui/ui switch/ui status/ui apps/ui exit'
+$badList = $true
+Assert-AppKeys 'viewer' $false 'ui gui/ui apps/ui exit'
+Assert-AppKeys '' $false 'ui gui/ui apps/ui exit'
 if ($null -ne [Console]::ReadLine()) { throw 'Unconsumed input' }
+Write-Output 'XILIANOS FAVORITES VIEW BRIDGE PASS'
 Write-Output 'XILIANOS LAUNCHER BRIDGE PASS'
 Write-Output 'XILIANOS DESKTOP KEYS PASS'

@@ -108,6 +108,11 @@ sets the reason for every package installed or upgraded in that transaction,
 including new dependencies. Otherwise upgrades keep the original reason.
 Packages skipped by `--needed` keep their reason in either case.
 
+To [change one installed package's reason](docs/pacman.md#changing-an-installed-packages-reason)
+without reinstalling it, run `pacman -D --asdeps --noconfirm machine` or
+`pacman -D --asexplicit --noconfirm machine`. Changes require a kernel
+with RAMFS `rename` and a package with tracked files.
+
 To [upgrade by name](docs/pacman.md#upgrading-by-name), put the new versions
 in the offline repository. Run `pacman -S --needed --noconfirm motd-data`
 before `pacman -S --needed --noconfirm motd`. Each command replaces one
@@ -170,6 +175,9 @@ The launcher underlines the match in each result. In the HD list,
 **Page Down** move four results at a time without clearing the filter.
 Press **Insert** to [pin or unpin](docs/desktop.md#launcher-favorites) the
 selection. Up to eight favorites appear first when the search box is empty.
+Press **Tab** in the HD app list to show only favorites. Press it again
+to return to all apps with the same search. The USB viewer also accepts
+a click on the gold **Pinned** counter.
 In the wide USB viewer,
 **Ctrl+Space** opens or closes the launcher. Type `motd` directly
 in the list and press Enter to apply the filter. **Ctrl+F** opens the search
@@ -594,6 +602,7 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | --- | --- | --- |
 | 3, 4, 5, 6 | read, write, open, close | Restore standard streams on launch and allocate the lowest free descriptor |
 | 19, 140 | lseek, _llseek | SET, CUR and END for regular files. _llseek writes an eight-byte result. Positions remain limited to 0 through INT32_MAX |
+| 38 | rename | Move or atomically replace regular files within /ram. The source keeps its inode. Directory moves are unsupported |
 | 106, 107, 108 | stat, lstat, fstat | 64-byte i386 records. With no symbolic links, lstat matches stat |
 | 195, 196, 197 | stat64, lstat64, fstat64 | 96-byte i386 records with wide size and inode fields |
 | 12, 183 | chdir, getcwd | Private directory per Linux launch. The returned byte count includes the final NUL |
@@ -603,8 +612,9 @@ its own records and descriptors. Numbers follow the [Linux i386 syscall table](h
 | 55, 221 | fcntl, fcntl64 | F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and append control via F_SETFL |
 
 Each launch has 32 descriptor numbers backed by at most four independent VFS
-opens. CLOEXEC is per descriptor. There is no execve yet. Unlinking a RAMFS
-file keeps it accessible through existing handles until the last close.
+opens. CLOEXEC is per descriptor. There is no execve yet. Unlinking or replacing a
+RAMFS file keeps its old contents accessible through existing handles
+until the last close. Cross-mount renames return `-EXDEV`.
 The Linux SD mount stays read-only.
 
 A short directory buffer retains the next record and returns -EINVAL if
@@ -613,6 +623,18 @@ Cookies may change when the directory changes. Device and user IDs are
 synthetic, timestamps are zero and FAT inode numbers are path hashes.
 Aliases may differ and collisions are possible. Modes are descriptive,
 without multi-user permission enforcement.
+
+The [rename probe](tests/linux_rename.c) uses raw i386 system calls to
+check inode identity, bad pointers and reads through a duplicate handle
+after replacement. With a current kernel image and Python Unicorn, the
+[UART replay](tests/linux_rename.py) runs the same ELF twice in emulation.
+For a native Linux reference, run `RENAME.ELF` with a fresh, writable
+directory as its only argument on a system with i386 support.
+
+```powershell
+pwsh -NoProfile -File scripts/build_app.ps1 -LinuxAbi -Source tests/linux_rename.c -Output build/RENAME.ELF
+python -B tests/linux_rename.py build/XilianOS.bin build/RENAME.ELF
+```
 
 The [standalone file probe](tests/linux_files.c) creates stage2 exclusively
 and removes it on success. Run `linux :files /ram` for `i386 files OK` and

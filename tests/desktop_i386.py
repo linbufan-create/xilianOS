@@ -79,7 +79,7 @@ def save_frames(items, hardware):
     return directory
 
 
-def save_previews(switcher, files, split, apps, review, output, ranked, favorites, hardware):
+def save_previews(switcher, files, split, apps, review, output, ranked, favorites, pinned, hardware):
     return save_frames([("Task switcher", "task-switcher.png", switcher),
                         ("Maximized Files", "maximized-files.png", files),
                         ("Snapped windows", "snapped-windows.png", split),
@@ -87,7 +87,8 @@ def save_previews(switcher, files, split, apps, review, output, ranked, favorite
                         ("Confirm launch", "confirm-launch.png", review),
                         ("Program output", "program-output.png", output),
                         ("Launcher ranking", "launcher-ranking.png", ranked),
-                        ("Launcher favorites", "launcher-favorites.png", favorites)], hardware)
+                        ("Launcher favorites", "launcher-favorites.png", favorites),
+                        ("Favorites view", "launcher-pinned.png", pinned)], hardware)
 
 
 def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, drags, menus):
@@ -192,15 +193,19 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
         # Match each scoped viewer token to a real guest navigation command.
         # Hold over readback to ensure a pin isn't undone or a page skipped.
         list_keys = {"ui first": "Home", "ui last": "End", "ui pageup": "Prior",
-                     "ui pagedown": "Next", "ui pin": "Insert"}
+                     "ui pagedown": "Next", "ui pin": "Insert", "ui favorites": "Tab"}
         replayed = set()
+        views = set()
         for index, (line, status) in enumerate(cases):
             if line not in list_keys or not status.startswith("UI GUI Apps "):
                 continue
             draw(index)
             event = SimpleNamespace(keysym=list_keys[line], state=0)
             output = StringIO()
-            expected = "" if status == "UI GUI Apps 0/0 [HD]" else "APP " + line[3:].upper() + "\n"
+            empty = cases[index-1][1].startswith("UI GUI Apps 0/0 ")
+            expected = "APP " + line[3:].upper() + "\n"
+            if empty and line != "ui favorites":
+                expected = ""
             with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
                 viewer.key(event)
                 if viewer.busy != bool(expected):
@@ -212,8 +217,28 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
                 raise AssertionError((index, line, output.getvalue()))
             if expected:
                 replayed.add(line)
+            if line == "ui favorites":
+                # Replay both the gold Pinned label and the Tab All button
+                # from real guest pixels. A blank header has no click target.
+                draw(index)
+                if not viewer.view.favorites_button:
+                    continue
+                unit = viewer.picture.width() // 320
+                point = SimpleNamespace(x=170*unit, y=29*unit)
+                output = StringIO()
+                with patch.object(window, "focus_displayof", return_value=window), redirect_stdout(output):
+                    viewer.click(point)
+                    if not viewer.busy:
+                        raise AssertionError(f"No Favorites click at prompt {index}")
+                    draw(index+1)
+                    viewer.double_click(point)
+                if output.getvalue() != expected or viewer.busy:
+                    raise AssertionError((index, line, output.getvalue()))
+                views.add(" Pinned " in status)
         if replayed != set(list_keys):
             raise AssertionError(f"Missing launcher shortcut replay: {set(list_keys) - replayed}")
+        if views != {False, True}:
+            raise AssertionError("Missing All/Favorites click direction")
 
         # Press over the window body, then release Alt before the button.
         # A delayed second press must neither select a row nor undo the drop.
@@ -335,6 +360,7 @@ def check_viewer_frames(hardware, cases, frames, transitions, scrolls, clicks, d
     print(f"XILIANOS I386 INLINE FILTER REPLAY PASS ({filter_actions} transitions)")
     print("XILIANOS I386 LAUNCHER NAVIGATION REPLAY PASS")
     print("XILIANOS I386 LAUNCHER FAVORITES REPLAY PASS")
+    print("XILIANOS I386 FAVORITES VIEW REPLAY PASS")
     print(f"XILIANOS I386 LAUNCHER SHORTCUT REPLAY PASS ({launcher_actions} transitions)")
     print(f"XILIANOS I386 WINDOW MENU REPLAY PASS ({len(menus)} transitions)")
     print(f"XILIANOS I386 ALT DRAG REPLAY PASS ({len(drags)} transitions)")
@@ -534,6 +560,9 @@ def test(kernel, hardware=None):
     catalog = gui("ui find", "Apps 1/6")
     gui("ui pagedown", "Apps 5/6")
     jump_tail = gui("ui last", "Apps 6/6")
+    empty_favorites = gui("ui favorites", "Apps 0/0 Pinned")
+    stationary += [gui(s, "Apps 0/0 Pinned") for s in ("ui open", "ui pick 1", "ui pin", *jumps)]
+    return_tail = gui("ui favorites", "Apps 6/6")
     # Pin uname from the last page. An explicit Open must still review
     # the same executable. Searching E gives the prefix echo priority.
     gui("ui pin", "Apps 1/6")
@@ -547,6 +576,25 @@ def test(kernel, hardware=None):
     gui("ui pin", "Apps 3/5")  # Notes stays third while filtered.
     gui("ui find", "Apps 1/6")
     favorites = gui("ui next", "Apps 2/6")
+    pinned_view = gui("ui favorites", "Apps 2/2 Pinned")
+    stationary += [gui("ui launch", "Apps 2/2 Pinned")]
+    gui("ui open", "Confirm uname")
+    stationary += [gui("ui favorites", "Confirm uname")]
+    pinned_back = gui("ui back", "Apps 2/2 Pinned")
+    pinned_refresh = gui("ui refresh", "Apps 2/2 Pinned")
+    no_match = gui("ui find id", "Apps 0/0 Pinned")
+    stationary += [gui("ui open", "Apps 0/0 Pinned")]
+    gui("ui favorites", "Apps 1/1")
+    no_match_again = gui("ui favorites", "Apps 0/0 Pinned")
+    gui("ui find E", "Apps 1/2 Pinned")
+    gui("ui next", "Apps 2/2 Pinned")
+    gui("ui favorites", "Apps 5/5")
+    gui("ui open", "Confirm uname")
+    gui("ui back", "Apps 5/5")
+    gui("ui favorites", "Apps 2/2 Pinned")
+    gui("ui find", "Apps 1/2 Pinned")
+    gui("ui next", "Apps 2/2 Pinned")
+    restored_all = gui("ui favorites", "Apps 2/6")
     step("ui exit", "UI Shell")
     gui("gui", "Home Files")
     gui("ui apps", "Apps 1/6")
@@ -556,6 +604,13 @@ def test(kernel, hardware=None):
     gui("ui pin", "Apps 6/6")
     gui("ui first", "Apps 1/6")
     unpinned = gui("ui pin", "Apps 2/6")
+    gui("ui pin", "Apps 1/6")
+    gui("ui favorites", "Apps 1/1 Pinned")
+    empty_after_unpin = gui("ui pin", "Apps 0/0 Pinned")
+    return_unpinned = gui("ui favorites", "Apps 2/6")
+    gui("ui favorites", "Apps 0/0 Pinned")
+    gui("ui back", "Home Files")
+    reopened_apps = gui("ui apps", "Apps 1/6")
     gui("ui last", "Apps 6/6")
     stationary += [gui(s, "Apps 6/6") for s in ("ui last", "ui pagedown")]
     jump_two = gui("ui pageup", "Apps 2/6")
@@ -592,7 +647,8 @@ def test(kernel, hardware=None):
     output = launch("id", "uid=1000 gid=1000\r\nExit 0")
     stale_output = [gui(cmd, "Output id 1/1") for cmd in
                     ("ui launch", "ui apps", "ui output", "ui pick 4", "ui prev", "ui next",
-                     "ui switch", "ui desktop", "ui note Overwritten", "ui find uname", "ui pin", *jumps)]
+                     "ui switch", "ui desktop", "ui note Overwritten", "ui find uname",
+                     "ui pin", "ui favorites", *jumps)]
     after_output = gui("ui open", "Home Files")
     reopen = gui("ui output", "Output id 1/1")
     gui("ui back", "Home Files")
@@ -679,6 +735,19 @@ def test(kernel, hardware=None):
             or pinned[87*160+94:87*160+97] != bytes([0x3a, 0xaa, 0xaa])):
         raise AssertionError("Lost launcher favorites, marker or selection after unpin")
     print("XILIANOS I386 LAUNCHER FAVORITES PASS")
+    for a, b in ((tail, return_tail), (pinned_view, pinned_back), (pinned_view, pinned_refresh),
+                 (no_match, no_match_again), (favorites, restored_all), (empty_favorites, empty_after_unpin),
+                 (unpinned, return_unpinned), (catalog, reopened_apps)):
+        if frames[a][0] != frames[b][0]:
+            raise AssertionError(f"Favorites view changed at prompts {a} and {b}")
+    only = frames[pinned_view][0]
+    for y in range(61, 132):
+        span = slice(y*160+16, y*160+97)
+        if only[span] != (pinned[span] if y < 96 else b"\x11"*81):
+            raise AssertionError(f"Favorites view retained a non-favorite or lost a row at y={y}")
+    if frames[empty_favorites][0] == frames[no_match][0]:
+        raise AssertionError("Missing empty favorites state")
+    print("XILIANOS I386 FAVORITES VIEW PASS")
 
     def half(i, x):
         return b"".join(frames[i][0][y*160+x:y*160+x+80] for y in range(30, 130))
@@ -726,6 +795,7 @@ def test(kernel, hardware=None):
     print("Applications SHA256", sha256(frames[apps][0]).hexdigest())
     print("Launcher ranking SHA256", sha256(frames[ranked][0]).hexdigest())
     print("Launcher favorites SHA256", sha256(pinned).hexdigest())
+    print("Favorites view SHA256", sha256(only).hexdigest())
     print("Confirm launch SHA256", sha256(frames[review][0]).hexdigest())
     print("Program output SHA256", sha256(frames[output][0]).hexdigest())
     if hardware is not None:
@@ -752,7 +822,7 @@ def test(kernel, hardware=None):
         ])
         save_previews(frames[cards][0], frames[max_files][0], frames[split][0],
                       frames[apps][0], frames[review][0], frames[output][0], frames[ranked][0],
-                      pinned, hardware)
+                      pinned, only, hardware)
     print("XILIANOS I386 DESKTOP RESUME PASS")
 
 

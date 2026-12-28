@@ -31,6 +31,15 @@ int main(void) {
   assert(fs_write(b, "XX", 2) == -28);
   assert(fs_lseek(b, 0, 1) == PAGE - 1);
   assert(!fs_stat("/ram/abc/b", &st) && st.size == 1);
+  // Even a completely full block pool can move a live file across directories.
+  assert(ram_used_kib() == CAP / 1024);
+  ram_mark_installed(fs_file(b));
+  assert(!fs_rename("/ram/abc/b", "/ram/abc//b") && ram_installed("/ram/abc/b"));
+  assert(!fs_rename("/ram/abc/b", "/ram/abc/nested/longer"));
+  assert(fs_stat("/ram/abc/b", &st) == -2);
+  assert(ram_executable("/ram/abc/nested/longer") && !ram_installed("/ram/abc/nested/longer"));
+  assert(!fs_rename("/ram/abc/nested/longer", "/ram/abc/b"));
+  assert(fs_lseek(b, 0, 1) == PAGE - 1 && ram_used_kib() == CAP / 1024);
   assert(fs_lseek(b, 0, 0) == 0 && fs_read(b, buf, 1) == 1 && buf[0] == 'B');
   assert(fs_lseek(a, PAGE - 1, 0) == PAGE - 1);
   assert(fs_read(a, buf, sizeof buf) == PAGE && buf[0] == 'M');
@@ -54,6 +63,16 @@ int main(void) {
     assert(fd == 3 && !fs_close(fd));
   }
   assert(fs_open("/ram/full", CREATE) == -28);
+  // No spare node is required, even when replacing another file.
+  assert(!fs_rename("/ram/node0", "/ram/moved"));
+  assert(fs_stat("/ram/node0", &st) == -2 && !fs_stat("/ram/moved", &st));
+  assert(fs_open("/ram/full", CREATE) == -28);
+  int victim = fs_open("/ram/node1", XOS_O_WRONLY);
+  assert(victim == 3 && fs_write(victim, buf, 1) == 1 && !fs_close(victim));
+  assert(ram_used_kib() == PAGE / 1024);
+  assert(!fs_rename("/ram/moved", "/ram/node1"));
+  assert(!ram_used_kib() && !fs_stat("/ram/node1", &st) && !st.size);
+  assert(!fs_mkdir("/ram/freed") && fs_open("/ram/full", CREATE) == -28);
   assert(!fs_remove("/ram/node5", 0) && !fs_mkdir("/ram/new"));
   puts("XILIANOS RAMFS CAPACITY PASS");
   return 0;

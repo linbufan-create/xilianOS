@@ -13,6 +13,44 @@ static unsigned word(const unsigned char *p) {
   return value;
 }
 
+static void rename_open_files(void) {
+  unsigned char p[96];
+  assert(!fs_mkdir("/ram/pkg"));
+  int src = linux_open("/ram/tmp", XOS_O_CREAT | XOS_O_RDWR, 0600);
+  int dst = linux_open("/ram/pkg/desc", XOS_O_CREAT | XOS_O_RDWR, 0755);
+  int alias = linux_dup(dst, 0, 0, 41);
+  int other = linux_open("/ram/pkg/desc", 0, 0);
+  assert(src == 3 && dst == 4 && alias == 5 && other == 6);
+  assert(fs_write(linux_resolve(src), "new", 3) == 3);
+  assert(fs_write(linux_resolve(dst), "old", 3) == 3);
+  assert(!linux_stat(NULL, src, p, 1));
+  unsigned fresh = word(p+88);
+  assert(!linux_stat(NULL, dst, p, 1));
+  unsigned old = word(p+88);
+  assert(old != fresh && ram_used_kib() == 8);
+  assert(!fs_rename("/ram/tmp", "/ram/pkg/desc"));
+  assert(linux_stat("/ram/tmp", 0, p, 1) == -2);
+  assert(!linux_stat("/ram/pkg/desc", 0, p, 1));
+  assert(word(p+88) == fresh && word(p+20) == 1 && (word(p+16) & 0777) == 0600);
+  assert(!linux_stat(NULL, src, p, 1) && word(p+88) == fresh && word(p+20) == 1);
+  assert(!linux_stat(NULL, alias, p, 1) && word(p+88) == old && !word(p+20));
+  assert(!linux_stat(NULL, other, p, 0) && word(p+4) == old && !(word(p+8) >> 16));
+  int current = linux_open("/ram/pkg/desc", 0, 0);
+  assert(current == 7 && linux_seek(src, 0, 1) == 3 && linux_seek(alias, 0, 1) == 3);
+  assert(fs_write(linux_resolve(src), "!", 1) == 1);
+  assert(fs_write(linux_resolve(alias), "?", 1) == 1);
+  assert(fs_read(linux_resolve(current), p, sizeof p) == 4 && !memcmp(p, "new!", 4));
+  assert(fs_read(linux_resolve(other), p, sizeof p) == 4 && !memcmp(p, "old?", 4));
+  assert(!linux_close(dst) && !linux_close(alias) && ram_used_kib() == 8);
+  assert(!linux_close(other) && ram_used_kib() == 4);
+  assert(!linux_close(src) && !linux_close(current));
+  int dir = linux_open("/ram/pkg", 0, 0);
+  assert(dir == 3 && linux_dents(dir, p, sizeof p, 1) == 72);
+  assert(word(p+48) == fresh && !strcmp((char *)p+67, "desc"));
+  assert(!linux_close(dir) && !ram_unlink("/pkg/desc") && !ram_used_kib());
+  assert(!fs_remove("/ram/pkg", 1));
+}
+
 int main(void) {
   unsigned char data[513], *p = data + 1;
   linux_fd_begin();
@@ -77,5 +115,6 @@ int main(void) {
   linux_fd_begin();
   assert(linux_resolve(0) == 0 && linux_resolve(6) == -9);
   assert(!fs_remove("/ram/a", 0) && !fs_remove("/ram/b", 0) && !fs_remove("/ram/c", 0));
+  rename_open_files();
   puts("XILIANOS LINUX FD AND DIRECTORY HOST PASS");
 }

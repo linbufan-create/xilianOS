@@ -8,6 +8,9 @@ typedef struct xlc_file FILE;
 extern FILE *const stdin, *const stdout, *const stderr;
 int vfprintf(FILE *, const char *, va_list);
 int fflush(FILE *);
+#ifdef XLC_LINUX_FS
+int rename(const char *oldpath, const char *newpath);
+#endif
 int printf(const char *format, ...) __attribute__((format(printf,1,2)));
 int fprintf(FILE *, const char *format, ...) __attribute__((format(printf,2,3)));
 int snprintf(char *, size_t, const char *format, ...) __attribute__((format(printf,3,4)));

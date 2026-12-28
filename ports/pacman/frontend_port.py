@@ -11,6 +11,7 @@ from pathlib import Path
 
 # Refuse to apply a line selection to another version or a modified file.
 HASHES = {
+    "database": "74d4a7d8a8ca18102e5a2459096dca2b81fd74bd3c20a001896fad62df0135d5",
     "deptest": "6cdfc53d92cf7a77daa21e94579d19539b7d742413a1a2e11a2afbbd46cd4832",
     "upgrade": "937a5de9569823fe74383b0d66d63f6c2407c53dda3fcd761f0f79ece7a1606a",
     "sync": "205fb842476bb4398c2198823d90fbdfce23c26ae3ed5ad65e64e01d9a77e643",
@@ -47,6 +48,7 @@ def prepare(src: Path, out: Path) -> list[Path]:
         units.append(path)
 
     select("conf")
+    select("database")
     # mbasename, strtrim and the normal (non-progress-bar) log path.
     select("util", (1, 23), (28, 32), 35, (44, 50),
            (53, 55), 57, (63, 65), (73, 87), (184, 191), (298, 326),
@@ -65,8 +67,8 @@ def prepare(src: Path, out: Path) -> list[Path]:
            # The library log callback also enters here, bypassing pm_printf.
            # Keep DB errors out of local info, ownership and full-check output.
            """if(!config) return vfprintf(stream, format, args);
-if(level == PM_LOG_ERROR && (config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE ||
-        config->op == PM_OP_UPGRADE)) stream = stderr;
+if(level == PM_LOG_ERROR && (!config->op || config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE ||
+        config->op == PM_OP_UPGRADE || config->op == PM_OP_DATABASE)) stream = stderr;
 if(config->op == PM_OP_QUERY && level == PM_LOG_ERROR &&
         (config->op_q_isfile || config->op_q_info || config->op_q_owns || config->op_q_check >= 2 ||
          config->op_q_foreign || config->op_q_unrequired || config->op_q_upgrade ||
@@ -285,6 +287,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "       %s -Qm [-tq] [PACKAGE ...]  --query --foreign\n"
            "       %s -Qt [-q]  [PACKAGE ...]  --query --unrequired\n", myname, myname, myname);
     printf("       %s -Qkk [-q] [PACKAGE ...]  check installed files against XOS records\n", myname);
+    printf("       %s -D --noconfirm (--asdeps|--asexplicit) PACKAGE  --database\n", myname);
     printf("       %s -T [DEPENDENCY ...]\n", myname);
     printf("       %s -Ss [-q] [TERM ...]    --sync --search\n"
            "       %s -Si PACKAGE [...]      --sync --info\n", myname, myname);
@@ -309,7 +312,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "if(!config->dbpath) cleanup(EXIT_FAILURE);",
            (376, 383), (397, 401),
            # Operation, global, query and offline sync options.
-           (423, 426), (430, 463), (478, 479),
+           (423, 463), (478, 479),
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);", (480, 483),
            "if(!config->configfile) return(1);", 484, (512, 514),
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);",
@@ -318,7 +321,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            "if(!*optarg || strlen(optarg) >= PATH_MAX) return(1);",
            "free(config->rootdir); config->rootdir = strdup(optarg);",
            "if(!config->rootdir) return(1);", "break;",
-           (519, 522), (534, 536), (538, 539),
+           (519, 532), (534, 536), (538, 539),
            # A repeated -i is unsupported. Saturate both upstream unsigned
            # shorts so long option clusters cannot wrap back to zero.
            "case 'i': config->op_q_info = config->op_q_info ? 2 : 1; break;",
@@ -332,12 +335,12 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
            (580, 584), (595, 605), (607, 608), (615, 625),
            "case 'i': config->op_s_info = config->op_s_info ? 2 : 1; break;",
            (629, 631), (639, 642),
-           (644, 653), 'const char *optstring = "QRSTUVb:dehiklmopqr:stu";',
-           (655, 656), (658, 664), (669, 670), (673, 674), (676, 678), 680,
+           (644, 653), 'const char *optstring = "DQRSTUVb:dehiklmopqr:stu";',
+           (655, 664), (669, 670), (673, 674), (676, 678), 680,
            '{"file", no_argument, 0, XOS_OPT_FILE},',
            '{"print", no_argument, 0, XOS_OPT_PRINT},',
            (683, 684), (686, 688), (694, 695), 702, (705, 706),
-           (708, 753), (757, 781),
+           (708, 781),
            # Never mix an unsupported operation/option pair into stdout.
            r'pm_fprintf(stderr, PM_LOG_ERROR, _("invalid option\n"));', (783, 788),
            "char *target = strdup(argv[optind]);",
@@ -363,7 +366,14 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: conflicting local query flags\n");
     return(1);
 }""",
-           r"""if(config->op == PM_OP_REMOVE || config->op == PM_OP_UPGRADE || config->op == PM_OP_SYNC) {
+           r"""if(config->op == PM_OP_REMOVE || config->op == PM_OP_UPGRADE ||
+        config->op == PM_OP_SYNC || config->op == PM_OP_DATABASE) {
+    /* The local adapter atomically replaces one desc, not a group. */
+    if(config->op == PM_OP_DATABASE && (!config->noconfirm || !pm_targets ||
+            pm_targets->next || !strcmp(pm_targets->data, "pacman"))) {
+        pm_fprintf(stderr, PM_LOG_ERROR, "invalid option: specify --noconfirm and one non-bootstrap package\n");
+        return(1);
+    }
     /* Reject parent traversal before the guest's lexical normalization. */
     for(const char *p = config->rootdir; p && (p = strchr(p, '/')); ++p) {
         if(p[1] == '.' && p[2] == '.' && (!p[3] || p[3] == '/')) {
@@ -432,7 +442,7 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
                 "invalid option: specify --noconfirm and at least one package name");
         return(1);
     }
-    if(config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE) {
+    if(config->op == PM_OP_SYNC || config->op == PM_OP_REMOVE || config->op == PM_OP_DATABASE) {
         if(config->op == PM_OP_SYNC && config->quiet) {
             pm_printf(PM_LOG_ERROR, "invalid option: --quiet requires --list or --search for offline sync\n");
             return(1);
@@ -475,7 +485,8 @@ printf("%s", archive->description[0] ? archive->description : _("None"));""",
     pm_fprintf(stderr, PM_LOG_ERROR, "invalid transaction root\n");
     cleanup(EXIT_FAILURE);
 }""",
-           (1423, 1426), (1456, 1457), (1461, 1462),
+           (1423, 1426), (1456, 1459),
+           "if(ferror(stdout)) ret = EXIT_FAILURE;", (1460, 1462),
            "if(config->print && ferror(stdout)) ret = EXIT_FAILURE;", (1463, 1465),
            "if(config->print && ferror(stdout)) ret = EXIT_FAILURE;", (1466, 1468),
            "if(ferror(stdout)) ret = EXIT_FAILURE;", (1469, 1471),

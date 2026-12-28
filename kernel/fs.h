@@ -11,6 +11,7 @@ int fs_open(const char *path, unsigned flags);
 int fs_write(unsigned fd, const void *buf, unsigned count);
 int fs_mkdir(const char *path);
 int fs_remove(const char *path, int directory);
+int fs_rename(const char *from, const char *to);
 // Shell only: scratch storage overlaps the inactive application arena.
 int fs_publish(const char *name, const uint8_t *data, unsigned size);
 int fs_shell(char *line);

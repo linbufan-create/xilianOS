@@ -14,7 +14,7 @@ SELECTION = {
     "handle": [(1, 28), (30, 66), (74, 96), (124, 141), (241, 257),
                (259, 267), (295, 375)],
     # Unregister, lookups, paths and package cache. No remote database updates.
-    "db": [(1, 31), (33, 44), (65, 96), (209, 231), (301, 366),
+    "db": [(1, 31), (33, 44), (65, 96), (209, 231), (270, 297), (301, 366),
            (454, 490), (492, 525), (580, 596)],
     "log": [(1, 34), (91, 103)],  # Callback only, no log file.
     # Local name, version, install reason and files accessors, allocation, cleanup and sorting.
@@ -177,6 +177,20 @@ def adapt(name, text):
 	if(version == target || version == end - 1 || version[-1] == '-') return(-1);
 	for(version--; version > target && *version != '-'; version--) {}""")
     if name == "db":
+        # Keep the upstream setter and same-reason fast path. Populate
+        # the cache from a verified snapshot before consulting its reason.
+        text = replace_once(text, "int SYMEXPORT alpm_db_set_pkgreason",
+                            '#include "dbops.h"\nint SYMEXPORT alpm_db_set_pkgreason')
+        text = replace_once(text, "if(alpm_pkg_get_reason(pkg) == reason) {",
+                            """char original[PM_DESC_CAP];
+    if(pm_db_reason_load(db, pkg, original)) RET_ERR(PM_ERR_DB_OPEN, -1);
+    pmpkgreason_t before = alpm_pkg_get_reason(pkg);
+    if(before == reason) {""")
+        text = replace_once(text, "if(_alpm_local_db_write(db, pkg, INFRQ_DESC)) {",
+                            """int status = pm_db_reason_save(db, pkg, original);
+    if(status) {
+        pkg->reason = before;
+        if(status == PM_DB_INCOMPLETE) RET_ERR(PM_ERR_TRANS_ABORT, -1);""")
         if text.count("sprintf(db->_path,") != 2:
             raise ValueError("unexpected database path construction")
         text = replace_once(text, "_alpm_pkghash_free(db->pkgcache);",

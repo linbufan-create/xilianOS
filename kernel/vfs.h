@@ -45,6 +45,7 @@ unsigned ram_used_kib(void);
 unsigned ram_parent(struct file *file);
 void ram_set_mode(struct file *file, unsigned mode);
 int ram_unlink(const char *path);
+int ram_rename(const char *from, const char *to);
 void ram_mark_installed(struct file *file);
 int ram_installed(const char *path);
 #define XOS_PACMAN_PATH "/ram/bin/pacman"

@@ -1,7 +1,7 @@
 # pacman on XilianOS
 
 XilianOS runs a **local port of pacman 3.5.4** as a static i386 Linux
-executable. It uses the upstream query, sync, upgrade and removal frontends and
+executable. It uses the upstream query, database, sync, upgrade and removal frontends and
 libalpm's local database and transaction state machine. The source comes from the
 [Arch release archive](https://sources.archlinux.org/other/pacman/pacman-3.5.4.tar.gz).
 Use trusted ustar packages (raw or gzip) and a small private database.
@@ -434,12 +434,46 @@ pacman -S --asdeps --noconfirm motd
 The same options work with `-U`. On upgrade, an override replaces the
 old reason only if the transaction commits. A dependency already in
 place and an equal version skipped by `--needed` both keep their reason.
-This port cannot relabel a package in place with `-D`.
 
 The options must precede the targets. The port rejects combining the
 two flags. It also rejects them with `-R`, `-T`, `-Q`, `-Sl`, `-Ss` or
 `-Si`. A `-Sp` or `-Up` preview accepts one flag and leaves the database
 unchanged. Reason flags do not bypass `--noconfirm` for a real install.
+
+### Changing an installed package's reason
+
+To keep a program even when nothing requires it, mark it explicit. To
+let `-Qdt` find it when it has no dependents, mark it as a dependency.
+For example, after installing the `machine` sample, try both settings.
+
+```text
+pacman -D --asdeps --noconfirm machine
+pacman -Qdtq
+pacman -D --asexplicit --noconfirm machine
+pacman -Qeq machine
+pacman -Qkk machine
+```
+
+`-D` (or `--database`) takes one installed package, one reason and
+`--noconfirm`. It refuses the bootstrap package, unexpected directory
+entries and missing or inconsistent fingerprint metadata. It does not
+open the payload or need the archive. Use `-Qkk` to check installed data.
+
+The port builds the upstream `database.c` frontend unchanged. Under
+libalpm's transaction lock, the adapted `alpm_db_set_pkgreason` validates
+`desc` and `files` even if the reason already matches. A change adds or
+removes the `%REASON%` field in an exclusively created sibling `.reason`.
+The client checks the staged bytes, the original record and file modes
+before replacing `desc` with Linux i386 `rename` (38). The version,
+dependencies, checksums, file list and installed programs stay intact.
+Only one record is replaced. This operation has no persistence across
+a RAMFS reset.
+
+On a kernel without `rename`, requesting the existing reason succeeds.
+A change reports `kernel lacks rename for database updates` and exits
+with status 1. The client removes its own staging file and keeps `desc`.
+It never overwrites a pre-existing `.reason`. If cleanup fails, inspect
+the directory before retrying.
 
 ### Finding offline updates
 
@@ -784,7 +818,8 @@ dependencies first. There is no automatic multi-package upgrade.
   `pkgdesc` field may occur once. After trimming surrounding spaces and
   tabs, it must contain 1 to 127 printable ASCII bytes. The client rejects
   malformed metadata even if a search would exclude the package.
-- All writes require `--noconfirm`. A fresh `-S` install accepts several
+- All writes require `--noconfirm`. `-D` changes one tracked package's
+  installation reason. A fresh `-S` install accepts several
   targets and can skip equal versions with `--needed`. `-R` accepts one
   or more names. `-U` accepts several fresh packages together or one
   strictly newer replacement. A reinstall or downgrade
@@ -932,8 +967,8 @@ The selected code retains upstream main, argument and config parsing, query
 dispatch and display, libalpm initialization, local directory scan, hash table,
 cache lookup, sorting and file-list handling. The port removes unsupported
 operations and adds bounded parsing and error propagation. It uses integer
-arithmetic for the hash load threshold. The build switches four translation
-units to `-O0` to avoid BT and BSF on the compact core and checks the linked
+arithmetic for the hash load threshold. The build switches six translation
+units, including `database.c`, to `-O0` to avoid BT and BSF on the compact core and checks the linked
 disassembly. The [POSIX layer](../ports/pacman/posix.c) uses Linux i386
 stat64, fstat64 and getdents64 records. It supports F_OK existence checks
 and absolute paths in XilianOS's namespace without symlinks.
@@ -1056,6 +1091,7 @@ wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_archiv
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_print_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_reason_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_reason_flags_wsl.py -v
+wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_database_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_search_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_local_query_wsl.py -v
 wsl.exe -d Ubuntu --cd (Get-Location).Path --exec python3 -B tests/pacman_check_wsl.py -v
@@ -1072,6 +1108,7 @@ python -B tests/pacman_upgrade.py --named
 python -B tests/pacman_upgrade.py --named --asdeps
 python -B tests/pacman_sync.py
 python -B tests/pacman_multi_sync.py
+python -B tests/pacman_database.py build/XilianOS.bin
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4
 # With the trusted bootstrap already installed
 pwsh -NoProfile -File tests/pacman_live.ps1 -Port COM4 -Resident
@@ -1084,6 +1121,7 @@ pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Upgrade -ByN
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Sync -Multi -GroupRemove
+pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -Database
 pwsh -NoProfile -File tests/pacman_transaction_live.ps1 -Port COM4 -SelfCheck
 ```
 
@@ -1108,6 +1146,17 @@ installed uname program, removal and empty directories. It restores
 the starting view. The [kernel test](../tests/pacman_transaction.py) also
 exercises the resident command, metadata allocation failure, a busy database
 directory, corrupt gzip data and a modified payload. Neither test updates boot media.
+
+`-Database` requires a kernel with `rename`. It checks both reason
+changes, an existing reason, a staging collision and the original
+program. Only for a known older kernel, add `-LegacyRename` to require
+the specific refusal, original reason, cleaned staging file and working
+program. This negative test cannot establish support for a change.
+The [i386 replay](../tests/pacman_database.py) uses `--legacy` for the
+same negative test. With a new kernel the emulator also reserves all
+but one RAMFS node for a lock, checks that a failed update preserves the
+old reason, then frees one node and retries. [WSL tests](../tests/pacman_database_wsl.py) also
+watch database events and force short writes in isolated directories.
 
 `-Tools` uses the four-file package. The live test runs every installed
 program and compares the archive length with the output of the new `wc`.

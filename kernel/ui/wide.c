@@ -320,9 +320,13 @@ static void applications(const struct ui_launcher *p) {
   panel(20,19,280,120,HILL);
   panel(21,20,278,118,PANEL);
   butterfly(40,24,PINK,CORAL);
-  text(57,26,SNOW,"Applications",12);
-  if (p->pin_count) {
-    char count[] = {'0'+p->pin_count,'/','0'+UI_PIN_LIMIT,0};
+  char count[] = {'0'+p->pin_count,'/','0'+UI_PIN_LIMIT,0};
+  text(57,26,SNOW,p->favorites ? "Favorites" : "Applications",12);
+  if (p->favorites) {
+    text(117,26,SUN,count,3);
+    panel(141,22,68,15,HILL);
+    text(154,26,JADE,"Tab All",7);
+  } else if (p->pin_count) {
     text(145,26,SUN,"Pinned",6);
     text(187,26,SUN,count,3);
   }
@@ -333,8 +337,13 @@ static void applications(const struct ui_launcher *p) {
   panel(202,40,86,16,RIM);
   text(230,44,ICE,"Clear",5);
   if (!p->count) {
-    text(48,82,PEACH,"No matching apps",16);
-    text(48,98,ICE,"Try another search",18);
+    if (p->favorites) {
+      text(48,82,PEACH,p->pin_count ? "No matching favorites" : "No favorites yet",21);
+      text(48,98,ICE,p->pin_count ? "Clear or Tab All" : "Tab All, then Insert",20);
+    } else {
+      text(48,82,PEACH,"No matching apps",16);
+      text(48,98,ICE,"Try another search",18);
+    }
     return;
   }
   unsigned matched = 0;

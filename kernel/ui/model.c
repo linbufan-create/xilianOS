@@ -276,6 +276,7 @@ static void status(void) {
       con_putc('/');
       ui_number(number,d.apps.count);
       con_puts(number);
+      if (d.apps.favorites) con_puts(" Pinned");
     }
     con_puts(" [HD]\r\n");
     return;
@@ -442,6 +443,7 @@ static void add_result(struct app_order *order, const char *name, unsigned app) 
   uint8_t offset = 0;
   unsigned pins = d.apps.pin_count;
   int pinned = find_app(d.apps.pins,pins,app,name) < pins;
+  if (d.apps.favorites && !pinned) return;
   if (*d.apps.query) {
     enum app_match match = match_name(name,d.apps.query,&offset);
     if (match == APP_MISS) return;
@@ -504,24 +506,49 @@ static void search_apps(void) {
   fs_close(fd);
 }
 
+// Follow an item across a list rebuild. If it was removed, keep the
+// nearest surviving row on the same page when possible.
+static void refocus_app(const struct ui_result *item, unsigned fallback) {
+  struct ui_launcher *p = &d.apps;
+  struct ui_result selected;
+  memcpy(&selected,item,sizeof selected);
+  search_apps();
+  if (!p->count) return;
+  unsigned i = find_app(p->items,p->count,selected.app,selected.name);
+  if (i == p->count) i = fallback < p->count ? fallback : p->count-1;
+  p->index = i;
+}
+
+static void toggle_favorites(void) {
+  struct ui_launcher *p = &d.apps;
+  // An immediate return from an empty or filtered list restores even a
+  // non-favorite. Explicit navigation in Favorites overrides that choice.
+  if (!p->favorites || !p->return_to.name[0]) {
+    if (p->count) memcpy(&p->return_to,&p->items[p->index],sizeof p->return_to);
+    else p->return_to.name[0] = 0;
+  }
+  p->favorites = !p->favorites;
+  refocus_app(&p->return_to,0);
+}
+
 static int toggle_pin(void) {
   struct ui_launcher *p = &d.apps;
   if (!p->count) return 0;
-  struct ui_result selected;
-  memcpy(&selected,&p->items[p->index],sizeof selected);
+  const struct ui_result *selected = &p->items[p->index];
   char path[sizeof PROGRAMS + UI_APP_NAME+1];
-  if (selected.app == UI_TASKS && !executable(path,selected.name)) {
-    search_apps();
+  if (selected->app == UI_TASKS && !executable(path,selected->name)) {
+    refocus_app(selected,p->index);
     return 1;
   }
   if (p->pin_count == UI_PIN_LIMIT) prune_pins();
-  unsigned i = find_app(p->pins,p->pin_count,selected.app,selected.name);
+  unsigned i = find_app(p->pins,p->pin_count,selected->app,selected->name);
   if (i < p->pin_count) drop_pin(i);
-  else if (p->pin_count < UI_PIN_LIMIT) memcpy(&p->pins[p->pin_count++],&selected,sizeof selected);
+  else if (p->pin_count < UI_PIN_LIMIT) memcpy(&p->pins[p->pin_count++],selected,sizeof *selected);
   else return 0;
-  search_apps();
-  i = find_app(p->items,p->count,selected.app,selected.name);
-  if (i < p->count) p->index = i;
+  // When unpinning the last visible row, Tab can still find it in All.
+  if (p->favorites) memcpy(&p->return_to,selected,sizeof *selected);
+  refocus_app(selected,p->index);
+  if (p->count) p->return_to.name[0] = 0;
   return 1;
 }
 
@@ -581,6 +608,7 @@ static int jump_app(const char *a) {
   else if (a[4] == 'u') i = i > UI_APP_ROWS ? i-UI_APP_ROWS : 0;
   else i = i+UI_APP_ROWS < last ? i+UI_APP_ROWS : last;
   if (i == p->index) return 0;
+  p->return_to.name[0] = 0;
   p->index = i;
   return 1;
 }
@@ -600,6 +628,7 @@ static int app_action(const char *a) {
   } else if (same(a,"apps")) {
     if (p->mode) p->mode = APPS_CLOSED;
     else if (wide_desktop() && !d.switching) {
+      p->favorites = 0;
       p->query[0] = 0;
       search_apps();
     } else return 0;
@@ -611,6 +640,8 @@ static int app_action(const char *a) {
     char path[sizeof PROGRAMS + UI_APP_NAME+1];
     if (r->app != UI_TASKS || !executable(path,r->name)) search_apps();
     else run_program(path,r->name);
+  } else if (same(a,"favorites")) {
+    toggle_favorites();
   } else if (same(a,"pin")) {
     return toggle_pin();
   } else if (verb(a,"find") || same(a,"refresh")) {
@@ -619,10 +650,15 @@ static int app_action(const char *a) {
       unsigned n = word_length(query);
       if (*query && !n) return 0;
       memcpy(p->query,query,n+1);
+      p->return_to.name[0] = 0;
+    } else if (p->favorites && p->count) {
+      refocus_app(&p->items[p->index],p->index);
+      return 1;
     }
     search_apps();
   } else if (same(a,"next") || same(a,"prev")) {
     if (p->count < 2) return 0;
+    p->return_to.name[0] = 0;
     p->index = cycle(p->index,p->count,*a == 'n');
   } else if (same(a,"open") || verb(a,"pick")) {
     if (!p->count) return 0;
@@ -632,6 +668,7 @@ static int app_action(const char *a) {
       if (i >= p->count) return 0;
       p->index = i;
     }
+    p->return_to.name[0] = 0;
     unsigned app = p->items[p->index].app;
     if (app == UI_TASKS) p->mode = APPS_CONFIRM;
     else {
@@ -731,8 +768,8 @@ int ui_command(const char *line, char *note) {
     status();
     return 1;
   }
-  if (d.apps.mode || same(a,"apps") || same(a,"output") || same(a,"pin") || verb(a,"pick") ||
-      verb(a,"find") || verb(a,"launch")) {
+  if (d.apps.mode || same(a,"apps") || same(a,"output") || same(a,"pin") ||
+      same(a,"favorites") || verb(a,"pick") || verb(a,"find") || verb(a,"launch")) {
     if (a == line+3 && app_action(a)) draw();
     status();
     return 1;
@@ -800,7 +837,7 @@ int ui_command(const char *line, char *note) {
     memcpy(note, a+5, n+1);
     activate(1);
   } else {
-    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pin|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
+    con_puts("Use ui menu|tui|gui|toggle|home|desktop|switch|maximize|snap left|snap right|apps|find TEXT|first|last|pageup|pagedown|pin|favorites|pick N|launch|output|files|notes|system|prev|next|open|back|refresh|note TEXT|move X Y|row N|status|dump|exit\r\n");
     return 1;
   }
   draw();
