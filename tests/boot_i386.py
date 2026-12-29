@@ -168,7 +168,7 @@ def enter_gate(cpu, vector, vectors):
     vectors[-1].add(vector)
 
 
-def boot(image, cases, packets=None, *, video=None, syscalls=None):
+def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None):
     cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
     cpu.mem_map(0, RAM_END)
     cpu.mem_write(ENTRY, image)
@@ -187,6 +187,8 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None):
     vectors = []
 
     def read_port(cpu, port, size, _):
+        if com2 is not None and 0x2f8 <= port <= 0x2ff and size == 1:
+            return com2.read(port - 0x2f8)
         if port == 0x3f8:
             value = rx.popleft()
             if value == 13 and not tx.endswith(b"\x1eread> "):
@@ -198,6 +200,9 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None):
         return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0xb0: 255, 0x3d0: 255, 0x90: 255}[port]
 
     def write_port(cpu, port, size, value, _):
+        if com2 is not None and 0x2f8 <= port <= 0x2ff and size == 1:
+            com2.write(port - 0x2f8, value)
+            return
         if video is not None and 0x3d0 <= port <= 0x3df and size == 1:
             video.write(port, value)
             return

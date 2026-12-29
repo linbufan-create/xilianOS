@@ -69,6 +69,9 @@ $layout = if ($Pie) {
   @('-T',"$root/apps/app.ld")
 }
 if ($Strip) { $argsLd += '--strip-all' }
+# Only native embedded probes use our byte-copy loader. Keep app.ld's
+# 4 KiB virtual gap, but avoid a page of padding in each two-segment ELF.
+if ($Strip -and !$LinuxAbi) { $argsLd += @('-z','max-page-size=16') }
 & $linker @argsLd -m elf_i386 -static --gc-sections @layout -o "$dir/app.elf" "$dir/app.o" @extra
 if ($LASTEXITCODE) { throw 'Application link failed' }
 if ((Get-Item "$dir/app.elf").Length -gt 3145728) { throw 'ELF exceeds 3 MiB' }

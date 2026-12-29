@@ -6,6 +6,9 @@
 #include "fs.h"
 #include "app.h"
 #include "ui/ui.h"
+#if !defined(XOS_PC) && !defined(XOS_NO_WIFI)
+#include "wifi.h"
+#endif
 
 static char note[UI_NOTE];
 
@@ -27,6 +30,12 @@ static int dispatch(char *line) {
 #endif
     ui_help();
     pkg_help();
+#if !defined(XOS_PC) && !defined(XOS_NO_WIFI)
+    con_puts(WIFI_USAGE);
+  } else if (equal(line, "wifi") || (line[0] == 'w' && line[1] == 'i' &&
+             line[2] == 'f' && line[3] == 'i' && line[4] == ' ')) {
+    wifi_command(line + (line[4] ? 5 : 4));
+#endif
   } else if (equal(line, "info")) {
 #ifdef XOS_PC
     con_puts("XilianOS 0.3-dev | i386 PC | Multiboot v1 | COM1 115200\r\n");

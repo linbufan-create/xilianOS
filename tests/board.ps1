@@ -22,7 +22,7 @@ if ($Idt) { $Int80 = $true }
 & "$root/scripts/demo.ps1" -LinuxFb
 & "$root/scripts/demo.ps1" -FbDemo
 & "$root/scripts/demo.ps1" -LibTest -Int80:$Int80
-$sources = @("$root/kernel/main.c", "$root/kernel/app.c", "$root/kernel/pkg.c", "$root/kernel/elf_uart.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
+$sources = @("$root/kernel/main.c", "$root/kernel/wifi.c", "$root/kernel/app.c", "$root/kernel/pkg.c", "$root/kernel/elf_uart.c", "$root/kernel/idt.c", "$root/kernel/syscall.c", "$root/kernel/elf32.c",
              "$root/kernel/linux_stack.c", "$root/kernel/linux_fs.c", "$root/kernel/linux_memory.c",
              "$root/kernel/linux_poll.c", "$root/kernel/linux_filemap.c",
              "$root/kernel/compact_tls.c",

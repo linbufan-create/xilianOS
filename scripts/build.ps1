@@ -4,11 +4,11 @@ if ($FitProm -and !$ShellOnly) { throw 'Use -FitProm only with -ShellOnly' }
 $root = Split-Path -Parent $PSScriptRoot
 & "$PSScriptRoot/fatfs.ps1"
 & "$root/scripts/handoff.ps1"
-# Keep ABI.ELF byte-identical for the live reference check. The C2 pROM
-# profile omits symbol tables from the remaining embedded executables.
+# Keep ABI.ELF byte-identical for the live reference check. Omit symbols
+# from other embedded probes so the full desktop fits the 128 KiB HD slot.
 foreach ($kind in 'Demo','SysTest','Int80','Idt','LinuxAbi','LinuxFiles','LinuxCwd',
                   'LinuxMemory','LinuxFb','FbDemo','LibDemo') {
-  $options = @{ Strip = ($FitProm -and $kind -ne 'LinuxAbi') }
+  $options = @{ Strip = (($FitProm -or !$ShellOnly) -and $kind -ne 'LinuxAbi') }
   if ($kind -ne 'Demo') { $options[$kind] = $true }
   & "$root/scripts/demo.ps1" @options
 }
@@ -18,13 +18,14 @@ $app = if ($FitProm) { "$root/kernel/app_prom.c" } else { "$root/kernel/app.c" }
 $ramFs = if ($FitProm) { "$root/kernel/ramfs_prom.c" } else { "$root/kernel/ramfs.c" }
 $memory = if ($FitProm) { "$root/kernel/linux_memory_prom.c" } else { "$root/kernel/linux_memory.c" }
 $linuxFs = if ($FitProm) { "$root/kernel/linux_fs_prom.c" } else { "$root/kernel/linux_fs.c" }
-$sources = @("$root/kernel/main.c", $app, "$root/kernel/idt.c", $dispatcher, $elfLoader,
+$main = if ($FitProm) { "$root/kernel/main_prom.c" } else { "$root/kernel/main.c" }
+$sources = @($main, $app, "$root/kernel/idt.c", $dispatcher, $elfLoader,
              "$root/kernel/linux_stack.c", $linuxFs, $memory,
              "$root/kernel/compact_tls.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
              "$root/kernel/path.c", "$root/kernel/vfs.c", $ramFs, "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
-if (!$FitProm) { $sources += @("$root/kernel/linux_poll.c", "$root/kernel/linux_filemap.c") }
+if (!$FitProm) { $sources += @("$root/kernel/wifi.c", "$root/kernel/linux_poll.c", "$root/kernel/linux_filemap.c") }
 if ($ShellOnly) {
   $sources += @("$root/kernel/ui/none.c", "$root/kernel/pkg_none.c")
 } else {
@@ -33,7 +34,7 @@ if ($ShellOnly) {
   $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/wide.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c")
 }
 $sdkOptions = @{}
-if ($FitProm) { $sdkOptions.SplitSections = $true }
+if ($FitProm -or !$ShellOnly) { $sdkOptions.SplitSections = $true }
 $image = & "$Hardware/scripts/build_tn20_c.ps1" -Source $sources @sdkOptions
 if (!$image -or !(Test-Path -LiteralPath $image)) { throw 'No kernel image' }
 # A Clang struct copy can introduce REP MOVS on the compact target.

@@ -9,6 +9,10 @@
 A 32-bit operating environment with serial and optional screen output for Xilian-32 on the Tang Nano 20K.
 Inspired by Cyrene.
 
+The [COM2 diagnostics](docs/wifi.md) can test internal loopback with `wifi loop`
+before an expansion board is attached. With ESP-AT connected, use `wifi probe`,
+`wifi status` and `wifi ip` to check the module, station state and IPv4 address.
+
 You can also [boot the i386 PC kernel from a GNU GRUB CD](docs/grub_pc.md)
 in QEMU. This target uses Multiboot v1, COM1 and a volatile RAMFS. It keeps
 the Tang Nano 20K boot path separate.

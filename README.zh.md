@@ -4,6 +4,9 @@
 
 星璃 OS 0.3 开发版。为 Tang Nano 20K 上的 Xilian-32 设计的 32 位操作环境，支持串口和可选的屏幕输出。灵感来自昔涟。
 
+启用第二串口的 Tang Nano 20K 可通过 [COM2 诊断](docs/wifi.md#中文速查) 做 `wifi loop` 内部回环测试。
+接入已配置 ESP-AT 的 ESP32-C3 后，可用 `wifi probe`、`wifi status` 和 `wifi ip` 检查模块、连接状态和 IPv4 地址。
+
 另有独立的 [GNU GRUB 启动版](docs/grub_pc.md)。在 QEMU 中从光盘镜像启动 i386 PC 内核，通过 Multiboot v1 进入 XilianOS。PC 版使用 COM1 串口和临时 RAMFS，保留 Tang Nano 20K 原有启动方式。
 
 ```powershell
