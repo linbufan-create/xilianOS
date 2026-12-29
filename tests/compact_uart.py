@@ -150,6 +150,10 @@ def run(directory, opts):
         command("rm /ram/child", "OK")
         command("linux :abi", "i386 stack envp auxv regs errno OK\r\nExit 37")
     setup = []
+    if opts.auto_aur:
+        rot13, bits = opts.auto_aur
+        upload(rot13.resolve() / "rot13.elf", " XilianOS", "KvyvnaBF ")
+        upload(bits.resolve() / "bitsample.elf", "", "3 28")
     if opts.cc:
         upload("CC.ELF", " XilianOS", "XilianOS: 8 bytes, 4 vowels")
         upload("CC.ELF", ' "Tang Nano"', "Tang Nano: 9 bytes, 3 vowels")
@@ -280,6 +284,8 @@ if __name__ == "__main__":
     parser.add_argument("--execve", action="store_true", help="replace a running guest via int 80h")
     package_mode = parser.add_mutually_exclusive_group()
     package_mode.add_argument("--repo", action="store_true", help="stage and remove the reviewed repository")
+    parser.add_argument("--auto-aur", type=Path, nargs=2, metavar=("ROT13_DIR", "BITS_DIR"),
+                        help="run automatic rot13 and bitsample binaries")
     parser.add_argument("--cc", action="store_true", help="run the C compiler compatibility sample")
     parser.add_argument("--bgrep", action="store_true", help="search binary data for hex patterns")
     package_mode.add_argument("--dyn-packages", action="store_true",
@@ -302,7 +308,7 @@ if __name__ == "__main__":
     parser.add_argument("--embedded", action="store_true", help="boot the compressed C2 shell instead")
     parser.add_argument("--relative", action="store_true", help="run the self-relocating PIE twice")
     opts = parser.parse_args()
-    if opts.embedded and (opts.reg_bitops or opts.poll or opts.csvquote or opts.coop or opts.hexd or opts.pipe
+    if opts.embedded and (opts.auto_aur or opts.reg_bitops or opts.poll or opts.csvquote or opts.coop or opts.hexd or opts.pipe
                           or opts.remap or opts.fex or opts.fex_packages or opts.bgrep or opts.dyn_packages or opts.cc
                           or opts.filemap or opts.qprint or opts.filemap_packages
                           or opts.stream_packages or opts.pipe_packages

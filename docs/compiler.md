@@ -34,9 +34,12 @@ Omitting the argument prints `usage: words TEXT` and returns 2. Change
   Supply additional project headers with `-I` and definitions with `-D`.
   Those settings apply to your files only. Use `-Werror` for strict builds.
 * A compiler pass between Clang and the assembler replaces supported
-  AT&T forms of 32-bit register `BT` and forward `REP MOVS` / `REP STOS`
-  with baseline instruction sequences. The bit test preserves ZF and
-  produces CF. The loops preserve flags and honor a zero count. They
+  AT&T forms of 32-bit register `BT`, `BSF` / `BSR` and forward
+  `REP MOVS` / `REP STOS` with baseline instruction sequences. The bit
+  test preserves ZF and produces CF. Bit scans snapshot their register or
+  simple memory operand before writing the result and set ZF on zero.
+  They use eight bytes of temporary stack space. The string loops
+  preserve flags and honor a zero count. They
   assume the forward direction required by the C ABI. Inline assembly
   remains the author's responsibility.
 * The build log counts replacements. On Clang 22.1.8 the example above

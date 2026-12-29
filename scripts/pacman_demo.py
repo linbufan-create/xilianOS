@@ -23,10 +23,13 @@ def guest(source, output):
         raise ValueError(f"unsupported compact instruction in {output}")
 
 
-def package(name, description, files, *, version="1.0-1", deps=(), mode=0o755):
+def package(name, description, files, *, version="1.0-1", deps=(), mode=0o755, licenses=()):
     total = sum(map(len, files.values()))
     info = (f"pkgname = {name}\npkgver = {version}\narch = i386\nsize = {total}\n"
             f"pkgdesc = {description}\nlicense = GPL3\n").encode()
+    for license_id in licenses:
+        if license_id != "GPL3":
+            info += f"license = {license_id}\n".encode("ascii")
     for spec in deps:
         info += f"depend = {spec}\n".encode("ascii")
     output = BytesIO()

@@ -24,6 +24,8 @@ FLAGS = [
 RUNTIME = [PM / f"{name}.c" for name in ("getopt", "strings", "posix")] + [
     ROOT / f"libc/{name}.c" for name in ("start", "string", "heap", "files", "stdio", "format")]
 REG = r"%e(?:[abcd]x|[sd]i|bp)"
+MEM = rf"(?:-?\d+)?\((?:{REG}|%esp)(?:,{REG},[1248])?\)"
+SCAN = re.compile(rf"(bs[fr])l\s+({REG}|{MEM}),\s*({REG})")
 BIT = re.compile(rf"btl\s+({REG}|\$[0-9]+),\s*({REG})")
 COPY = re.compile(r"rep\s*[; ]\s*movs([bwl])\s+\(%esi\),\s*%es:\(%edi\)")
 FILL = re.compile(r"rep\s*[; ]\s*stos([bwl])\s+(%al|%ax|%eax),\s*%es:\(%edi\)")
@@ -43,11 +45,23 @@ def lower(assembly, counts):
             in_asm = text == "#APP"
         ins = text.partition("#")[0].rstrip()
         bit, copy, fill = BIT.fullmatch(ins), COPY.fullmatch(ins), FILL.fullmatch(ins)
-        if in_asm or not (bit or copy or fill):
+        scan = SCAN.fullmatch(ins)
+        if in_asm or not (bit or copy or fill or scan):
             result.append(line)
             continue
         label = f".Lxos_cc_{len(result)}"
-        if bit:
+        if scan:
+            # Snapshot before changing any register (including an address base).
+            # Only ZF is defined. Keep dst intact on zero, and restore ESP via LEA.
+            op, source, dst = scan.groups()
+            counts[op] += 1
+            tmp = "%ecx" if dst == "%eax" else "%eax"
+            start, step, shift = (-1, "incl", "shrl") if op == "bsf" else (32, "decl", "shll")
+            ops = [f"pushl {source}", f"pushl {tmp}", f"movl 4(%esp), {tmp}",
+                   f"testl {tmp}, {tmp}", f"jz {label}_done", f"movl ${start}, {dst}",
+                   f"{label}_loop:", f"{step} {dst}", f"{shift} $1, {tmp}", f"jnc {label}_loop",
+                   f"orl $1, {tmp}", f"{label}_done:", f"popl {tmp}", "leal 4(%esp), %esp"]
+        elif bit:
             # Push the base before changing ECX, including for BT ECX,ECX.
             # The index is modulo 32. BT changes CF and preserves ZF.
             index, base = bit.groups()
@@ -98,7 +112,7 @@ def audit(image):
     subprocess.run([sys.executable, "-I", "-B", ROOT / "scripts/check_elf.py", image], check=True)
 
 
-def build(args, work):
+def build(args, work, *, profile=None):
     counts = Counter()
     objs = [work / "entry.o"]
     subprocess.run(["clang", *TARGET, "-c", PM / "entry.s", "-o", objs[0]], check=True)
@@ -110,7 +124,10 @@ def build(args, work):
         raise ValueError("refusing to overwrite input or symlink")
     for i, source in enumerate(user + RUNTIME):
         obj = work / f"unit{i}.o"
-        cmd = ["clang", *TARGET, *FLAGS]
+        cmd = ["clang", *TARGET]
+        if profile and i < len(user):
+            cmd += ["-I", profile]
+        cmd += FLAGS
         # Keep pacman version and installation macros out of ordinary programs.
         if i >= len(user) or args.freestanding:
             cmd += ["-include", PM / "include/config.h"]
@@ -139,6 +156,7 @@ def build(args, work):
     # Publish only after the linker, disassembler and kernel layout check agree.
     shutil.copyfile(image, args.output)
     print(args.output.resolve())
+    return dict(counts)
 
 
 def main():

@@ -18,6 +18,89 @@ the XilianOS i386 ABI. The on-board pacman performs local transactions.
 | [urlencode](https://aur.archlinux.org/packages/urlencode) | [urlencode](https://github.com/AquilaIrreale/urlencode/tree/v1.6.0) 1.6.0-1 | Encode and decode URL data |
 | [xdump](https://aur.archlinux.org/packages/xdump) | [xdump](https://github.com/xfgusta/xdump/tree/v1.0.0) 1.0.0-1 | Read files as hex and ASCII |
 
+## Automatic C packages
+
+Use the [automatic builder](../scripts/aur_auto.py) on the host for small,
+trusted C programs outside the reviewed list. It needs Git, the
+[xos-cc toolchain](compiler.md) and the PowerShell guest build tools.
+It never runs a downloaded PKGBUILD, Makefile, configure step or hook.
+Compiling C is **not sandboxed**. Review the source before building and
+running it. Checksums supplied by the same upstream ensure consistency,
+not authorship. Use a local snapshot to keep the reviewed bytes fixed.
+
+```powershell
+python -B scripts/xaur.py -Si rot13
+python -B scripts/xaur.py --auto rot13
+```
+
+The last line prints a fresh directory under `build/auto/rot13/`. Set
+`$out` to that directory. For an offline rebuild, run
+`python -B scripts/xaur.py --auto rot13 --snapshot "$out/inputs"`.
+A snapshot may also be a local AUR Git clone. Git input comes from HEAD,
+ignoring working tree edits, and offline builds never download archives.
+For external archives use a plain directory containing .SRCINFO and the
+checksummed files under their AUR filenames.
+
+Each output includes the original inputs, the i386 ELF, the local
+`.pkg.tar`, the UART carrier and a manifest of SHA-256 digests, compiler
+replacements, units, upstream licenses and Git revision when available.
+Inspect notices and license compatibility before redistribution. The
+runtime uses GPL3 and the package includes upstream license fields.
+Automatic builds leave the reviewed `-S` catalog unchanged.
+
+With the [guest pacman](pacman.md) staged, an empty inbox and a trusted
+build, follow the [single package transfer](#one-extra-package) procedure
+using `$out/pm_rot13.elf` and the argument `put`. After the transfer,
+check the version and install in the XilianOS shell.
+
+```text
+pacman -Qpil /ram/local.pkg.tar
+pacman -U --noconfirm /ram/local.pkg.tar
+pacman -Qkk rot13
+linux /ram/bin/rot13 XilianOS
+```
+
+For rot13 3-3 the last command prints `KvyvnaBF` followed by a space
+and newline. This example uses arguments. Interactive EOF and arbitrary
+binary stdin are outside this test.
+
+### Accepted inputs
+
+* One matching base and package name, one program, no split packages,
+  patches, build dependencies or architecture-specific sources. Only
+  unversioned `glibc` and `gcc-libs` dependency labels are eligible for
+  a static link attempt against the limited XilianOS runtime.
+* Up to 32 direct C, header, notice or tar.gz inputs in AUR Git, or GitHub
+  tag archives with optional `filename::` aliases. All entries require
+  SHA-256, SHA-384 or SHA-512. Each input is limited to 2 MiB and their
+  combined size to 4 MiB. A gzip archive must expand to at most 8 MiB
+  under a single root. Links and unsafe paths are rejected.
+* The compiler builds all 1-24 C files in the root and `src/` together.
+  It searches those directories and `include/`, with an additional
+  [C locale and string header layer](../ports/aur/auto/include/).
+  The output must link statically, pass the instruction and layout checks
+  and fit the 96 KiB guest pacman payload limit. The automatic builder
+  cannot infer extra installed data files, required generated sources or
+  shell recipe semantics. Test the result before use.
+
+### Regression
+
+With Unicorn, a full kernel, pacman and its bootstrap in `build/`, run
+the following. Set `$bits` to the bitsample directory printed by the
+second command. The optional RTL test also uses the PIE and device
+[fixtures](uart_elf.md) and a local Xilian-32 hardware checkout.
+
+```powershell
+python -B tests/xaur.py
+python -B tests/aur_auto.py --guest
+python -B tests/aur_auto_i386.py "$out"
+python -B tests/compact_uart.py --auto-aur "$out" "$bits"
+```
+
+The guest tests exercise the actual pacman install, integrity and removal
+paths in RAMFS. The RTL test runs the two executables directly over
+simulated UART. Neither test changes a physical board.
+
 ## Inspect and build on Windows
 
 Use the [Git and MSYS2 makepkg toolchain](pacman.md#build-vercmp-with-git-and-makepkg)

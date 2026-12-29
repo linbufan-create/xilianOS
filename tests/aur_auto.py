@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Offline policy tests and a multi-file, recipe-free i386 build."""
+import argparse
+from hashlib import sha256, sha512
+from io import BytesIO
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import aur_auto as auto
+import xaur
+
+
+def bundle(items):
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for path, data in items:
+            member = tarfile.TarInfo(path)
+            if data is None:
+                member.type = tarfile.SYMTYPE
+                member.linkname = "elsewhere"
+                data = b""
+            member.size = len(data)
+            tar.addfile(member, BytesIO(data))
+    return buf.getvalue()
+
+
+def metadata(data):
+    return (f"pkgbase = bitsample\npkgver = 1\npkgrel = 2\narch = x86_64\n"
+            f"pkgdesc = Bit scan sample\nlicense = MIT\n"
+            f"source = bits.tar.gz::https://github.com/example/bits/archive/refs/tags/v1.tar.gz\n"
+            f"sha256sums = {sha256(data).hexdigest()}\nsha512sums = {sha512(data).hexdigest()}\n"
+            "pkgname = bitsample\n").encode()
+
+
+class Policy(unittest.TestCase):
+    def test_recipe_only_fields(self):
+        base = xaur.metadata("bitsample", metadata(b""))
+        for key, values in (("pkgname", ["bitsample", "split"]), ("depends", ["glibc", "qt6"]),
+                            ("source_i686", ["a.c"]), ("install", ["post"]), ("epoch", ["1"]),
+                            ("pkgrel", ["2.1"]), ("makedepends", ["go"]), ("sha256sums", ["SKIP"]),
+                            ("pkgdesc", ["a" * 128]), ("sha512sums", ["0" * 128] * 2)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                auto.plan("bitsample", {**base, key: values})
+
+    def test_names(self):
+        for name in ("pacman", "-a", "../main", "ab\\c", "nul", "com1.log", "x" * 24, "test."):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                auto.validate_name(name)
+
+    def test_paths(self):
+        for member in ("/tmp/a.c", "x/../a.c", "x/C:a.c", "x/a\\b.c", "x/NUL.h", "x/link"):
+            with self.subTest(member=member), self.assertRaises(ValueError):
+                list(auto.archive(bundle([(member, None if member.endswith("link") else b"")])))
+
+    def test_duplicates(self):
+        data = bundle([("a/main.c", b"one"), ("a/Main.c", b"two")])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            auto.collect(["a.tar.gz"], {"sha256": [sha256(data).hexdigest()]}, lambda _: data, False)
+
+    def test_integrity_before_extract(self):
+        with patch.object(auto, "archive", side_effect=AssertionError("archive")):
+            with self.assertRaisesRegex(ValueError, "sha512 mismatch"):
+                auto.collect(["b.tar.gz"], {"sha256": [sha256(b"").hexdigest()], "sha512": ["0" * 128]},
+                             lambda _: b"", False)
+
+    def test_direct_sources(self):
+        parts = {"test.c": b"main", "test.h": b"header"}
+        sums = [sha256(v).hexdigest() for v in parts.values()]
+        self.assertEqual(auto.collect(list(parts), {"sha256": sums}, parts.get, False), (parts, parts))
+
+    def test_online(self):
+        data = bundle([("a/main.c", b"ok")])
+        fields = xaur.metadata("bitsample", metadata(data))
+        _, _, entries, hashes = auto.plan("bitsample", fields)
+        with patch.object(auto, "urlopen", return_value=BytesIO(data)) as fetch:
+            _, files = auto.collect(entries, hashes, self.fail, True)
+            fetch.assert_called_once_with("https://codeload.github.com/example/bits/tar.gz/refs/tags/v1",
+                                          timeout=45)
+            self.assertEqual(files, {"main.c": b"ok"})
+
+    def test_no_fetch_before_policy(self):
+        with patch.object(auto, "urlopen", side_effect=AssertionError("unexpected download")):
+            with self.assertRaisesRegex(ValueError, "unsupported source"):
+                auto.collect(["https://github.com/a/b/archive/v1.tar.gz", "Makefile.patch"],
+                             {}, self.fail, True)
+
+    def test_no_arbitrary_download(self):
+        for entry in ("https://example.com/a.c", "git+https://github.com/a/b.git",
+                      "a::../../main.c", "https://github.com/../b/archive/v1.tar.gz"):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                auto.collect([entry], {}, self.fail, True)
+
+
+def integration():
+    data = bundle([
+        ("bits-1/include/bits.h", b"int low(unsigned); int high(unsigned);\n"),
+        ("bits-1/src/count.c", b'#include "bits.h"\nint low(unsigned n){return __builtin_ctz(n);}\n'
+                               b'int high(unsigned n){return __builtin_clz(n);}\n'),
+        ("bits-1/src/main.c", b'#include <stdio.h>\n#include <stdlib.h>\n#include "bits.h"\n'
+                              b'#include <ctype.h>\n#include <string.h>\n'
+                              b'int main(void){char *s=strdup("aB");'
+                              b'if(!s||toupper(s[0])!=65||tolower(s[1])!=98||!isxdigit(s[0])'
+                              b'||isprint(EOF)||!strstr(s,"B"))return EXIT_FAILURE;free(s);printf("%d %d\\n",low(8),high(8));return EXIT_SUCCESS;}\n'),
+    ])
+    with tempfile.TemporaryDirectory(dir=auto.cc.BUILD, prefix="obj_fixture_") as tmp:
+        root = Path(tmp)
+        (root / ".SRCINFO").write_bytes(metadata(data))
+        (root / "bits.tar.gz").write_bytes(data)
+        (root / "PKGBUILD").write_bytes(b"exit 42\n")
+        cmd = [sys.executable, "-B", ROOT / "scripts/xaur.py", "--auto", "bitsample", "--snapshot", root]
+        result = subprocess.check_output(cmd, text=True)
+        print(result, flush=True)
+        directory = Path(result.split("Automatic package: ")[-1].strip())
+        info = json.loads((directory / "manifest.json").read_bytes())
+        if not {"bsf", "bsr"} <= set(info["lowered"]):
+            raise AssertionError(info)
+        (root / "bits.tar.gz").write_bytes(data + b"x")
+        bad = subprocess.run(cmd, capture_output=True, text=True)
+        if not bad.returncode or "sha256 mismatch" not in bad.stderr:
+            raise AssertionError(bad)
+        subprocess.run([sys.executable, "-B", ROOT / "tests/aur_auto_i386.py", directory], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--guest", action="store_true")
+    args = parser.parse_args()
+    if not unittest.main(argv=[sys.argv[0]], exit=False).result.wasSuccessful():
+        sys.exit(1)
+    if args.guest:
+        auto.cc.BUILD.mkdir(exist_ok=True)
+        integration()

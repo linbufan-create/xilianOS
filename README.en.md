@@ -61,6 +61,12 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
+For trusted, self-contained C programs, try
+`python -B scripts/xaur.py --auto rot13` on the PC. The
+[automatic builder](docs/aur.md#automatic-c-packages) verifies the inputs,
+cross-compiles them and creates a local pacman archive and UART carrier.
+It ignores shell recipes and requires no per-package adapter.
+
 The [AUR source adapter](docs/aur.md) cross-builds eleven reviewed programs.
 Run `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.
 It verifies the pinned recipes and sources, then uses local build scripts.

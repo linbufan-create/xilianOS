@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Inspect AUR metadata or cross-build a reviewed i386 port on the host."""
+"""Inspect AUR metadata or cross-build a reviewed port or simple C package on the host."""
 import argparse
 from dataclasses import dataclass
 from hashlib import sha256, sha512
@@ -202,17 +202,23 @@ def inspect(name, directory):
                     "--no-checkout", "--single-branch", "--no-tags", "--depth=1",
                     f"https://aur.archlinux.org/{name}.git", repo], check=True, timeout=90)
 
+    return git_metadata(repo)
+
+
+def git_blob(repo, rev, entry, limit):
     def git(*args):
         return subprocess.check_output(["git", "-C", repo, *args], timeout=20)
 
-    rev = git("rev-parse", "--verify", "HEAD").decode("ascii").strip()
-    files = {}
-    for entry in (".SRCINFO", "PKGBUILD"):
-        key = rev + ":" + entry
-        if git("cat-file", "-t", key) != b"blob\n" or int(git("cat-file", "-s", key)) > 262144:
-            raise ValueError("Expected small package metadata files")
-        files[entry] = git("cat-file", "blob", key)
-    return rev, files
+    key = rev + ":" + entry
+    if git("cat-file", "-t", key) != b"blob\n" or int(git("cat-file", "-s", key)) > limit:
+        raise ValueError(f"Expected bounded Git blob: {entry}")
+    return git("cat-file", "blob", key)
+
+
+def git_metadata(repo):
+    rev = subprocess.check_output(["git", "-C", repo, "rev-parse", "--verify", "HEAD"],
+                                  timeout=20).decode("ascii").strip()
+    return rev, {entry: git_blob(repo, rev, entry, 262144) for entry in (".SRCINFO", "PKGBUILD")}
 
 
 def report(name, rev, files):
@@ -302,6 +308,8 @@ def prepare(port, cache, offline):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     op = parser.add_mutually_exclusive_group(required=True)
+    op.add_argument("--auto", metavar="BASE", help="cross-build trusted simple C sources from .SRCINFO")
+    parser.add_argument("--snapshot", type=Path, help="offline Git checkout or source directory for --auto")
     op.add_argument("-Si", dest="info", metavar="BASE", help="show AUR metadata, never build")
     op.add_argument("-S", dest="build", action="extend", nargs="+", choices=PORTS, help="build locally without installing")
     parser.add_argument("--offline", action="store_true", help="reuse pinned metadata and source")
@@ -314,6 +322,37 @@ def main():
     if xos.BUILD.resolve() != xos.BUILD:
         parser.error("build directory must not be redirected")
     xos.BUILD.mkdir(exist_ok=True)
+    if args.snapshot is not None and args.auto is None:
+        parser.error("--snapshot requires --auto")
+    if args.auto is not None:
+        if args.fetch_only or args.offline or args.repo or args.inbox:
+            parser.error("use --auto BASE [--snapshot DIR] by itself")
+        import aur_auto
+        try:
+            with tempfile.TemporaryDirectory(dir=xos.BUILD, prefix="obj_auto_") as directory:
+                work = Path(directory)
+                aur_auto.validate_name(args.auto)
+                if args.snapshot is None:
+                    rev, files = inspect(args.auto, work)
+                    repo = work / "repo"
+                else:
+                    repo = args.snapshot.resolve(strict=True)
+                    if (repo / ".git").exists():
+                        rev, files = git_metadata(repo)
+                    else:
+                        rev, files = None, {".SRCINFO": cached(repo / ".SRCINFO", 262144)}
+
+                def read(entry):
+                    if rev:
+                        return git_blob(repo, rev, entry, MAX_ARCHIVE)
+                    return cached(repo / entry, MAX_ARCHIVE)
+
+                fields = metadata(args.auto, files[".SRCINFO"])
+                aur_auto.build(work, args.auto, rev, fields, files[".SRCINFO"], read,
+                               online=args.snapshot is None)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            parser.error(f"automatic build failed: {exc}")
+        return
     if args.info is not None:
         if args.fetch_only or args.offline or args.repo or args.inbox:
             parser.error("--fetch-only, --offline, --repo and --inbox require -S")
