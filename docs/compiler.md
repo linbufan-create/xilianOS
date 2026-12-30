@@ -34,11 +34,15 @@ Omitting the argument prints `usage: words TEXT` and returns 2. Change
   Supply additional project headers with `-I` and definitions with `-D`.
   Those settings apply to your files only. Use `-Werror` for strict builds.
 * A compiler pass between Clang and the assembler replaces supported
-  AT&T forms of 32-bit register `BT`, `BSF` / `BSR` and forward
-  `REP MOVS` / `REP STOS` with baseline instruction sequences. The bit
-  test preserves ZF and produces CF. Bit scans snapshot their register or
+  AT&T forms with baseline instruction sequences. Register `BT`, `BTS`,
+  `BTR` and `BTC` use the low five index bits, preserve ZF and return
+  the old bit in CF. Register `BSWAP` uses flag-neutral moves. Register
+  `SHLD` and `SHRD` accept immediate and CL counts, including aliases
+  and masked zero counts. These expansions use up to twelve temporary
+  stack bytes. Memory destinations and inline assembly are outside this
+  pass. Bit scans (`BSF` / `BSR`) snapshot their register or
   simple memory operand before writing the result and set ZF on zero.
-  They use eight bytes of temporary stack space. The string loops
+  They use eight bytes of stack. Forward `REP MOVS` and `REP STOS` loops
   preserve flags and honor a zero count. They
   assume the forward direction required by the C ABI. Inline assembly
   remains the author's responsibility.
@@ -67,7 +71,7 @@ also needs the usual PIE and device fixtures. For the PC test build the
 [GRUB ISO](grub_pc.md) and PC fixtures first.
 
 ```powershell
-python -B tests/cc_driver.py
+python -B tests/cc_driver.py --guest
 python -B tests/cc_lower.py
 python -B tests/cc_i386.py
 wsl -d Ubuntu --exec python3 -B tests/cc_i386.py --linux

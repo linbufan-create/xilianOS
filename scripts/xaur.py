@@ -305,11 +305,69 @@ def prepare(port, cache, offline):
     return cache / (archive if port.build_archive else port.recipe.name + ".c")
 
 
+def automatic(name, snapshot=None, dep_root=None, fetch_deps=False):
+    import aur_auto
+    aur_auto.validate_name(name)
+    if fetch_deps and (snapshot or dep_root):
+        raise ValueError("--fetch-deps cannot be used with offline inputs")
+    if dep_root is None and snapshot:
+        dep_root = snapshot / "deps"
+
+    def load(key, library):
+        local = snapshot
+        if library:
+            local = dep_root / key if dep_root else None
+            if not (fetch_deps or (local and local.is_dir())):
+                raise ValueError(f"missing dependency {key}: supply --dep-root or use --fetch-deps online")
+        rev = None
+        if local is None:
+            checkout = work / "git" / key
+            checkout.mkdir(parents=True)
+            rev, files = inspect(key, checkout)
+            repo = checkout / "repo"
+        else:
+            repo = local.resolve(strict=True)
+            if (repo / ".git").exists():
+                rev, files = git_metadata(repo)
+            else:
+                files = {".SRCINFO": cached(repo / ".SRCINFO", 262144)}
+        data = files[".SRCINFO"]
+        fields = metadata(key, data)
+        port = PORTS.get(key)
+        pin = None
+        if (port and not port.git_commit and fields.get("source") == [port.source]
+                and sha256(data).hexdigest() == port.digests[".SRCINFO"]):
+            pin = port.digests[port.archive]
+
+        def read(entry):
+            if local is None and pin:
+                # The URL is pinned in our local catalog. Never follow a URL
+                # supplied only by the snapshot for a non-GitHub download.
+                with urlopen(port.download, timeout=45) as stream:
+                    return stream.read(MAX_ARCHIVE + 1)
+            if rev:
+                return git_blob(repo, rev, entry, MAX_ARCHIVE)
+            # Existing reviewed caches store the URL basename, before AUR aliasing.
+            if pin and not (repo / entry).exists():
+                entry = port.archive
+            return cached(repo / entry, MAX_ARCHIVE)
+
+        return aur_auto.project(key, rev, fields, data, read, local is None and not pin,
+                                library=library, pin=pin)
+
+    with tempfile.TemporaryDirectory(dir=xos.BUILD, prefix="obj_auto_") as directory:
+        work = Path(directory)
+        return aur_auto.build(work, name, load)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     op = parser.add_mutually_exclusive_group(required=True)
     op.add_argument("--auto", metavar="BASE", help="cross-build trusted simple C sources from .SRCINFO")
     parser.add_argument("--snapshot", type=Path, help="offline Git checkout or source directory for --auto")
+    deps = parser.add_mutually_exclusive_group()
+    deps.add_argument("--dep-root", type=Path, help="trusted library snapshots, one directory per base")
+    deps.add_argument("--fetch-deps", action="store_true", help="allow recursive AUR source downloads")
     op.add_argument("-Si", dest="info", metavar="BASE", help="show AUR metadata, never build")
     op.add_argument("-S", dest="build", action="extend", nargs="+", choices=PORTS, help="build locally without installing")
     parser.add_argument("--offline", action="store_true", help="reuse pinned metadata and source")
@@ -322,34 +380,13 @@ def main():
     if xos.BUILD.resolve() != xos.BUILD:
         parser.error("build directory must not be redirected")
     xos.BUILD.mkdir(exist_ok=True)
-    if args.snapshot is not None and args.auto is None:
-        parser.error("--snapshot requires --auto")
+    if (args.snapshot or args.dep_root or args.fetch_deps) and args.auto is None:
+        parser.error("snapshot and dependency options require --auto")
     if args.auto is not None:
         if args.fetch_only or args.offline or args.repo or args.inbox:
             parser.error("use --auto BASE [--snapshot DIR] by itself")
-        import aur_auto
         try:
-            with tempfile.TemporaryDirectory(dir=xos.BUILD, prefix="obj_auto_") as directory:
-                work = Path(directory)
-                aur_auto.validate_name(args.auto)
-                if args.snapshot is None:
-                    rev, files = inspect(args.auto, work)
-                    repo = work / "repo"
-                else:
-                    repo = args.snapshot.resolve(strict=True)
-                    if (repo / ".git").exists():
-                        rev, files = git_metadata(repo)
-                    else:
-                        rev, files = None, {".SRCINFO": cached(repo / ".SRCINFO", 262144)}
-
-                def read(entry):
-                    if rev:
-                        return git_blob(repo, rev, entry, MAX_ARCHIVE)
-                    return cached(repo / entry, MAX_ARCHIVE)
-
-                fields = metadata(args.auto, files[".SRCINFO"])
-                aur_auto.build(work, args.auto, rev, fields, files[".SRCINFO"], read,
-                               online=args.snapshot is None)
+            automatic(args.auto, args.snapshot, args.dep_root, args.fetch_deps)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             parser.error(f"automatic build failed: {exc}")
         return

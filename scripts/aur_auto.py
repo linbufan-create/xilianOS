@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Recipe-free, opt-in cross-build of trusted, self-contained AUR C sources."""
 from argparse import Namespace
+from dataclasses import asdict, dataclass
 import gzip
 import hashlib
 from io import BytesIO
@@ -11,13 +12,14 @@ import tarfile
 from urllib.request import urlopen
 import zlib
 
+import aur_targets as targets
 import pacman_demo as pm
 import xos_cc as cc
 
 LIMIT = 2 * 1024 * 1024
 DIGESTS = ("sha256", "sha384", "sha512")
 FIELDS = {"pkgbase", "pkgname", "pkgver", "pkgrel", "pkgdesc", "url", "arch", "license",
-          "depends", "source", *(alg + "sums" for alg in DIGESTS)}
+          "depends", "makedepends", "source", *(alg + "sums" for alg in DIGESTS)}
 GITHUB = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/archive/(?:refs/tags/)?"
                     r"([\w.+-]+?)(?:/[\w.+-]+)?\.tar\.gz", re.ASCII)
 
@@ -36,7 +38,7 @@ def validate_name(name):
         raise ValueError("expected a non-reserved XilianOS package name (1-23 characters)")
 
 
-def plan(name, fields):
+def plan(name, fields, *, resolve=False):
     validate_name(name)
     extra = set(fields) - FIELDS
     if extra:
@@ -54,7 +56,10 @@ def plan(name, fields):
     if len(fields["license"]) > 8 or any(not re.fullmatch(r"[ -~]{1,96}", x) for x in fields["license"]):
         raise ValueError("expected short ASCII license identifiers")
     deps = set(fields.get("depends", [])) - {"glibc", "gcc-libs"}
-    if deps:
+    tools = set(fields.get("makedepends", [])) - targets.TOOLS
+    if tools:
+        raise ValueError("unsupported build dependencies: " + ", ".join(sorted(tools)))
+    if deps and not resolve:
         raise ValueError("unavailable dependencies: " + ", ".join(sorted(deps)))
     entries = fields.get("source", [])
     hashes = {alg: fields[alg + "sums"] for alg in DIGESTS if alg + "sums" in fields}
@@ -88,11 +93,16 @@ def archive(data):
                     continue
                 if (not item.isreg() or item.issparse() or not 0 <= item.size <= LIMIT
                         or len(parts) < 2):
-                    raise ValueError("expected bounded regular source files")
-                if item.name.endswith((".c", ".h")) or notice(parts[-1]):
+                    raise ValueError(f"expected bounded regular source file: {item.name}")
+                if supported(parts[-1]):
                     yield "/".join(parts[1:]), tar.extractfile(item).read()
     except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
         raise ValueError("invalid .tar.gz source") from exc
+
+
+def supported(filename):
+    return (filename.endswith((".c", ".h")) or filename in targets.BUILD_FILES
+            or filename == "configure.ac" or notice(filename))
 
 
 def notice(filename):
@@ -110,6 +120,9 @@ def collect(entries, hashes, read, online):
             for part in [*repo.split("/"), tag]:
                 component(part)
             filename = component(alias or url.rsplit("/", 1)[1])
+        elif not online and re.fullmatch(r"https?://[a-zA-Z0-9.-]+/[a-zA-Z0-9./_+-]+", url):
+            # Offline only. Never dereference this URL.
+            filename = component(alias or url.rsplit("/", 1)[1])
         else:
             if alias:
                 raise ValueError("aliases require a GitHub tag archive")
@@ -117,10 +130,10 @@ def collect(entries, hashes, read, online):
         if filename.lower() in names:
             raise ValueError("duplicate source name")
         names.add(filename.lower())
-        if not filename.endswith((".tar.gz", ".h", ".c")) and not notice(filename):
+        if not filename.endswith(".tar.gz") and not supported(filename):
             raise ValueError(f"unsupported source: {filename}")
         requests.append((filename, remote))
-    total = 0
+    total = retained = 0
     for i, (filename, remote) in enumerate(requests):
         if remote and online:
             repo, tag = remote.groups()
@@ -141,36 +154,150 @@ def collect(entries, hashes, read, online):
             members = [(filename, data)]
         for path, content in members:
             key = path.lower()
-            if key in files or len(files) >= 128:
-                raise ValueError("duplicate path or too many source files")
+            retained += len(content)
+            if key in files:
+                raise ValueError(f"duplicate source path: {path}")
+            if len(files) >= 128 or retained > 4 * LIMIT:
+                raise ValueError("exceeded 128 files or 8 MiB of source inputs")
             files[key] = (path, content)
     return inputs, dict(files.values())
 
 
-def build(work, name, rev, fields, metadata, read, online):
-    version, description, entries, hashes = plan(name, fields)
+@dataclass
+class Project:
+    name: str
+    version: str
+    description: str
+    licenses: list[str]
+    commit: str | None
+    inputs: dict
+    files: dict
+    target: targets.Target
+    dependencies: list[str]
+    pin: str | None
+
+
+def project(name, rev, fields, metadata, read, online, *, library=False, pin=None):
+    # A legacy AUR digest is eligible only with our independent, exact
+    # .SRCINFO + archive SHA-256 pins. Never trust MD5 or SHA1 alone.
+    if pin:
+        fields = fields.copy()
+        if fields.get("sha256sums", [pin]) != [pin]:
+            raise ValueError("conflicting archive pins")
+        fields["sha256sums"] = [pin]
+        for key in ("md5sums", "sha1sums"):
+            fields.pop(key, None)
+    version, description, entries, hashes = plan(name, fields, resolve=True)
     inputs, files = collect(entries, hashes, read, online)
-    units = sorted(p for p in files if p.endswith(".c"))
-    if not 1 <= len(units) <= 24 or any(Path(p).parent not in (Path("."), Path("src")) for p in units):
-        raise ValueError("expected 1-24 C units in the root or src/ of one program")
-    root = work / "sources"
-    for path, content in files.items():
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("xb") as f:
-            f.write(content)
+    inputs[".SRCINFO"] = metadata
+    target = targets.select(files, name, library)
+    if fields.get("makedepends") and target.system == "direct":
+        raise ValueError("missing supported build file for declared build tools")
+    deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
+    return Project(name, version, description, fields["license"], rev, inputs, files, target, deps, pin)
+
+
+def requirement(spec):
+    m = re.fullmatch(r"([a-z0-9][a-z0-9._+-]{0,22})(?:(>=|<=|=|>|<)([a-zA-Z0-9._+-]{1,23}))?", spec)
+    if not m:
+        raise ValueError(f"unsupported dependency: {spec!r}")
+    validate_name(m[1])
+    return m.groups()
+
+
+def satisfies(version, op, wanted):
+    if not op:
+        return True
+    actual = version if "-" in wanted else version.rsplit("-", 1)[0]
+    if op == "=":
+        return actual == wanted
+
+    def numeric(v):
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:-[0-9]+)?", v):
+            raise ValueError("ordered dependencies need dotted numeric versions")
+        main, _, release = v.partition("-")
+        return tuple(map(int, main.split("."))), int(release or 0)
+
+    a, b = numeric(actual), numeric(wanted)
+    return {">": a > b, ">=": a >= b, "<": a < b, "<=": a <= b}[op]
+
+
+def resolve(name, load):
+    """One static instance per package. Recheck every edge, including diamonds."""
+    done, active = {}, []
+
+    def visit(key):
+        if key in active:
+            raise ValueError("dependency cycle: " + " -> ".join(active + [key]))
+        if key in done:
+            return done[key]
+        if len(active) >= 6 or len(active) + len(done) >= 12:
+            raise ValueError("dependency graph exceeds 6 levels or 12 packages")
+        active.append(key)
+        pkg = load(key, key != name)
+        libraries = set()
+        for spec in pkg.dependencies:
+            dep, op, wanted = requirement(spec)
+            linked = visit(dep)
+            if not satisfies(linked.version, op, wanted):
+                raise ValueError(f"{key} needs {spec}, found {linked.version}")
+            libraries.update((dep, dep.removeprefix("lib")))
+        missing = set(pkg.target.links) - libraries - {"c"}
+        if missing:
+            raise ValueError(f"{key}: undeclared libraries: {sorted(missing)}")
+        active.pop()
+        done[key] = pkg
+        return pkg
+
+    visit(name)
+    return done
+
+
+def materialize(work, projects, name):
     out = work / "output"
-    originals = out / "inputs"
-    originals.mkdir(parents=True)
-    for path, content in {".SRCINFO": metadata, **inputs}.items():
-        (originals / path).write_bytes(content)
-    sources = [root / path for path in units]
-    # Carry upstream notices into the standalone ELF as well as saving inputs.
-    notices = [data for p, data in files.items() if notice(Path(p).name)]
-    for path in units:
-        header = re.match(rb"\s*(/\*.*?\*/)", files[path], re.S)
-        if header and b"copyright" in header[1].lower():
-            notices.append(header[1])
+    headers, sources, flags = {}, [], {}
+    notices, licenses, records = [], [], []
+    for key, pkg in projects.items():
+        root = work / "sources" / key
+        originals = out / "inputs"
+        if key != name:
+            originals = originals / "deps" / key
+        originals.mkdir(parents=True, exist_ok=True)
+        for path, content in pkg.inputs.items():
+            (originals / path).write_bytes(content)
+        for path, content in pkg.files.items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as f:
+                f.write(content)
+            if notice(Path(path).name):
+                notices.append(content)
+        includes = [root / p for p in pkg.target.includes]
+        if any(not p.is_dir() for p in includes):
+            raise ValueError(f"{key}: missing include directory")
+        includes.extend(p for p in (root / "include", root, root / "src") if p.is_dir())
+        for spec in pkg.dependencies:
+            includes.extend(headers[requirement(spec)[0]])
+        headers[key] = list(dict.fromkeys(includes))
+        options = ["-I" + str(p) for p in headers[key]] + ["-D" + d for d in pkg.target.defines]
+        if pkg.target.config is not None:
+            with (root / "xos_autoconf.h").open("x", encoding="ascii") as f:
+                f.write(pkg.target.config)
+            options.insert(0, "-I" + str(root))
+            options.append("-DXOS_AC_CONFIG=1")
+        for path in pkg.target.units:
+            unit = root / path
+            sources.append(unit)
+            flags[unit.resolve()] = options
+            header = re.match(rb"\s*(/\*.*?\*/)", pkg.files[path], re.S)
+            if header and b"copyright" in header[1].lower():
+                notices.append(header[1])
+        licenses.extend(pkg.licenses)
+        records.append(dict(name=key, version=pkg.version, commit=pkg.commit, license=pkg.licenses,
+                            depends=pkg.dependencies, target=asdict(pkg.target), archive_pin=pkg.pin))
+    licenses = list(dict.fromkeys(licenses))
+    if len(sources) > 64 or len(licenses) > 12:
+        raise ValueError("combined build too large")
     retain = []
     if notices:
         data = b"\n".join(dict.fromkeys(notices))
@@ -181,31 +308,39 @@ def build(work, name, rev, fields, metadata, read, online):
         unit.write_text("const unsigned char xos_auto_notices[] = {" +
                         ",".join(map(str, data)) + ",0};\n", encoding="ascii")
         sources.append(unit)
+    return sources, flags, retain, licenses, records
+
+
+def build(work, name, load):
+    projects = resolve(name, load)
+    pkg = projects[name]
+    out = work / "output"
+    sources, flags, retain, licenses, records = materialize(work, projects, name)
+    profile = cc.ROOT / "ports/aur/auto"
+    sources.append(profile / "libc.c")
     elf = out / (name + ".elf")
-    includes = [p for p in (root, root / "src", root / "include") if p.is_dir()]
-    args = Namespace(output=elf, sources=sources, I=includes, D=[], retain=retain,
+    args = Namespace(output=elf, sources=sources, I=[], D=[], retain=retain,
                      freestanding=False, Werror=False)
-    lowered = cc.build(args, work, profile=cc.ROOT / "ports/aur/auto/include")
+    lowered = cc.build(args, work, profile=profile / "include", unit_flags=flags, wrap_main=True)
     if elf.stat().st_size > 98304:
         raise ValueError("program exceeds the 96 KiB pacman file limit")
-    blob, offsets = pm.package(name, description, {"bin/" + name: elf.read_bytes()},
-                               version=version, licenses=fields["license"])
-    package = out / f"{name}-{version}-i386.pkg.tar"
+    blob, offsets = pm.package(name, pkg.description, {"bin/" + name: elf.read_bytes()},
+                               version=pkg.version, licenses=licenses)
+    package = out / f"{name}-{pkg.version}-i386.pkg.tar"
     package.write_bytes(blob)
     carrier = work / f"pm_{name}.elf"
     pm.transport(carrier, blob, fixture=True, offsets=offsets)
     cc.audit(carrier)
     carrier.rename(out / carrier.name)
-    manifest = dict(name=name, version=version, commit=rev, license=fields["license"],
-                    units=units, lowered=lowered, sha256={
+    manifest = dict(name=name, version=pkg.version, commit=pkg.commit, license=licenses,
+                    units=pkg.target.units, projects=records, lowered=lowered, sha256={
                         p.relative_to(out).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                         for p in sorted(out.rglob("*")) if p.is_file()})
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="ascii")
-    # Publish the complete set together, never replacing a reviewed or prior build.
     dest = cc.BUILD / "auto" / name
     if dest.resolve() != dest:
         raise ValueError("auto output directory must not be redirected")
     dest.mkdir(parents=True, exist_ok=True)
-    result = out.rename(dest / (version + "-" + work.name.removeprefix("obj_auto_")))
-    print("Automatic package:", result)
+    result = out.rename(dest / (pkg.version + "-" + work.name.removeprefix("obj_auto_")))
+    print("Automatic package:", result, flush=True)
     return result

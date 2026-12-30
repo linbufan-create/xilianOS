@@ -21,7 +21,7 @@ the XilianOS i386 ABI. The on-board pacman performs local transactions.
 ## Automatic C packages
 
 Use the [automatic builder](../scripts/aur_auto.py) on the host for small,
-trusted C programs outside the reviewed list. It needs Git, the
+trusted C programs, including packages outside the reviewed list. It needs Git, the
 [xos-cc toolchain](compiler.md) and the PowerShell guest build tools.
 It never runs a downloaded PKGBUILD, Makefile, configure step or hook.
 Compiling C is **not sandboxed**. Review the source before building and
@@ -64,24 +64,73 @@ For rot13 3-3 the last command prints `KvyvnaBF` followed by a space
 and newline. This example uses arguments. Interactive EOF and arbitrary
 binary stdin are outside this test.
 
-### Accepted inputs
+### Build files and limits
 
-* One matching base and package name, one program, no split packages,
-  patches, build dependencies or architecture-specific sources. Only
-  unversioned `glibc` and `gcc-libs` dependency labels are eligible for
-  a static link attempt against the limited XilianOS runtime.
-* Up to 32 direct C, header, notice or tar.gz inputs in AUR Git, or GitHub
-  tag archives with optional `filename::` aliases. All entries require
-  SHA-256, SHA-384 or SHA-512. Each input is limited to 2 MiB and their
-  combined size to 4 MiB. A gzip archive must expand to at most 8 MiB
-  under a single root. Links and unsafe paths are rejected.
-* The compiler builds all 1-24 C files in the root and `src/` together.
-  It searches those directories and `include/`, with an additional
-  [C locale and string header layer](../ports/aur/auto/include/).
-  The output must link statically, pass the instruction and layout checks
-  and fit the 96 KiB guest pacman payload limit. The automatic builder
-  cannot infer extra installed data files, required generated sources or
-  shell recipe semantics. Test the result before use.
+The [target reader](../scripts/aur_targets.py) selects one C executable or
+a source library. The manifest records the selected units, include paths,
+defines, dependency order and lowering counts. Compare these with the
+upstream build before relying on the result. The reader ignores command
+lines, including any flags or code generation found only inside them.
+
+| Input | Accepted declarations |
+| --- | --- |
+| No build file | All C units in the root and `src/`, with headers under those paths and `include/` |
+| Makefile, makefile or GNUmakefile | Simple assignments and variable references, named targets with C or object prerequisites, explicit object rules and single-file implicit targets |
+| CMakeLists.txt | Literal lists, `project`, `set`, `add_executable`, static library inputs, target includes, compile definitions and library names |
+| Makefile.am | One `bin_PROGRAMS` or `lib_LIBRARIES` target, source lists and basic flags |
+| configure.ac with Makefile.am | Literal package metadata, a small set of known C header checks, compiler builtin alloca and generated config.h |
+
+No M4, configure probes, arbitrary commands, custom build steps or package
+hooks are executed. Unsupported directives, extra installed data, patches,
+generated source and platforms needing a different ABI require review.
+xos-cc controls architecture, optimization and ABI flags. Only restricted
+compile definitions and local include paths are passed to the selected
+project. See [compiler details](compiler.md).
+
+* One matching base and package name, one executable. Up to 32 direct
+  files or tar.gz inputs per project. Each is limited to 2 MiB, with
+  4 MiB combined. One archive expands to at most 8 MiB under one root.
+  No links or unsafe member paths. Up to 128 selected files and 8 MiB
+  retained per project, at most 24 C units each and 64 across the build.
+* Inputs need SHA-256, SHA-384 or SHA-512. A legacy digest alone is
+  insufficient. The local catalog can supply an independent SHA-256 only
+  when the exact .SRCINFO digest and source entry match a reviewed release.
+  The manifest records that pin. Online sources come from AUR Git, GitHub
+  tag archives or the catalog's pinned download locations. A plain offline
+  snapshot can also supply a local file for an external archive URL.
+* The linked ELF must pass layout and instruction checks and fit the
+  guest pacman limit of 96 KiB. The [AUR runtime](../ports/aur/auto/)
+  adds argument and environment access, short options, integer parsing,
+  string functions, standard stream helpers, single-byte pushback,
+  explicit-path `freopen` and integer stdout formatting. Its `scanf`
+  accepts one bounded `%Ns`, and `sscanf` accepts one integer conversion.
+  There is no complete glibc, floating point formatter or locale support.
+
+### Static source dependencies
+
+Use `--dep-root DIR` with a trusted local pool of snapshots. Each
+`DIR/BASE/` has the same structure as a source snapshot. By default an
+offline root looks in its own `deps/` subdirectory. To explicitly allow
+recursive AUR downloads on an online build use `--fetch-deps`. This can
+bring additional third-party code into the compiler. Check every input.
+
+```powershell
+python -B scripts/xaur.py --auto $name --snapshot $project --dep-root $pool
+python -B scripts/xaur.py --auto $name --fetch-deps
+```
+
+The resolver traverses `depends` in dependency order, checks every version
+constraint, rejects cycles and compiles shared dependencies once. Libraries
+are linked into the application, without adding runtime dependencies to
+pacman. Exact versions can include a release. Ordered comparisons use
+dotted numeric components with an optional numeric release. This subset
+does not implement the full Arch version comparison algorithm. There is
+one candidate per base, at most twelve packages and six levels including
+the root. The output saves all source inputs under `inputs/` for offline
+replay. Unversioned glibc and gcc-libs labels request a static link against
+the limited runtime. Common build tool labels are recognized without
+installing them. No provider search, official Arch binary repository,
+split packages or automatic fallback to a custom port is involved.
 
 ### Regression
 
@@ -93,13 +142,15 @@ second command. The optional RTL test also uses the PIE and device
 ```powershell
 python -B tests/xaur.py
 python -B tests/aur_auto.py --guest
+python -B tests/aur_projects.py --guest
+python -B tests/aur_libc.py
 python -B tests/aur_auto_i386.py "$out"
 python -B tests/compact_uart.py --auto-aur "$out" "$bits"
 ```
 
-The guest tests exercise the actual pacman install, integrity and removal
-paths in RAMFS. The RTL test runs the two executables directly over
-simulated UART. Neither test changes a physical board.
+The [batch report](aur_batch.md) separates successful builds, installations
+and functional probes. See [native packaging](aur_guest.md) to create
+a pacman archive in the guest using an already linked ELF.
 
 ## Inspect and build on Windows
 

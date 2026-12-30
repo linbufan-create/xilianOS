@@ -15,7 +15,7 @@ from xos_cc import BUILD, TARGET, lower
 
 REGS = ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp")
 IDS = [getattr(x86, "UC_X86_REG_" + name.upper()) for name in (*REGS, "esp")]
-SLOT, CODE, DATA, STACK = 64, 0x100000, 0x200000, 0x300000
+SLOT, CODE, DATA, STACK = 128, 0x100000, 0x200000, 0x300000
 PATTERN = bytes(range(256)) * 16
 
 
@@ -29,29 +29,39 @@ def assemble(work, source):
 
 def main():
     indices = [f"%{r}" for r in REGS] + ["$0", "$1", "$31", "$32", "$255"]
-    bits = [f"btl {i}, %{r}" for i in indices for r in REGS]
+    bits = [f"{op}l {i}, %{r}" for op in ("bt", "bts", "btr", "btc") for i in indices for r in REGS]
     copies = [f"rep;movs{s} (%esi), %es:(%edi)" for s in "bwl"]
     fills = [f"rep stos{s} %{a}, %es:(%edi)" for s, a in zip("bwl", ("al", "ax", "eax"))]
     operands = [f"%{r}" for r in REGS] + ["4(%eax)", "(%edi,%ecx,4)", "4(%esp)"]
     scans = [f"{op}l {src}, %{dst}" for op in ("bsf", "bsr") for src in operands for dst in REGS]
-    ops = bits + copies + fills + scans
+    swaps = [f"bswapl %{dst}" for dst in REGS]
+    counts_in = ["%cl", "$0", "$1", "$2", "$31", "$32", "$33", "$255"]
+    doubles = [f"{op}l {n}, %{src}, %{dst}" for op in ("shld", "shrd") for n in counts_in
+               for src in REGS for dst in REGS]
+    ops = bits + copies + fills + scans + swaps + doubles
     # Inline assembly must survive byte-for-byte, even for canonical opcodes.
     inline = "\t#APP\n\t" + "\n\t".join(ops) + "\n\t#NO_APP\n"
     counts = Counter()
     source = inline + "".join(f".balign {SLOT}\n\t{op} # test\n\thlt\n" for op in ops)
     compact = lower(source, counts)
-    expected = {"bt": len(bits), "rep-movs": 3, "rep-stos": 3,
-                "bsf": len(scans) // 2, "bsr": len(scans) // 2}
+    expected = {op: len(bits) // 4 for op in ("bt", "bts", "btr", "btc")}
+    expected.update({"rep-movs": 3, "rep-stos": 3, "bswap": len(swaps),
+                     "bsf": len(scans) // 2, "bsr": len(scans) // 2,
+                     "shld": len(doubles) // 2, "shrd": len(doubles) // 2})
     if not compact.startswith(inline) or counts != expected:
         raise AssertionError(counts)
     cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
-    cpu.mem_map(CODE, 0x8000)
+    span = (len(ops) * SLOT + 4095) & ~4095
+    cpu.mem_map(CODE, span * 2)
     cpu.mem_map(DATA, 4096)
     cpu.mem_map(STACK, 4096)
     BUILD.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="obj_cc_lower_", dir=BUILD) as temp:
-        for start, asm in ((CODE, source), (CODE + 0x4000, compact)):
-            cpu.mem_write(start, assemble(Path(temp), ".text\n" + asm[len(inline):]))
+        for start, asm in ((CODE, source), (CODE + span, compact)):
+            assembled = assemble(Path(temp), ".text\n" + asm[len(inline):])
+            if len(assembled) > len(ops) * SLOT:
+                raise AssertionError("operation exceeds a comparison slot")
+            cpu.mem_write(start, assembled)
 
     def execute(pc, values, flags):
         cpu.mem_write(DATA, PATTERN)
@@ -64,43 +74,58 @@ def main():
             raise AssertionError(f"Did not halt in slot {pc:#x}")
         return [cpu.reg_read(r) for r in IDS], cpu.reg_read(x86.UC_X86_REG_EFLAGS), cpu.mem_read(DATA, 4096)
 
-    def compare(i, values, flags):
+    def compare(i, values, flags, mask=0xffffffff):
         pc = CODE + i * SLOT
         before, old, data = execute(pc, values, flags)
-        after, new, result = execute(pc + 0x4000, values, flags)
-        # BT defines CF and preserves ZF. String operations preserve all flags.
-        mask = 0x41 if i < len(bits) else 0xffffffff
-        if ops[i] in scans:
-            mask = 0x40
+        after, new, result = execute(pc + span, values, flags)
         if before != after or (old ^ new) & mask or data != result:
             raise AssertionError((ops[i], values, flags, before, after, old, new))
 
     for i in range(len(bits)):
-        index, base = divmod(i, len(REGS))
+        index, base = divmod(i % (len(bits) // 4), len(REGS))
         for n, value in enumerate((0, 1, 31, 32, 63, 0x80000000, 0xffffffff)):
             regs = [0x31415920 + j for j in range(len(REGS))]
             regs[base] = 0x80000001 if n % 2 else 0x7ffffffe
             if index < len(REGS):
                 regs[index] = value
             for flags in (0, 1, 0x40, 0x41):
-                compare(i, regs, flags)
+                compare(i, regs, flags, 0x41)  # Old bit in CF and unmodified ZF.
     # The C ABI requires DF clear. Test forward overlap in both directions,
     # unaligned operands and unmapped pointers when the count is zero.
-    for i in range(len(bits), len(ops) - len(scans)):
+    first_scan = len(bits) + len(copies) + len(fills)
+    for i in range(len(bits), first_scan):
         for count in (0, 1, 2, 17):
             src = DATA + 513 if count else 0
             for delta in (0, 1, -3, 129):
                 regs = [0x89abcdef, 23, count, 42, src, src + delta if count else 0, 17]
                 for flags in (0, 0x8d5):
                     compare(i, regs, flags)
-    for i, op in enumerate(scans, len(ops) - len(scans)):
+    for i, op in enumerate(scans, first_scan):
         for value in (0, 1, 2, 0x80000000, 0x122400, 0xffffffff):
             regs = [value] * len(REGS)
             if "(" in op:
                 regs[0], regs[2], regs[5] = DATA, 1, DATA
                 cpu.mem_write(STACK + 4084, value.to_bytes(4, "little"))
             for flags in (0, 0x8d5):
-                compare(i, regs, flags)
+                compare(i, regs, flags, 0x40)
+    for i in range(first_scan + len(scans), len(ops) - len(doubles)):
+        for flags in (0, 0x8d5):
+            compare(i, [0xab01fe23 + j for j in range(len(REGS))], flags)
+    for i, op in enumerate(doubles, len(ops) - len(doubles)):
+        count = op.split()[1].rstrip(",")
+        for n in ((0, 1, 2, 7, 31, 32, 33, 64, 255) if count == "%cl" else [int(count[1:])]):
+            amount = n & 31
+            # Zero preserves all flags. AF is undefined for nonzero shifts,
+            # and OF is defined only when the effective count is one.
+            mask = 0xffffffff if not amount else (0x8c5 if amount == 1 else 0xc5)
+            for base in (0, 0xffffffff, 0x8b01fdea, 0x4027f456):
+                regs = [base] * len(REGS)
+                if base not in (0, 0xffffffff):
+                    regs = [(base * (j + 1)) & 0xffffffff for j in range(len(REGS))]
+                if count == "%cl":
+                    regs[2] = (regs[2] & ~255) | n
+                for flags in (0, 0x8d5):
+                    compare(i, regs, flags, mask)
     print("XILIANOS CC LOWER PASS")
 
 

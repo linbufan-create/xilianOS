@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Offline build target selection, transitive source dependencies and guest test."""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import aur_auto as auto
+import aur_targets as targets
+import xaur
+
+
+def snapshot(directory, name, content, deps=(), tools=()):
+    directory.mkdir(parents=True)
+    lines = [f"pkgbase = {name}", f"pkgname = {name}", "pkgver = 2.10", "pkgrel = 1",
+             "arch = any", "pkgdesc = Fixture", "license = MIT"]
+    lines.extend("depends = " + d for d in deps)
+    lines.extend("makedepends = " + d for d in tools)
+    for path, source in content.items():
+        data = source.encode("ascii")
+        (directory / path).write_bytes(data)
+        lines.extend(["source = " + path, "sha256sums = " + sha256(data).hexdigest()])
+    (directory / ".SRCINFO").write_bytes(("\n".join(lines) + "\n").encode("ascii"))
+
+
+def tree(root):
+    snapshot(root / "depcheck", "depcheck", {
+        "CMakeLists.txt": "project(depcheck C)\nset(UNITS main.c)\n"
+                          "add_executable(${PROJECT_NAME} ${UNITS})\n"
+                          "target_compile_definitions(depcheck PRIVATE EXTRA=2)\n"
+                          "target_link_libraries(depcheck PRIVATE calc)\n"
+                          "add_executable(other duplicate.c)\n",
+        "main.c": '#include <stdio.h>\n#include <calc.h>\n#ifdef INTERNAL\n#error leak\n#endif\n'
+                  'int main(void){printf("resolved %d\\n",calc()+EXTRA);return 0;}\n',
+        "duplicate.c": "#error wrong executable\n",
+    }, ["libcalc>=2.9", "libseed=2.10-1"], ["cmake"])
+    snapshot(root / "libcalc", "libcalc", {
+        "Makefile": "OBJ = calc.o\nCPPFLAGS += -DINTERNAL=4\nlibcalc.a: $(OBJ)\n\tfalse\n"
+                    "calc.o: calc.c calc.h\n",
+        "calc.c": '#include <seed.h>\n#ifdef EXTRA\n#error leak\n#endif\n'
+                  'int calc(void){return INTERNAL*seed();}\n',
+        "calc.h": "int calc(void);\n", "ignore.c": "#error unrelated\n",
+    }, ["libseed<3"], ["make"])
+    snapshot(root / "libseed", "libseed", {
+        "Makefile.am": "lib_LIBRARIES = libseed.a\nlibseed_a_SOURCES = seed.c seed.h\n",
+        "seed.h": "int seed(void);\n",
+        "seed.c": "#if defined(INTERNAL)||defined(EXTRA)\n#error leak\n#endif\nint seed(void){return 10;}",
+    }, tools=["automake"])
+
+
+class Projects(unittest.TestCase):
+    def test_make(self):
+        files = {"Makefile": b"EXE=app\nOBJ=path/foo.o \\\n other.o\n$(EXE): $(OBJ)\n\tfalse\n"
+                             b"other.o: src/bar.c\nCFLAGS=-Wall -DVALUE=3 -Isrc\n",
+                 "path/foo.c": b"", "src/bar.c": b"", "ignore.c": b""}
+        target = targets.select(files, "app")
+        self.assertEqual(target.units, ["path/foo.c", "src/bar.c"])
+        self.assertEqual(target.defines, ["VALUE=3"])
+        self.assertEqual(target.includes, ["src"])
+
+    def test_cmake(self):
+        files = {"CMakeLists.txt": b'project(app C)\nadd_executable(app "src/a.c"\n b.c)\n'
+                                   b'target_include_directories(app PRIVATE ${CMAKE_SOURCE_DIR}/inc)\n',
+                 "src/a.c": b"", "b.c": b""}
+        self.assertEqual(targets.select(files, "app").includes, ["inc"])
+
+    def test_automake(self):
+        files = {"Makefile.am": b"bin_PROGRAMS = tool\ntool_SOURCES = run.c api.h\n",
+                 "run.c": b"", "api.h": b"", "ignore.c": b""}
+        self.assertEqual(targets.select(files, "tool").units, ["run.c"])
+
+    def test_config(self):
+        files = {"Makefile.am": b"bin_PROGRAMS = app\napp_SOURCES = app.c\n",
+                 "app.c": b"", "configure.ac": b"AC_INIT([app],[1.0])\nAC_CONFIG_HEADERS([config.h])\n"
+                 b"AC_CHECK_HEADERS([stdio.h stdint.h])\nAC_OUTPUT\n"}
+        config = targets.select(files, "app").config
+        self.assertIn('#define PACKAGE_VERSION "1.0"', config)
+        self.assertIn("#define HAVE_STDINT_H 1", config)
+        for value in (b"AC_RUN_IFELSE([a])", b"AC_CHECK_HEADERS([unknown.h])"):
+            with self.assertRaises(ValueError):
+                targets.select({**files, "configure.ac": value}, "app")
+
+    def test_reject_dynamic(self):
+        for text in (b"app: $(shell echo x.c)", b"app: x.c\nCPPFLAGS=-I../private",
+                     b"app: x.c\nCFLAGS=-DVALUE=1;echo", b"app: x.c\ninclude local.mk",
+                     b"X=$(X)\napp: $(X)", b"app: missing.c", b"ifeq (1,1)\napp: x.c\nendif"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                targets.select({"Makefile": text, "x.c": b""}, "app")
+        for text in (b"execute_process(COMMAND echo hi)", b"add_subdirectory(other)",
+                     b"set(CMAKE_C_FLAGS -DOTHER)\nadd_executable(app x.c)",
+                     b"add_executable(app ../x.c)", b"add_executable(app ${MISSING})"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                targets.select({"CMakeLists.txt": text, "x.c": b""}, "app")
+
+    def test_versions(self):
+        for spec in ("libx", "libx>=2.9", "libx<3", "libx=2.10", "libx=2.10-1"):
+            self.assertTrue(auto.satisfies("2.10-1", *auto.requirement(spec)[1:]))
+        for spec in ("libx=2.10-2", "libx<2.10", "libx>=3"):
+            self.assertFalse(auto.satisfies("2.10-1", *auto.requirement(spec)[1:]))
+        for spec in ("../lib", "lib | lib2", "lib>=2:1", "lib!=1"):
+            with self.assertRaises(ValueError):
+                auto.requirement(spec)
+        with self.assertRaises(ValueError):
+            auto.satisfies("2.1rc1-1", ">", "2.1")
+
+    def test_graph(self):
+        graph = {"app": ["a", "b"], "a": ["c"], "b": ["c"], "c": []}
+        seen = []
+        def load(key, library):
+            self.assertEqual(library, key != "app")
+            seen.append(key)
+            return auto.Project(key, "1-1", "", [], None, {}, {},
+                                targets.Target("direct", [], [], [], []), graph[key], None)
+        self.assertEqual(list(auto.resolve("app", load)), ["c", "a", "b", "app"])
+        self.assertEqual(seen.count("c"), 1)
+        graph["b"] = ["c>=2"]
+        with self.assertRaisesRegex(ValueError, "needs c>=2"):
+            auto.resolve("app", load)
+        graph["c"] = ["app"]
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            auto.resolve("app", load)
+
+    def test_offline_missing_and_corrupt(self):
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(xaur, "inspect", side_effect=AssertionError("network")), \
+                patch.object(auto.cc, "build", side_effect=AssertionError("compiler")):
+            root = Path(tmp)
+            tree(root)
+            with self.assertRaisesRegex(ValueError, "missing dependency libcalc"):
+                xaur.automatic("depcheck", root / "depcheck")
+            (root / "libseed/seed.c").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
+                xaur.automatic("depcheck", root / "depcheck", root)
+            with self.assertRaises(ValueError):
+                xaur.automatic("depcheck", root / "depcheck", fetch_deps=True)
+
+    def test_fetch_opt_in(self):
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp:
+            root = Path(tmp)
+            tree(root)
+            fetched = []
+            def inspect(key, checkout):
+                fetched.append(key)
+                return "test", {".SRCINFO": (root / key / ".SRCINFO").read_bytes()}
+
+            def read(repo, rev, filename, limit):
+                return (root / repo.parent.name / filename).read_bytes()
+
+            with patch.object(xaur, "inspect", inspect), patch.object(xaur, "git_blob", read), \
+                    patch.object(auto, "build", lambda work, key, load: auto.resolve(key, load)):
+                with self.assertRaisesRegex(ValueError, "missing dependency"):
+                    xaur.automatic("depcheck")
+                self.assertEqual(fetched, ["depcheck"])
+                fetched.clear()
+                xaur.automatic("depcheck", fetch_deps=True)
+                self.assertEqual(fetched, ["depcheck", "libcalc", "libseed"])
+
+    def test_legacy_digest_refused(self):
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp:
+            path = Path(tmp) / "xdump"
+            snapshot(path, "xdump", {"xdump.c": "int main(void){return 0;}"})
+            info = path / ".SRCINFO"
+            info.write_bytes(info.read_bytes().replace(b"sha256sums", b"sha1sums"))
+            with self.assertRaisesRegex(ValueError, "sha1sums"):
+                xaur.automatic("xdump", path)
+
+
+def integration():
+    with tempfile.TemporaryDirectory(dir=auto.cc.BUILD, prefix="obj_dep_") as tmp:
+        root = Path(tmp)
+        tree(root)
+        result = xaur.automatic("depcheck", root / "depcheck", root)
+    info = json.loads((result / "manifest.json").read_bytes())
+    if [p["target"]["system"] for p in info["projects"]] != ["automake", "make", "cmake"]:
+        raise AssertionError(info)
+    other = xaur.automatic("depcheck", result / "inputs")
+    if (result / "depcheck.elf").read_bytes() != (other / "depcheck.elf").read_bytes():
+        raise AssertionError("offline rebuild changed ELF")
+    subprocess.run([sys.executable, "-B", ROOT / "tests/aur_auto_i386.py", other], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--guest", action="store_true")
+    args = parser.parse_args()
+    auto.cc.BUILD.mkdir(exist_ok=True)
+    if not unittest.main(argv=[sys.argv[0]], exit=False).result.wasSuccessful():
+        sys.exit(1)
+    if args.guest:
+        integration()

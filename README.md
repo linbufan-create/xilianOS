@@ -65,11 +65,14 @@ run `python -B scripts/makepkg_vercmp.py` on the PC. This uses the
 comparator into a static i386 executable. The board's pacman installs the
 adapted archive. Git and makepkg run on the PC.
 
-For trusted, self-contained C programs, try
-`python -B scripts/xaur.py --auto rot13` on the PC. The
-[automatic builder](docs/aur.md#automatic-c-packages) verifies the inputs,
-cross-compiles them and creates a local pacman archive and UART carrier.
-It ignores shell recipes and requires no per-package adapter.
+For trusted C programs, try `python -B scripts/xaur.py --auto rot13`
+on the PC. The [automatic builder](docs/aur.md#automatic-c-packages)
+reads a subset of Make, CMake and Automake declarations, resolves simple
+static source dependencies and cross-compiles for compact i386 without
+running upstream shell recipes. Use the [batch tester](docs/aur_batch.md)
+to check multiple programs. The [native packager](docs/aur_guest.md)
+can also create a pacman archive in XilianOS from metadata and a
+precompiled ELF. Fetching sources and compiling C still require a host.
 
 The [AUR source adapter](docs/aur.md) cross-builds eleven reviewed programs.
 Run `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.

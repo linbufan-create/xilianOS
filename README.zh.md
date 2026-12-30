@@ -43,7 +43,7 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
 
-对于可信且自包含的小型 C 程序，可以在电脑上运行 `python -B scripts/xaur.py --auto rot13`。[自动构建工具](docs/aur.md#automatic-c-packages) 根据 `.SRCINFO` 校验源码，用 `xos-cc` 交叉编译，生成供 XilianOS 安装的 pacman 包和串口传输文件。整个过程无需逐包编写移植脚本，也不会执行上游 PKGBUILD。依赖额外库、补丁或配置步骤的项目仍需单独适配。
+对于可信的小型 C 程序，在电脑上运行 `python -B scripts/xaur.py --auto rot13`。[自动构建器](docs/aur.md#automatic-c-packages) 可读取部分 Make、CMake 和 Automake 声明，递归解析静态源码依赖，并用 `xos-cc` 交叉编译。它不会执行上游 shell 配方。[批量测试](docs/aur_batch.md) 分别记录构建、安装和执行结果。XilianOS 内的 [xmakepkg](docs/aur_guest.md) 已能从元数据和预编译的 ELF 生成 pacman 安装包。源码获取、编译和链接仍由电脑完成。
 
 目前有十一个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
 
