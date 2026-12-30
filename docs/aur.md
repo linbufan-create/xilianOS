@@ -1,5 +1,8 @@
 # Build an AUR source port for XilianOS
 
+For guest-side source compilation and installation, see
+[`xaur -S`](aur_sync.md). This page covers the separate host tools.
+
 The host can inspect [AUR](https://wiki.archlinux.org/title/Arch_User_Repository)
 package bases. It cross-builds eleven reviewed source snapshots for
 the XilianOS i386 ABI. The on-board pacman performs local transactions.

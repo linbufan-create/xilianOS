@@ -52,13 +52,13 @@ def unicorn(client):
     boot(IMAGE.read_bytes(), tuple(cases), packets, gs_tls=True, timeout_us=60_000_000)
 
 
-def rtl(client):
+def replay(sequence, kernel=BUILD / "XilianOS.bin"):
     # Drive every byte through the unmodified compact CPU, with RAM stalls.
     from compact_uart import ROOT, compile_cpu
     rx = bytearray()
     tx = bytearray(b"XilianOS 0.3-dev\r\nType help for commands.\r\n")
     setup = None
-    for cmd, reply in steps(client):
+    for cmd, reply in sequence:
         if isinstance(cmd, Path):
             data = cmd.read_bytes()
             rx.extend(b"linux :uart\r")
@@ -79,11 +79,11 @@ def rtl(client):
         (work / "rx.bin").write_bytes(rx)
         (work / "tx.bin").write_bytes(tx)
         env = compile_cpu(work, ROOT.parent / "x86_cpu_from_scratch", Path("C:/msys64"), True, True)
-        subprocess.run([work / "obj/sim.exe", BUILD / "XilianOS.bin", "rx.bin", "tx.bin",
+        subprocess.run([work / "obj/sim.exe", kernel.resolve(), "rx.bin", "tx.bin",
                         str(setup), "--compiler"], cwd=work, env=env, check=True, timeout=1800)
 
 
-def qemu(iso, client):
+def qemu_replay(iso, sequence):
     cmd = ["qemu-system-i386", "-machine", "pc,accel=tcg", "-m", "32M",
            "-display", "none", "-nic", "none", "-monitor", "none", "-serial", "stdio",
            "-no-reboot", "-rtc", "base=2024-02-29T12:34:56,clock=vm",
@@ -94,7 +94,7 @@ def qemu(iso, client):
             if b"XilianOS Multiboot v1 OK" not in serial.until(PROMPT, timeout=35):
                 raise AssertionError("missing Multiboot banner")
             serial.upload("tinycc/rtc.elf", "", "RTC realtime OK")
-            for cmd, reply in steps(client):
+            for cmd, reply in sequence:
                 if isinstance(cmd, Path):
                     serial.upload(cmd.resolve(), "", reply)
                 else:
@@ -112,9 +112,9 @@ if __name__ == "__main__":
     parser.add_argument("--client", type=Path, help="client stage.elf containing rot13 3-3")
     args = parser.parse_args()
     if args.iso:
-        qemu(args.iso, args.client)
+        qemu_replay(args.iso, steps(args.client))
     elif args.rtl:
-        rtl(args.client)
+        replay(steps(args.client))
     else:
         unicorn(args.client)
     print("XILIANOS TINYCC PASS", "rot13 + pacman" if args.client else "C + asm only")

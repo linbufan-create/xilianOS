@@ -2,23 +2,54 @@
 """Produce a pinned, source-only XilianOS ESP-AT download from AUR Git or a snapshot."""
 import argparse
 from hashlib import sha256
+from io import BytesIO
 from ipaddress import IPv4Address, IPv4Network
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
+from types import SimpleNamespace
+from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 BUILD = ROOT / "build"
 sys.path[:0] = [str(ROOT / "scripts"), str(HERE.parent / "client")]
-from aur_source import source_archive
+from aur_source import project_archive
 import aur_auto
+import aur_targets
 import xaur
 
 
-def fetch(base, snapshot=None):
+def _plan(base, info):
+    if not 1 <= len(info) <= 8192 or any(c not in b"\r\n\t" and not 32 <= c <= 126 for c in info):
+        raise ValueError("expected a short text .SRCINFO")
+    fields = xaur.metadata(base, info)
+    port = xaur.PORTS.get(base)
+    # The same independent catalog pins used by xaur --auto. No upstream
+    # URL or legacy digest is enough on its own to select this exception.
+    if (port and not port.git_commit and fields.get("source") == [port.source]
+            and sha256(info).hexdigest() == port.digests[".SRCINFO"]):
+        pin = port.digests[port.archive]
+        if fields.get("sha256sums", [pin]) != [pin]:
+            raise ValueError("conflicting archive pins")
+        fields["sha256sums"] = [pin]
+        for key in ("md5sums", "sha1sums"):
+            fields.pop(key, None)
+    else:
+        port = None
+    version, _, entries, hashes = aur_auto.plan(base, fields, resolve=True)
+    deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
+    if len(deps) > 12:
+        raise ValueError("too many xaur dependencies")
+    for spec in deps:
+        aur_auto.requirement(spec)
+    return version, entries, hashes, port
+
+
+def fetch(base, snapshot=None, *, library=None):
     """Use Git objects and verified source bytes. Never check out or run package scripts."""
     aur_auto.validate_name(base)
     with tempfile.TemporaryDirectory(prefix="obj_aur_fetch_", dir=BUILD) as tmp:
@@ -34,25 +65,34 @@ def fetch(base, snapshot=None):
                 info = files[".SRCINFO"]
             else:
                 info = xaur.cached(repo / ".SRCINFO", 8192)
-        if len(info) > 8192 or any(c not in b"\r\n\t" and not 32 <= c <= 126 for c in info):
-            raise ValueError("expected a short text .SRCINFO")
-        fields = xaur.metadata(base, info)
-        version, _, entries, hashes = aur_auto.plan(base, fields, resolve=True)
+        version, entries, hashes, port = _plan(base, info)
 
         def read(path):
+            if snapshot is None and port:
+                with urlopen(port.download, timeout=45) as stream:
+                    return stream.read(xaur.MAX_ARCHIVE + 1)
             if rev:
                 return xaur.git_blob(repo, rev, path, xaur.MAX_ARCHIVE)
+            if port and not (repo / path).exists():
+                path = port.archive
             return xaur.cached(repo / path, xaur.MAX_ARCHIVE)
 
-        inputs, sources = aur_auto.collect(entries, hashes, read, online=snapshot is None)
+        inputs, sources = aur_auto.collect(entries, hashes, read, online=snapshot is None and not port)
         if not any(name.endswith((".c", ".h")) for name in sources):
             raise ValueError("expected C source or header files")
-        archive = source_archive(sources)
+        target = None if library is None else aur_targets.select(sources, base, library)
+        archive = project_archive(base, sources, target)
+        with tarfile.open(fileobj=BytesIO(archive), mode="r:gz") as packed:
+            members = packed.getnames()
         body = info + archive
         manifest = dict(base=base, version=version, revision=rev, metadata_bytes=len(info),
                         archive_bytes=len(archive), sha256=sha256(body).hexdigest(),
                         upstream={p: sha256(v).hexdigest() for p, v in inputs.items()},
-                        members=sorted(sources))
+                        members=members)
+        if target is not None:
+            manifest["links"] = target.links
+        if port:
+            manifest["reviewed_sha256"] = port.digests[port.archive]
         return manifest, body
 
 
@@ -65,27 +105,125 @@ def endpoint(host, port):
     return f"{ip}:{port}"
 
 
-def prepare(base, host, port, snapshot=None):
-    server = endpoint(host, port)
-    manifest, body = fetch(base, snapshot)
-    result = Path(tempfile.mkdtemp(prefix="obj_aur_mirror_", dir=BUILD))
+def checked_pin(directory):
+    """Re-read a reviewed mirror. No C tokens or paths come from unchecked JSON."""
+    directory = Path(directory).resolve(strict=True)
+    data = json.loads(xaur.cached(directory / "manifest.json", 65536))
+    strings = ("base", "mirror", "sha256", "version")
+    if not isinstance(data, dict) or any(not isinstance(data.get(k), str) for k in strings):
+        raise ValueError("expected mirror name, endpoint, hash and version")
+    base = data["base"]
+    aur_auto.validate_name(base)
+    host, _, raw = data["mirror"].partition(":")
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 5 or endpoint(host, int(raw)) != data["mirror"]:
+        raise ValueError("invalid mirror endpoint")
+    meta, size = data.get("metadata_bytes"), data.get("archive_bytes")
+    if (type(meta) is not int or not 1 <= meta <= 8192 or
+            type(size) is not int or not 18 <= size <= 96 * 1024):
+        raise ValueError("invalid mirror lengths")
+    body = xaur.cached(directory / "public" / (base + ".bin"), meta + size)
+    if len(body) != meta + size or sha256(body).hexdigest() != data["sha256"]:
+        raise ValueError("mirror body mismatch")
+    if _plan(base, body[:meta])[0] != data["version"] or body[meta:meta+3] != b"\x1f\x8b\x08":
+        raise ValueError("invalid mirror metadata or archive boundary")
+    return data
+
+
+def client_sources(work, mirrors):
+    """Generate a table for one serial downloader. Do not include any payloads."""
+    if not 1 <= len(mirrors) <= 12:
+        raise ValueError("expected 1-12 xaur mirrors")
+    records = [checked_pin(path) for path in mirrors]
+    if len({item["base"] for item in records}) != len(records):
+        raise ValueError("duplicate xaur mirror package")
+    largest = max(item["metadata_bytes"] + item["archive_bytes"] for item in records)
+    # A client can fetch several bases from one LAN server. Publish only
+    # the pinned bodies, never source metadata paths, ELFs or build outputs.
+    if len(records) != 1 or Path(mirrors[0]).resolve() != work.resolve():
+        public = work / "public"
+        public.mkdir()
+        for path, item in zip(mirrors, records):
+            name = item["base"] + ".bin"
+            payload = xaur.cached(Path(path).resolve() / "public" / name, 104 * 1024)
+            if sha256(payload).hexdigest() != item["sha256"]:
+                raise ValueError("mirror body changed during build")
+            with (public / name).open("xb") as target:
+                target.write(payload)
+    with (work / "aur_pins.h").open("x", encoding="ascii", newline="\n") as out:
+        out.write(f"#define XAUR_MAX_BODY {largest}u\n")
+        out.write("static const struct xaur_pin {\n"
+                  "  const char *base, *start, *send, *request;\n"
+                  "  unsigned meta, size;\n"
+                  "  unsigned char digest[32];\n"
+                  "} pins[] = {\n")
+        for item in sorted(records, key=lambda record: record["base"]):
+            base, server = item["base"], item["mirror"]
+            host, port = server.split(":")
+            start = f'AT+CIPSTART="TCP","{host}",{port}\r\n'
+            request = f"GET /{base}.bin HTTP/1.0\r\nHost: {server}\r\nConnection: close\r\n\r\n"
+            send = f"AT+CIPSEND={len(request)}\r\n"
+            strings = ", ".join(map(json.dumps, (base, start, send, request)))
+            digest = ",".join(map(str, bytes.fromhex(item["sha256"])))
+            meta = item["metadata_bytes"]
+            size = meta + item["archive_bytes"]
+            out.write(f"  {{{strings}, {meta}u, {size}u, {{{digest}}}}},\n")
+        out.write("};\n")
+    return [HERE / "download.c", HERE / "digest.c"]
+
+
+def write_snapshot(result, server, manifest, body):
+    base = manifest["base"]
     public = result / "public"
     public.mkdir()
     (public / (base + ".bin")).write_bytes(body)
     manifest["mirror"] = server
     (result / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="ascii")
-    request = f"GET /{base}.bin HTTP/1.0\r\nHost: {server}\r\nConnection: close\r\n\r\n"
-    with (result / "pin.h").open("x", encoding="ascii") as out:
-        out.write(f'#define BASE "{base}"\n')
-        out.write(f'#define START "AT+CIPSTART=\\"TCP\\",\\"{host}\\",{port}"\n')
-        out.write(f'#define REQUEST {json.dumps(request)}\n')
-        out.write(f'#define SEND "AT+CIPSEND={len(request)}"\n')
-        out.write(f'#define META_SIZE {manifest["metadata_bytes"]}u\n')
-        out.write(f'#define BODY_SIZE {len(body)}u\n')
-        pin = ",".join(str(x) for x in bytes.fromhex(manifest["sha256"]))
-        out.write(f"static const unsigned char pin[32] = {{{pin}}};\n")
+
+
+def prepare_tree(work, roots, host, port, repo=None):
+    """Build only source pins. Guest resolution starts afresh on each -S."""
+    server = endpoint(host, port)
+    dirs = {}
+    projects = {}
+
+    def load(base, library):
+        if base in projects:
+            if projects[base][0] != library:
+                raise ValueError("conflicting executable and library roots: " + base)
+            return projects[base][1]
+        if len(dirs) >= 12:
+            raise ValueError("expected at most 12 xaur mirrors")
+        source = None
+        if repo is not None:
+            source = (repo / base).resolve(strict=True)
+            if source.parent != repo.resolve(strict=True):
+                raise ValueError("snapshot outside local repository")
+        manifest, body = fetch(base, source, library=library)
+        fields = xaur.metadata(base, body[:manifest["metadata_bytes"]])
+        deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
+        project = SimpleNamespace(version=manifest["version"], dependencies=deps,
+                                  target=SimpleNamespace(links=manifest["links"]))
+        result = work / base
+        result.mkdir()
+        write_snapshot(result, server, manifest, body)
+        projects[base] = (library, project)
+        dirs[base] = result
+        return project
+
+    for root in roots:
+        aur_auto.validate_name(root)
+        aur_auto.resolve(root, load)
+    return list(dirs.values())
+
+
+def prepare(base, host, port, snapshot=None):
+    server = endpoint(host, port)
+    manifest, body = fetch(base, snapshot)
+    result = Path(tempfile.mkdtemp(prefix="obj_aur_mirror_", dir=BUILD))
+    write_snapshot(result, server, manifest, body)
+    sources = client_sources(result, [result])
     subprocess.run([sys.executable, "-B", ROOT / "scripts/xos_cc.py", "-Werror", "-I", result,
-                    "-o", result / "download.elf", HERE / "download.c", HERE / "digest.c"], check=True)
+                    "-D", "XAUR_STANDALONE", "-o", result / "download.elf", *sources], check=True)
     return result
 
 

@@ -75,7 +75,7 @@ def run(work, rot13):
     command("resolve cycle", "Dependency cycle: cycle", 1)
     command("resolve missing", "Missing or invalid metadata: absent", 1)
     command("resolve conflict", "Unsatisfied: libseed>=2.11 (have 2.10-1)", 1)
-    command("extract ../demo", "Usage: xaur list | info BASE | resolve BASE | extract BASE", 2)
+    command("extract ../demo", "Usage: xaur list | info BASE | resolve BASE | extract BASE | -S BASE", 2)
     for name in ("crc", "path", "symlink", "excess"):
         command("extract " + name, "Invalid source archive: " + name, 1)
         cases.append(("ls /ram/src", "Not found"))

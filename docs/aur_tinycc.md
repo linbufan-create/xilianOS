@@ -5,7 +5,9 @@ to compile C, assemble i386 sources, write relocatable objects and link
 static ELF32 programs. These operations run in the guest on the same CPU
 as the shell. The PC supplies a compiler, a runtime object and headers
 once per RAMFS session. It also handles Git and upstream HTTPS.
-The [native client](aur_client.md) extracts source. The [packager](aur_guest.md)
+For automatic installation see [xaur -S](aur_sync.md). The commands
+below also expose each step separately. The [native client](aur_client.md)
+extracts source. The [packager](aur_guest.md)
 creates an installation archive and [pacman](pacman.md) installs it.
 
 Only run trusted inputs. The compiler, compiled programs and kernel share
@@ -39,7 +41,7 @@ local development artifacts.
 
 | File | Purpose |
 | --- | --- |
-| `stage.elf` | Create `/ram/inc`, `/ram/xtcc` and `/ram/xlib.o` exclusively and verify the writes |
+| `stage.elf` | Create `/ram/xtcc` and `/ram/xlib.o` exclusively and verify the writes |
 | `xtcc.elf` | Compiler itself. Staging once allows multiple invocations |
 | `xlib.o` | Relocatable startup code, XilianOS libc and selected helper routines |
 | `xmakepkg.elf` | Package the guest-built executable with its metadata |
@@ -52,7 +54,7 @@ enough RAMFS space. The compact RTL test enables both `GS_TLS` and
 `REG_BITOPS`. No physical board or persistent storage is needed for the tests
 below. Send the SDK's `stage.elf` through the [UART ELF loader](uart_elf.md).
 Continue only after `TinyCC SDK ready` and `Exit 0`. The shell command
-format is `linux /ram/xtcc [-c] /ram/output input ...`. The output must be
+format is `linux /ram/xtcc [-c] /ram/output [-I/path] [-DNAME=value] input ...`. The output must be
 a fresh RAMFS path. The assembler accepts AT&T syntax.
 
 ```text
@@ -124,7 +126,10 @@ checks [PC RTC calls](aur_config.md) before running the compiler. The
 [network regression](aur_network.md) can supply the source over modeled
 COM2 in the Unicorn guest.
 
-## Verified example
+## Earlier manual workflow validation
+
+These hashes and cycle counts describe the original manual workflow.
+For the current compiler and end-to-end command see [sync validation](aur_sync.md#verification).
 
 The test used the [Xilian-32 compact RTL](https://github.com/linbufan-create/xilian32/tree/ace86f49167e843fd26f74e86791451d58690b68)
 and the rot13 3-3 AUR Git revision `874ff4b454b055c456c761ade3c6bda01f449667`.
@@ -158,18 +163,17 @@ module, SD card or FPGA timing was validated by these runs.
 * The compiler driver links static musl. A single contiguous XilianOS
   break allocator replaces threaded allocation. The host [i386 lowering
   pass](compiler.md) processes the compiler, its arena and musl's formatter.
-  The compact profile still requires register XCHG and BT. Other paths
-  retain unsupported x87 and atomic instructions. Treat this as an
-  experimental integer C subset on compact hardware.
+  The [integer profile](aur_compact.md) uses static GS TLS and register
+  XCHG. A build-time disassembly check rejects unsupported instructions
+  in the compiler. Floating C expressions are rejected.
 * TinyCC's ELF writer uses exclusive creation and checks buffered I/O
   failures. The object reader loops over short reads because VFS can
   stop after 4096 bytes. The i386 text address is `0x100080` to map the
   ELF header at `0x100000`. The driver resets the file type after every input.
-* This is a small C SDK. It uses the base libc headers and the runtime
-  object. The host's [extended auto profile](aur_posix.md), full musl
-  headers, libtcc1, dynamic linking, shared libraries and general-purpose
-  build recipe execution are outside this guest SDK. No command here
-  automatically builds arbitrary dependency trees.
+* The [native SDK](aur_sdk.md) embeds virtual headers and links the
+  [extended runtime](aur_posix.md). Full musl headers, libtcc1, dynamic
+  linking, shared libraries and arbitrary build scripts are outside this
+  SDK. The [sync command](aur_sync.md) supports bounded static dependencies.
 * The compiler itself exceeds the 96 KiB guest pacman payload limit and
   arrives via the loader. RAMFS has 640 KiB and 64 nodes including the
   root. Compiler scratch memory also shares the 8 MiB address space with

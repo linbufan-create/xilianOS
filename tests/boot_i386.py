@@ -249,7 +249,7 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None, gs
     for i, ((cmd, expected), reply, seen) in enumerate(zip(cases, replies, vectors)):
         if reply != b"\r\n" + expected.encode("ascii") + b"\r\n":
             raise AssertionError(f"{cmd!r} expected {expected!r}, got {reply!r}")
-        tool = (cmd.split()[0] in ("uname", "echo", "id", "wc", "pacman") or
+        tool = (cmd.split()[0] in ("uname", "echo", "id", "wc", "pacman", "xaur") or
                 cmd == "ui launch") and "Exit " in expected
         if cmd.startswith("ui ") and not tool and seen:
             raise AssertionError(f"Unexpected interrupt during desktop navigation: {cmd!r} {seen}")

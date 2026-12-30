@@ -120,8 +120,17 @@ static unsigned member(unsigned offset, const char *path, unsigned mode,
   return offset + BLOCK + ((n + BLOCK - 1) & ~(BLOCK - 1));
 }
 
+#ifdef XOS_XAUR
+// The sync client supplies normalized package metadata after static linking.
+int xaur_package(const char *info_text) {
+  unsigned length = strlen(info_text);
+  if (length >= sizeof source) return 1;
+  memcpy(source, info_text, length);
+#else
 int main(void) {
-  if (!parse(load_file(SOURCE, source, sizeof source - 1))) {
+  int length = load_file(SOURCE, source, sizeof source - 1);
+#endif
+  if (!parse(length)) {
     puts("Invalid or unsupported " SOURCE);
     return 1;
   }

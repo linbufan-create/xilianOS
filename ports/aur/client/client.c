@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Offline AUR source cache. Parse one package per .SRCINFO, never PKGBUILD.
+// Native AUR source cache and installer. Parse one package per .SRCINFO, never PKGBUILD.
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <sys/stat.h>
 #include "repo.h"
 
 enum { EDGES = 12 };
@@ -12,8 +13,32 @@ struct package {
 };
 static struct package graph[MAX_PACKAGES];
 static const char *order[MAX_PACKAGES];
+static struct dependencies deps[MAX_PACKAGES];
 static unsigned nodes, count;
 static char metadata[8193];
+static int syncing;
+static char licenses[8][97];
+static unsigned nlicenses;
+
+#ifdef XAUR_NETWORK
+extern int xaur_cache_valid(const char *name);
+extern int xaur_fetch(const char *name);
+static int ensure_cached(const char *name) {
+  char path[MAX_PATH];
+  struct stat st;
+  snprintf(path, sizeof path, REPO "/%s", name);
+  if (!stat(path, &st)) return S_ISDIR(st.st_mode) && xaur_cache_valid(name);
+  return errno == ENOENT && !xaur_fetch(name);
+}
+#endif
+
+static int remember_license(const char *value) {
+  for (unsigned i = 0; i < nlicenses; ++i)
+    if (!strcmp(licenses[i], value)) return 1;
+  if (nlicenses == 8 || strlen(value) > 96) return 0;
+  strcpy(licenses[nlicenses++], value);
+  return 1;
+}
 
 static int token(const char *s, int package) {
   if (!isalnum(*s) || strlen(s) > MAX_NAME) return 0;
@@ -42,6 +67,7 @@ static int parse(struct package *pkg, const char *name) {
     if ((c < 32 && c != '\t' && c != '\r' && c != '\n') || c > 126) return 0;
   }
   metadata[n] = 0;
+  int licensed = 0;
   char *base = NULL, *key = NULL, *ver = NULL, *rel = NULL, *desc = NULL, *next;
   memset(pkg, 0, sizeof *pkg);
   for (char *line = metadata; line; line = next) {
@@ -60,7 +86,10 @@ static int parse(struct package *pkg, const char *name) {
     else if (!strcmp(field, "pkgver")) slot = &ver;
     else if (!strcmp(field, "pkgrel")) slot = &rel;
     else if (!strcmp(field, "pkgdesc")) slot = &desc;
-    else if (!strcmp(field, "depends")) {
+    else if (!strcmp(field, "license")) {
+      if (syncing && !remember_license(value)) return 0;
+      licensed = 1;
+    } else if (!strcmp(field, "depends")) {
       if (!strcmp(value, "glibc") || !strcmp(value, "gcc-libs")) continue;
       if (pkg->edges == EDGES || strlen(value) >= sizeof pkg->deps[0]) return 0;
       strcpy(pkg->deps[pkg->edges++], value);
@@ -68,7 +97,7 @@ static int parse(struct package *pkg, const char *name) {
       if (strcmp(value, "make") && strcmp(value, "cmake") && strcmp(value, "gcc") &&
           strcmp(value, "automake") && strcmp(value, "autoconf")) return 0;
     } else if (strcmp(field, "arch") && strcmp(field, "url") && strcmp(field, "source") &&
-               strcmp(field, "license") && strcmp(field, "sha256sums") &&
+               strcmp(field, "sha256sums") &&
                strcmp(field, "sha384sums") && strcmp(field, "sha512sums") &&
                strcmp(field, "md5sums") && strcmp(field, "sha1sums")) return 0;
     if (slot) {
@@ -76,7 +105,7 @@ static int parse(struct package *pkg, const char *name) {
       *slot = value;
     }
   }
-  if (!base || !key || strcmp(name, base) || strcmp(name, key) || !ver || !token(ver, 0) ||
+  if ((syncing && !licensed) || !base || !key || strcmp(name, base) || strcmp(name, key) || !ver || !token(ver, 0) ||
       !rel || !desc || strlen(desc) >= sizeof pkg->desc) return 0;
   for (const char *p = rel; *p; ++p) if (!isdigit(*p)) return 0;
   if (strlen(ver) + strlen(rel) + 1 >= sizeof pkg->version) return 0;
@@ -139,11 +168,15 @@ static int visit(const char *name, const char *constraint, unsigned depth) {
       puts("Dependency limit exceeded");
       return 0;
     }
+#ifdef XAUR_NETWORK
+    if (syncing && !ensure_cached(name)) return 0;
+#endif
     if (!parse(p, name)) {
       printf("Missing or invalid metadata: %s\n", name);
       return 0;
     }
     ++nodes;
+    struct dependencies mask = {0};
     for (unsigned i = 0; i < p->edges; ++i) {
       const char *dep = p->deps[i];
       unsigned n = 0;
@@ -154,12 +187,19 @@ static int visit(const char *name, const char *constraint, unsigned depth) {
       key[n] = 0;
       if (!token(key, 1)) goto bad;
       if (!visit(key, dep + n, depth + 1)) return 0;
+      for (unsigned j = 0; j < count; ++j) {
+        if (strcmp(order[j], key)) continue;
+        mask.direct |= 1u << j;
+        mask.closure |= (1u << j) | deps[j].closure;
+        break;
+      }
       continue;
 bad:
       printf("Invalid dependency: %s\n", dep);
       return 0;
     }
     p->done = 1;
+    deps[count] = mask;
     order[count++] = p->name;
   } else if (!p->done) {
     printf("Dependency cycle: %s\n", name);
@@ -205,6 +245,32 @@ static int list(void) {
   return 0;
 }
 
+static int install(const char *base) {
+  char path[MAX_PATH];
+  snprintf(path, sizeof path, "/ram/bin/%s", base);
+  if (!strcmp(base, "pacman") || !strcmp(base, "xaur") || !access(path, F_OK) ||
+      errno != ENOENT) {
+    puts("Installation target unavailable");
+    return 1;
+  }
+  if (access("/ram/xtcc", X_OK) || access("/ram/bin/pacman", X_OK)) {
+    puts("Stage TinyCC and pacman first");
+    return 1;
+  }
+  syncing = 1;
+  if (!visit(base, "", 0)) return 1;
+  // The graph starts with the root. Only the root executable is installed.
+  // Include all source licenses, but do not invent shared library packages.
+  char *release = strchr(graph->version, '-');
+  *release++ = 0;
+  int n = snprintf(metadata, sizeof metadata,
+                   "pkgbase = %s\npkgname = %s\npkgver = %s\npkgrel = %s\npkgdesc = %s\n",
+                   base, base, graph->version, release, graph->desc);
+  for (unsigned i = 0; i < nlicenses; ++i)
+    n += snprintf(metadata + n, sizeof metadata - n, "license = %s\n", licenses[i]);
+  return xaur_sync(order, count, deps, metadata);
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "list")) {
     if (!list()) return 0;
@@ -212,6 +278,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (argc == 3 && token(argv[2], 1)) {
+    if (!strcmp(argv[1], "-S")) return install(argv[2]);
     if (!strcmp(argv[1], "info")) {
       if (!parse(graph, argv[2])) {
         printf("Missing or invalid metadata: %s\n", argv[2]);
@@ -228,6 +295,6 @@ int main(int argc, char **argv) {
       return 0;
     }
   }
-  puts("Usage: xaur list | info BASE | resolve BASE | extract BASE");
+  puts("Usage: xaur list | info BASE | resolve BASE | extract BASE | -S BASE");
   return 2;
 }

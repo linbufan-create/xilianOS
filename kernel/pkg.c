@@ -120,6 +120,10 @@ static void manage(const char *args) {
 int pkg_shell(char *line) {
   // The separately built Arch client runs as a Linux ELF, outside XPM.
   // Keep lookup fixed to RAMFS, regardless of the current directory.
+  if (word(line, "xaur") && ram_executable("/ram/xaur")) {
+    run_app(line, 1, "/ram/xaur");
+    return 1;
+  }
   if (word(line, "pacman")) {
     if (!ram_executable(XOS_PACMAN_PATH)) {
       con_puts("Stage the pacman ELF with scripts/stage_pacman.ps1\r\n");

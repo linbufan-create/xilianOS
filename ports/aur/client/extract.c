@@ -136,6 +136,19 @@ static int write_tree(const char *name) {
   return 1;
 }
 
+// The journal contains only paths created by this invocation.
+int discard_sources(void) {
+  int failed = 0;
+  while (used) {
+    const struct created *item = &journal[--used];
+    if (item->directory ? rmdir(item->path) : unlink(item->path)) {
+      printf("Check incomplete path: %s\n", item->path);
+      failed = 1;
+    }
+  }
+  return failed;
+}
+
 int extract(const char **names, unsigned count) {
   if (!directory(OUT, 0)) {
     puts("Cannot create " OUT);
@@ -145,11 +158,7 @@ int extract(const char **names, unsigned count) {
     int valid = unpack(names[i]);
     if (!valid || !write_tree(names[i])) {
       printf("%s: %s\n", valid ? "Output unavailable" : "Invalid source archive", names[i]);
-      while (used) {
-        const struct created *item = &journal[--used];
-        if (item->directory ? rmdir(item->path) : unlink(item->path))
-          printf("Check incomplete path: %s\n", item->path);
-      }
+      discard_sources();
       return 1;
     }
   }

@@ -29,3 +29,40 @@ def source_archive(files: dict[str, bytes]) -> bytes:
     if compressed.tell() > 96 * 1024:
         raise ValueError("compressed sources exceed 96 KiB")
     return compressed.getvalue()
+
+
+def project_archive(base, files, target=None):
+    """Store a bounded declarative build plan. Do not transfer shell recipes as commands."""
+    import aur_targets
+    if ".xaur-plan" in files:
+        raise ValueError("reserved project metadata name")
+    if target is None:
+        try:
+            target = aur_targets.select(files, base)
+        except ValueError:
+            # A library can be header-only or declare an explicit library target.
+            target = aur_targets.select(files, base, True)
+    files = dict(files)
+    includes = [d for d in target.includes if d != "."]
+    for directory in ("include", "src"):
+        if any(name.startswith(directory + "/") for name in files) and directory not in includes:
+            includes.append(directory)
+    defines = list(target.defines)
+    if target.config is not None:
+        if "config.h" in files:
+            raise ValueError("refusing to replace source config.h")
+        files["config.h"] = target.config.encode("ascii")
+        defines.append("HAVE_CONFIG_H=1")
+    # Retain the original simple BASE.c snapshot format.
+    if (target.units != [base + ".c"] or includes or defines or target.links):
+        lines = ["XAU1"]
+        for key, values in (("I", includes), ("D", defines), ("L", target.links), ("C", target.units)):
+            for value in values:
+                if len(value) > 80 or not re.fullmatch(r"[a-zA-Z0-9+_./=-]+", value):
+                    raise ValueError("unsupported guest plan field")
+                lines.append(key + " " + value)
+        plan = ("\n".join(lines) + "\n").encode("ascii")
+        if len(plan) > 2048:
+            raise ValueError("guest plan too large")
+        files[".xaur-plan"] = plan
+    return source_archive(files)

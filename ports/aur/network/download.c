@@ -2,16 +2,13 @@
 // Foreground ESP32-C3 AT client on Tang COM2. No credentials, URL input,
 // persistent module settings, DNS, redirects or writes outside the cache.
 #include "../guest/files.h"
-#include "pin.h"
+#include "aur_pins.h"
 #include <errno.h>
 #include <sys/stat.h>
 
 #define CACHE "/ram/aur"
-#define DEST CACHE "/" BASE
-#define META DEST "/.SRCINFO"
-#define ARCHIVE DEST "/src.tar.gz"
 enum { DATA = 0x2f8, IER, FCR, LCR, MCR, LSR, MSR, SCR, POLLS = 100000, HEAD = 1024 };
-static unsigned char wire[BODY_SIZE + HEAD];
+static unsigned char wire[XAUR_MAX_BODY + HEAD];
 // An AT echo can exceed the 16-byte hardware RX FIFO while transmitting.
 static unsigned char pending_rx[128];
 static unsigned head, tail;
@@ -130,20 +127,21 @@ static int available(void) {
   return -1;
 }
 
-static unsigned char *download(void) {
+static unsigned char *download(const struct xaur_pin *pin) {
   if (!send("AT+CIPRECVTYPE=1\r\n") || !expect("OK") ||
-      !send(SEND "\r\n") || !expect("OK")) return NULL;
+      !send(pin->send) || !expect("OK")) return NULL;
   int c = receive();
   for (int n = 0; n < 8 && (c == '\n' || c == '\r' || c == ' '); ++n) c = receive();
-  if (c != '>' || !send(REQUEST) || !expect("SEND OK")) return NULL;
+  if (c != '>' || !send(pin->request) || !expect("SEND OK")) return NULL;
 
   unsigned length = 0, offset = 0, idle = 0;
-  while (length < sizeof wire) {
+  unsigned limit = pin->size + HEAD;
+  while (length < limit) {
     int pending = available();
     if (pending < 0 || ++idle > 80) return NULL;
     if (!pending) continue;
     idle = 0;
-    if ((unsigned)pending > sizeof wire - length) return NULL;
+    if ((unsigned)pending > limit - length) return NULL;
     unsigned want = pending > 128 ? 128 : (unsigned)pending;
     int got = frame(wire + length, want);
     if (got < 1) return NULL;
@@ -161,25 +159,63 @@ static unsigned char *download(void) {
       if (!offset && length >= HEAD) return NULL;
     }
     // Exact expected size and digest are embedded in the trusted ELF.
-    if (offset && length >= offset + BODY_SIZE)
-      return length == offset + BODY_SIZE ? wire + offset : NULL;
+    if (offset && length >= offset + pin->size)
+      return length == offset + pin->size ? wire + offset : NULL;
   }
   return NULL;
 }
 
-static int publish(unsigned char *body) {
-  if (mkdir(CACHE, 0755) && errno != EEXIST) return 0;
-  if (mkdir(DEST, 0755)) return 0;
-  // Publish metadata last so the client never sees a metadata-only package.
-  if (create_verified(ARCHIVE, body + META_SIZE, BODY_SIZE - META_SIZE)) {
-    if (create_verified(META, body, META_SIZE)) return 1;
-    if (unlink(ARCHIVE)) puts("Check " ARCHIVE);
-  }
-  if (rmdir(DEST)) puts("Check " DEST);
+static const struct xaur_pin *lookup(const char *name) {
+  for (unsigned i = 0; i < sizeof pins / sizeof *pins; ++i)
+    if (!strcmp(name, pins[i].base)) return pins + i;
+  return NULL;
+}
+
+struct cache_paths { char dir[40], archive[56], meta[56]; };
+
+static void paths(struct cache_paths *p, const struct xaur_pin *pin) {
+  snprintf(p->dir, sizeof p->dir, CACHE "/%s", pin->base);
+  snprintf(p->archive, sizeof p->archive, "%s/src.tar.gz", p->dir);
+  snprintf(p->meta, sizeof p->meta, "%s/.SRCINFO", p->dir);
+}
+
+int xaur_cache_valid(const char *name) {
+  const struct xaur_pin *pin = lookup(name);
+  if (!pin) return 1;  // Separate trusted local sources have no mirror pin.
+  struct cache_paths path;
+  paths(&path, pin);
+  unsigned n = pin->size - pin->meta;
+  // This is a foreground client. Reuse the HTTP buffer and require EOF at
+  // each boundary before checking the combined digest, just as on download.
+  if (load_file(path.meta, wire, pin->meta) == (int)pin->meta &&
+      load_file(path.archive, wire + pin->meta, n) == (int)n &&
+      matches_sha256(wire, pin->size, pin->digest)) return 1;
+  printf("Cache mismatch: %s\n", pin->base);
   return 0;
 }
 
-int main(void) {
+static int publish(const struct xaur_pin *pin, unsigned char *body) {
+  struct cache_paths path;
+  paths(&path, pin);
+  if (mkdir(CACHE, 0755) && errno != EEXIST) return 0;
+  if (mkdir(path.dir, 0755)) return 0;
+  // Publish metadata last so the client never sees a metadata-only package.
+  if (create_verified(path.archive, body + pin->meta, pin->size - pin->meta)) {
+    if (create_verified(path.meta, body, pin->meta)) return 1;
+    if (unlink(path.archive)) printf("Check %s\n", path.archive);
+  }
+  if (rmdir(path.dir)) printf("Check %s\n", path.dir);
+  return 0;
+}
+
+int xaur_fetch(const char *name) {
+  const struct xaur_pin *pin = lookup(name);
+  if (!pin) {
+    printf("No mirror: %s\n", name);
+    return 1;
+  }
+  // Multiple fetches can occur within one process. Discard earlier echo.
+  head = tail = 0;
   unsigned char old = in(SCR);
   out(SCR, 0x5a);
   int ok = in(SCR) == 0x5a;
@@ -197,27 +233,31 @@ int main(void) {
   out(IER, 0);
   out(MCR, 0);
   out(FCR, 7);
-  if (!send("AT\r\n") || !expect("OK") || !send(START "\r\n") || !expect("CONNECT")) {
+  if (!send("AT\r\n") || !expect("OK") || !send(pin->start) || !expect("CONNECT")) {
     puts("Mirror connection failed");
     return 1;
   }
   // Once CONNECT is observed we own this socket even if its final OK is lost.
   int started = expect("OK");
-  unsigned char *body = started ? download() : NULL;
+  unsigned char *body = started ? download(pin) : NULL;
   // HTTP/1.0 may already have closed the socket.
   if (send("AT+CIPCLOSE\r\n")) expect("OK");
   if (!body) {
     puts(started ? "Mirror transfer failed" : "Mirror connection failed");
     return 1;
   }
-  if (!matches_sha256(body, BODY_SIZE, pin)) {
+  if (!matches_sha256(body, pin->size, pin->digest)) {
     puts("Mirror digest mismatch");
     return 1;
   }
-  if (!publish(body)) {
+  if (!publish(pin, body)) {
     puts("Source cache refused");
     return 1;
   }
-  puts("Cached " BASE " SHA256 OK");
+  printf("Cached %s SHA256 OK\n", pin->base);
   return 0;
 }
+
+#ifdef XAUR_STANDALONE
+int main(void) { return xaur_fetch(pins[0].base); }
+#endif

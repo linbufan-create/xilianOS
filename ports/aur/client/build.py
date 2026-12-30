@@ -13,7 +13,7 @@ ROOT = HERE.parents[2]
 BUILD = ROOT / "build"
 sys.path.insert(0, str(ROOT / "scripts"))
 import aur_auto
-from aur_source import source_archive
+from aur_source import project_archive
 import prepare_tinf
 import xaur
 
@@ -23,7 +23,7 @@ def compile_program(work, name, sources, *flags):
                     *flags, "-o", work / name, *sources], check=True)
 
 
-def client(work):
+def client(work, mirrors=()):
     tinf = prepare_tinf.prepare(work, BUILD / prepare_tinf.CACHE)
     license_data = (tinf / "LICENSE").read_bytes()
     unit = work / "license.c"
@@ -31,7 +31,14 @@ def client(work):
                     ",".join(map(str, license_data)) + ",0};\n", encoding="ascii")
     sources = [HERE / "client.c", HERE / "extract.c", unit]
     sources += [tinf / name for name in ("crc32.c", "tinfgzip.c", "tinflate.c")]
-    compile_program(work, "xaur.elf", sources, "-I", tinf, "--retain", "tinf_notice")
+    sources.extend([HERE / "sync.c", HERE.parent / "guest/xmakepkg.c", ROOT / "kernel/elf32.c"])
+    flags = ["-I", work, "-I", tinf, "-D", "XOS_XAUR=1", "--retain", "tinf_notice"]
+    if mirrors:
+        sys.path.insert(0, str(HERE.parent / "network"))
+        from mirror import client_sources
+        sources.extend(client_sources(work, mirrors))
+        flags += ["-D", "XAUR_NETWORK=1"]
+    compile_program(work, "xaur.elf", sources, *flags)
 
 
 def checked_packages(directory):
@@ -64,7 +71,7 @@ def checked_packages(directory):
                 and sha256(metadata).hexdigest() == port.digests[".SRCINFO"]):
             pin = port.digests[port.archive]
         project = aur_auto.project(name, None, fields, metadata, read, False, library=name != root, pin=pin)
-        yield name, metadata, source_archive(project.files)
+        yield name, metadata, project_archive(name, project.files, project.target)
 
 
 def courier(work, packages):
@@ -105,11 +112,23 @@ if __name__ == "__main__":
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--stage", type=Path, nargs="+", help="trusted xaur --auto output directories")
     source.add_argument("--fetch", metavar="BASE", help="stage just the source, without a host package build")
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument("--sync", nargs="+", metavar="BASE",
+                         help="prepare source mirrors for roots and their AUR dependencies")
+    parser.add_argument("--host", help="private IPv4 address for --sync")
+    parser.add_argument("--port", type=int, help="mirror port (default 8080)")
+    parser.add_argument("--repo", type=Path, help="offline --sync BASE directories under this root")
+    network.add_argument("--mirrors", type=Path, nargs="+",
+                        help="pinned mirror directories for on-demand guest downloads")
     parser.add_argument("--snapshot", type=Path, help="offline Git repo or files for --fetch")
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
     if args.snapshot and not args.fetch:
         parser.error("--snapshot needs --fetch")
+    if args.sync and (not args.host or args.fetch or args.stage):
+        parser.error("--sync requires --host and cannot be combined with --fetch or --stage")
+    if not args.sync and (args.host or args.repo or args.port is not None):
+        parser.error("--host, --port and --repo require --sync")
     if args.fetch:
         sys.path.insert(0, str(HERE.parent / "network"))
         from mirror import fetch
@@ -120,6 +139,14 @@ if __name__ == "__main__":
     else:
         packages = (pkg for path in args.stage or [] for pkg in checked_packages(path.resolve(strict=True)))
     work = Path(tempfile.mkdtemp(dir=BUILD, prefix="obj_xaur_"))
-    client(work)
+    if args.sync:
+        sys.path.insert(0, str(HERE.parent / "network"))
+        from mirror import prepare_tree
+        pins = work / "pins"
+        pins.mkdir()
+        args.mirrors = prepare_tree(pins, args.sync, args.host,
+                                    args.port if args.port is not None else 8080, args.repo)
+        print("Source pins:", *(path.name for path in args.mirrors))
+    client(work, args.mirrors)
     courier(work, packages)
     print("Native client directory:", work)

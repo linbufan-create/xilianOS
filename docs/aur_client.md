@@ -2,10 +2,11 @@
 
 The i386 [xaur program](../ports/aur/client/client.c) reads a local source
 repository in XilianOS RAMFS. It lists packages, reports metadata, plans
-transitive dependencies and extracts sources in dependency order. The client
-does not interpret PKGBUILD, invoke a compiler, install packages or contact
-the AUR. See [guest TinyCC](aur_tinycc.md), [host builds](aur.md) and [guest packaging](aur_guest.md) for
-the separate build and installation steps.
+transitive dependencies and extracts sources in dependency order. Use
+[`xaur -S BASE`](aur_sync.md) to request missing sources from a pinned LAN
+mirror, compile them with [guest TinyCC](aur_tinycc.md), build the
+[package](aur_guest.md) and install it with pacman. A trusted host handles
+AUR Git and Internet HTTPS. The client never interprets PKGBUILD.
 
 ## Prepare a source cache
 

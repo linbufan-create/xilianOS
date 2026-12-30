@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import xos_cc as cc
+import compact
 
 REV = "d348a9a51d32cece842b7885d27a411436d7887b"
 URL = "https://github.com/TinyCC/tinycc.git"
@@ -76,22 +77,24 @@ def prepare(source, work):
             raise ValueError("unexpected tccelf.c")
         text = text.replace(old, new)
     path.write_text(text, encoding="utf-8", newline="\n")
+    compact.prepare(work)
 
 
 def compiler(work, musl):
-    # Lower generated i386 operations, including REP in musl's formatter.
-    # This is not a whole-ELF ISA guarantee: other paths still use x87 etc.
+    sdk_headers(work)
     flags = ["zig", "cc", "-target", "x86-linux-musl", "-mcpu=i386",
              "-static", "-fno-pie", "-Oz", "-g0"]
     counts = Counter()
     objects = []
-    for source in (HERE / "xtcc.c", HERE / "arena.c", musl / "src/stdio/vfprintf.c"):
-        options = ["-I", work, "-I", ROOT / "apps", "-std=gnu11",
-                   "-ffunction-sections", "-fdata-sections"]
-        if source.name == "vfprintf.c":
+    libc = compact.sources(work, musl)
+    for source in (HERE / "xtcc.c", HERE / "arena.c", HERE / "compact_rt.c", *libc):
+        options = ["-std=gnu11", "-ffunction-sections", "-fdata-sections"]
+        if source in libc:
             for include in ("src/internal", "arch/i386", "arch/generic", "src/include"):
                 options.extend(["-I", musl / include])
-            options += ["-D_XOPEN_SOURCE=700"]
+            options += ["-D_GNU_SOURCE", "-Wno-parentheses"]
+        else:
+            options += ["-I", work, "-I", ROOT / "apps"]
         asm = work / (source.stem + ".s")
         run(*flags, *options, "-S", source, "-o", asm)
         asm.write_text(cc.lower(asm.read_text(encoding="utf-8"), counts),
@@ -100,27 +103,44 @@ def compiler(work, musl):
     print("TinyCC i386 lowering", dict(counts), flush=True)
     run(*flags, "-no-pie", "-s", "-Wl,--image-base=0x100000",
         *objects, "-o", work / "xtcc.elf")
+    compact.audit(work / "xtcc.elf")
+
+
+def sdk_headers(work):
+    from sdk import emit_headers
+    emit_headers(work)
 
 
 def runtime(work):
     # One object keeps the SDK within the 64 RAMFS node budget.
     objects = [work / "entry.o"]
-    run("clang", *cc.TARGET, "-c", cc.PM / "entry.s", "-o", objects[0])
-    for source in cc.RUNTIME:
-        obj = work / (source.stem + ".o")
-        run("clang", *cc.TARGET, *cc.FLAGS, "-include", cc.PM / "include/config.h",
-            "-ffreestanding", "-fno-addrsig", "-fno-function-sections", "-fno-data-sections",
-            "-Werror", "-c", source, "-o", obj)
+    # TinyCC has no --wrap=main. Redirect startup only and leave the
+    # application's main unresolved until the final link in the guest.
+    run("clang", *cc.TARGET, "-x", "assembler-with-cpp", "-Dmain=__wrap_main",
+        "-c", cc.PM / "entry.s", "-o", objects[0])
+    profile = HERE.parent / "auto"
+    counts = Counter()
+    for i, source in enumerate([*cc.RUNTIME, profile / "libc.c", profile / "posix.c"]):
+        obj = work / f"runtime{i}.o"
+        options = ["-include", cc.PM / "include/config.h"] if i < len(cc.RUNTIME) else [
+            "-I", profile / "include", "-D__real_main=main"]
+        asm = obj.with_suffix(".s")
+        run("clang", *cc.TARGET, *options, *cc.FLAGS, "-ffreestanding", "-fno-addrsig",
+            "-fno-function-sections", "-fno-data-sections", "-Werror", "-S", source, "-o", asm)
+        asm.write_text(cc.lower(asm.read_text(encoding="utf-8"), counts),
+                       encoding="utf-8", newline="\n")
+        run("clang", *cc.TARGET, "-c", asm, "-o", obj)
         objects.append(obj)
     run(*cc.linker(), "-m", "elf_i386", "-r", "-o", work / "xlib.o", *objects)
+    symbols = subprocess.check_output(["objdump", "-t", work / "xlib.o"], text=True)
+    undefined = [line.split()[-1] for line in symbols.splitlines() if "*UND*" in line]
+    if undefined != ["main"]:
+        raise ValueError(f"expected only guest main to remain unresolved, got {undefined}")
+    print("SDK i386 lowering", dict(counts), flush=True)
 
 
 def stage(work):
     files = {"/ram/xtcc": work / "xtcc.elf", "/ram/xlib.o": work / "xlib.o"}
-    for root in (ROOT / "libc/include", work / "include"):
-        for path in sorted(root.glob("*.h")):
-            if path.name != "dirent.h":
-                files["/ram/inc/" + path.name] = path
     with (work / "sdk.h").open("x", encoding="ascii") as out:
         for i, path in enumerate(files.values()):
             data = path.read_bytes()

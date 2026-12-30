@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Create xaur plus optional source snapshots without overwriting RAMFS.
 #include <errno.h>
+#include "syscall.h"
 #include <sys/stat.h>
 #include "repo.h"
 #include "../guest/files.h"
@@ -17,8 +18,10 @@ int main(void) {
   }
   for (unsigned i = 0; i < sizeof entries / sizeof *entries; ++i) {
     const struct entry *item = entries + i;
-    if (item->data ? create_verified(item->path, item->data, item->size) : !mkdir(item->path, 0755))
-      continue;
+    if (item->data ? create_verified(item->path, item->data, item->size) : !mkdir(item->path, 0755)) {
+      if (i || !xos_call(NULL, 15, (uintptr_t)item->path, 0755, 0)) continue;
+      if (unlink(item->path)) printf("Check incomplete path: %s\n", item->path);
+    }
     printf("Cannot stage: %s\n", item->path);
     while (i) {
       item = entries + --i;

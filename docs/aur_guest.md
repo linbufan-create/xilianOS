@@ -3,7 +3,9 @@
 The [native xmakepkg program](../ports/aur/guest/xmakepkg.c) runs on the
 XilianOS Linux i386 ABI. It reads two files in RAMFS, constructs the package
 metadata and writes a POSIX ustar archive for [guest pacman](pacman.md).
-For the workflow below the host compiles the executable. To build it inside
+The [native sync client](aur_sync.md) also calls this packager directly
+with metadata from its dependency graph. For the workflow below the host
+compiles the executable. To build it inside
 XilianOS, use the [TinyCC example](aur_tinycc.md) with the
 [local source client](aur_client.md). Neither path executes PKGBUILD.
 

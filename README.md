@@ -75,14 +75,14 @@ can also create a pacman archive in XilianOS from metadata and a
 linked ELF. See [build detection and time](docs/aur_config.md) and
 [POSIX file and memory support](docs/aur_posix.md) for the supported subset.
 
-The [native xaur client](docs/aur_client.md) can resolve dependencies in
-a local source cache and extract checked gzip/ustar snapshots. With the
-[experimental TinyCC SDK](docs/aur_tinycc.md), XilianOS can assemble i386
-source, compile C and link an ELF in RAMFS. The rot13 example builds from
-source and installs with pacman. The PC prepares the SDK and handles AUR
-Git and upstream HTTPS. An optional [COM2 downloader](docs/aur_network.md)
-uses a private LAN mirror. These paths have emulator coverage. Physical
-Tang Nano 20K and ESP32-C3 validation is still pending.
+Inside XilianOS, [`xaur -S rot13`](docs/aur_sync.md) retrieves checked
+sources from RAMFS or a [private COM2 mirror](docs/aur_network.md), resolves
+source dependencies and builds a static i386 executable with the
+[TinyCC SDK](docs/aur_sdk.md). It packages the result, installs it through
+pacman and checks the installed file. The [compiler](docs/aur_compact.md)
+targets integer C. A trusted host prepares the SDK, reads AUR Git and
+fetches upstream HTTPS sources. The network tests use an emulated ESP-AT
+module. Physical Tang Nano 20K and ESP32-C3 validation is still pending.
 
 The [AUR source adapter](docs/aur.md) cross-builds eleven reviewed programs.
 Run `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.
