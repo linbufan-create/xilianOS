@@ -1,0 +1,83 @@
+# Automatic C targets and time support
+
+The host's `scripts/xaur.py --auto` pipeline reads a subset of build metadata.
+It does not run `PKGBUILD`, `configure`, M4, Make recipes, CMake commands or
+feature-test binaries. Use reviewed source snapshots. The resulting binary
+still contains the package's C code and should only be run if trusted.
+
+## Accepted declarations
+
+- One top-level build input selects the target. `Makefile.in` requires
+  `configure.in` or `configure.ac`. `Makefile.am` may also use one of these.
+  The parser recognizes literal package/version and legacy source-file
+  `AC_INIT` forms, `AC_CONFIG_HEADER(S)` for `config.h`, `AC_OUTPUT(Makefile)`,
+  simple literal assignments, `AC_SUBST` and quoted `AC_DEFINE_UNQUOTED`
+  references to those assignments. The generated header uses the i386 profile,
+  independent of the host's installed headers and word size.
+- `AC_CHECK_HEADERS`, `AC_CHECK_FUNCS` and `AC_CHECK_SIZEOF` are limited to
+  known declarations in `scripts/aur_targets.py`. A listed function denotes
+  link availability only. For instance `mmap` has restricted mapping modes.
+  `AC_FUNC_MMAP`, arbitrary run tests and unknown probes fail. The optional
+  `strings.h` probe is recognized as absent. A generated configuration header
+  requires an explicit `config.h` declaration.
+- CMake targets can add C sources, include directories, simple compile
+  definitions, and C90, C99 or C11 feature requirements. The compiler always
+  uses the project's C11 flags. A narrow gzip rule for a numbered manual page
+  and its dependency-only documentation target are ignored. No compressed
+  manual page is built. Other custom commands, generated C, conditional logic,
+  parent-directory inputs and ambiguous build systems are unsupported.
+
+## PC clock
+
+The PC kernel reads the emulated [CMOS RTC](https://wiki.osdev.org/CMOS)
+twice and requires matching samples outside the update interval. It assumes
+UTC and a 1970-2069 two-digit year window. It accepts binary or BCD values
+and 12 or 24 hour clocks. Resolution is one second. Linux calls 13, 78,
+265 and 403 cover time, gettimeofday and CLOCK_REALTIME in the 32-bit and
+64-bit timestamp layouts. Old layouts report EOVERFLOW past January 2038.
+Non-realtime clock IDs fail. The driver neither sets the clock nor provides
+a monotonic timer. This code is only linked by the PC build.
+
+Run `python -B tests/pc_rtc.py` with GCC for rollover, leap-year,
+invalid data and busy-clock checks. The [QEMU regression](aur_tinycc.md)
+uses a leap-day base and verifies actual syscall results and error paths.
+
+## Runtime scope
+
+The automatic profile provides signed 32-bit `time_t`, `time`, `gettimeofday`
+and `clock_gettime` through Linux i386 calls 13, 78 and 265. On Tang Nano 20K
+these calls return `-1` with `errno == ENOSYS` because this kernel has no real
+time source. Check the result before converting a timestamp. `gmtime`,
+`localtime` and their reentrant variants interpret supplied dates in UTC,
+including pre-epoch dates and leap years. There is no timezone or DST database.
+The profile also exposes deterministic `random` and `srandom` for applications
+that do not require unpredictable data. The `sprintf` macro delegates to
+`snprintf` with Clang's known destination size. For destinations of unknown
+size the caller must ensure sufficient space.
+
+## Reproduce
+
+With the kernel, pacman bootstrap, Python guest dependencies and reviewed AUR
+source caches already prepared, run from the repository root.
+
+```text
+python -B tests/aur_projects.py --guest
+python -B tests/aur_libc.py
+python -B scripts/aur_batch.py --cache --guest qprint ddate
+```
+
+The libc check runs the same compiled ELF under Linux i386 and the emulated
+Tang kernel. It checks calendar boundary values, actual Linux clock calls
+and the Tang error path. The batch test installs packages using guest pacman,
+checks integrity, compares program output and exit codes, then removes them.
+
+| Cached source | Build metadata | Execution probes |
+| --- | --- | --- |
+| qprint 1.1-1 | configure.in and Makefile.in | Quoted-printable decode and encode from a RAMFS file, input unchanged |
+| ddate 0.2.2-3 | CMakeLists.txt | Leap day in 2024, rejection in 2023 and 1 January 2026 |
+
+Use explicit dates on Tang. The upstream program does not reliably check
+a missing clock before displaying today's date. Its user-defined format
+strings are outside these probes. The upstream compiler warning about
+misleading indentation in `ddate.c` remains visible. Guest execution here
+covers the emulator, with no physical board or storage writes required.

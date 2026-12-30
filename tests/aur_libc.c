@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/time.h>
+#include <time.h>
 
 #define CHECK(expr) do { if (!(expr)) return __LINE__; } while (0)
 
@@ -98,5 +100,51 @@ int main(int argc, char **argv, char **envp) {
   CHECK(sscanf("4294967296", "%u", &value) == 0 && errno == ERANGE && value == 63);
   CHECK(printf("%08lx %jd %ju %zu %hhd %%\n", 0x1234UL, INTMAX_MIN, UINTMAX_MAX,
                (size_t)4, -7) == 58);
+  struct tm parts;
+  time_t stamp = INT32_MIN;
+  CHECK(gmtime_r(&stamp, &parts) == &parts && parts.tm_year == 1 && parts.tm_mon == 11);
+  CHECK(parts.tm_mday == 13 && parts.tm_wday == 5 && parts.tm_yday == 346);
+  CHECK(parts.tm_hour == 20 && parts.tm_min == 45 && parts.tm_sec == 52);
+  stamp = -1;
+  CHECK(localtime_r(&stamp, &parts) == &parts && parts.tm_year == 69 && parts.tm_mon == 11);
+  CHECK(parts.tm_mday == 31 && parts.tm_hour == 23 && parts.tm_min == 59 && parts.tm_sec == 59);
+  stamp = 0;
+  CHECK(gmtime(&stamp)->tm_wday == 4 && !localtime(&stamp)->tm_isdst);
+  stamp = 951782400;
+  CHECK(gmtime_r(&stamp, &parts) == &parts && parts.tm_year == 100 && parts.tm_mon == 1);
+  CHECK(parts.tm_mday == 29 && parts.tm_yday == 59 && parts.tm_wday == 2);
+  stamp = INT32_MAX;
+  CHECK(gmtime_r(&stamp, &parts) == &parts && parts.tm_year == 138 && parts.tm_mon == 0);
+  CHECK(parts.tm_mday == 19 && parts.tm_hour == 3 && parts.tm_min == 14 && parts.tm_sec == 7);
+  srandom(123);
+  long sample = random();
+  CHECK(sample >= 0 && random() != sample);
+  srandom(123);
+  CHECK(random() == sample);
+  char shortbuf[5];
+  CHECK(sprintf(shortbuf, "%d", 12345) == 5 && !strcmp(shortbuf, "1234"));
+
+  struct timeval tv = {11, 22};
+  struct timespec tp = {33, 44};
+  time_t out = 55;
+  errno = 0;
+  if (!strcmp(argv[3], "/ram/probe")) {
+    // The Tang image has no RTC. Never report the epoch as a real clock.
+    CHECK(time(NULL) == -1 && errno == ENOSYS);
+    errno = 0;
+    CHECK(time(&out) == -1 && errno == ENOSYS && out == 55);
+    errno = 0;
+    CHECK(gettimeofday(&tv, NULL) == -1 && errno == ENOSYS && tv.tv_sec == 11 && tv.tv_usec == 22);
+    errno = 0;
+    CHECK(clock_gettime(CLOCK_REALTIME, &tp) == -1 && errno == ENOSYS);
+    CHECK(tp.tv_sec == 33 && tp.tv_nsec == 44);
+  } else {
+    CHECK(time(NULL) > 0);
+    stamp = time(&out);
+    CHECK(stamp == out && out > 55);
+    CHECK(gettimeofday(&tv, NULL) == 0 && tv.tv_sec > 0 && (unsigned)tv.tv_usec < 1000000);
+    CHECK(clock_gettime(CLOCK_REALTIME, &tp) == 0 && tp.tv_sec > 0 &&
+          (unsigned)tp.tv_nsec < 1000000000);
+  }
   return 0;
 }

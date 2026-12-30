@@ -102,7 +102,7 @@ def archive(data):
 
 def supported(filename):
     return (filename.endswith((".c", ".h")) or filename in targets.BUILD_FILES
-            or filename == "configure.ac" or notice(filename))
+            or filename in ("configure.ac", "configure.in") or notice(filename))
 
 
 def notice(filename):
@@ -318,6 +318,7 @@ def build(work, name, load):
     sources, flags, retain, licenses, records = materialize(work, projects, name)
     profile = cc.ROOT / "ports/aur/auto"
     sources.append(profile / "libc.c")
+    sources.append(profile / "posix.c")
     elf = out / (name + ".elf")
     args = Namespace(output=elf, sources=sources, I=[], D=[], retain=retain,
                      freestanding=False, Werror=False)

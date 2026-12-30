@@ -42,3 +42,7 @@ void aur_rewind(FILE *);
 #define ftell aur_ftell
 #define rewind aur_rewind
 #endif
+
+// Clang bounds array destinations when known. Unknown size retains the
+// standard sprintf caller's responsibility to provide adequate space.
+#define sprintf(buf, ...) snprintf((buf), __builtin_object_size((buf), 1), __VA_ARGS__)

@@ -27,6 +27,7 @@ REG = r"%e(?:[abcd]x|[sd]i|bp)"
 MEM = rf"(?:-?\d+)?\((?:{REG}|%esp)(?:,{REG},[1248])?\)"
 SCAN = re.compile(rf"(bs[fr])l\s+({REG}|{MEM}),\s*({REG})")
 BIT = re.compile(rf"(bt[csr]?)l\s+({REG}|\$[0-9]+),\s*({REG})")
+BIT_MEMORY = re.compile(rf"btl\s+\$(\d+),\s*({MEM})")
 SWAP = re.compile(rf"bswapl\s+({REG})")
 DOUBLE = re.compile(rf"(sh[lr]d)l\s+(%cl|\$[0-9]+),\s*({REG}),\s*({REG})")
 COPY = re.compile(r"rep\s*[; ]\s*movs([bwl])\s+\(%esi\),\s*%es:\(%edi\)")
@@ -76,8 +77,9 @@ def lower(assembly, counts):
         ins = text.partition("#")[0].rstrip()
         bit, copy, fill = BIT.fullmatch(ins), COPY.fullmatch(ins), FILL.fullmatch(ins)
         scan = SCAN.fullmatch(ins)
+        read_bit = BIT_MEMORY.fullmatch(ins)
         swap, double = SWAP.fullmatch(ins), DOUBLE.fullmatch(ins)
-        if in_asm or not (bit or copy or fill or scan or swap or double):
+        if in_asm or not (bit or read_bit or copy or fill or scan or swap or double):
             result.append(line)
             continue
         label = f".Lxos_cc_{len(result)}"
@@ -92,6 +94,15 @@ def lower(assembly, counts):
                    f"testl {tmp}, {tmp}", f"jz {label}_done", f"movl ${start}, {dst}",
                    f"{label}_loop:", f"{step} {dst}", f"{shift} $1, {tmp}", f"jnc {label}_loop",
                    f"orl $1, {tmp}", f"{label}_done:", f"popl {tmp}", "leal 4(%esp), %esp"]
+        elif read_bit:
+            # Only immediate BT, never a modifying bit op. PUSH evaluates the
+            # source with the original ESP. Do not write back to a read-only
+            # memory operand. ROR sets CF without changing the restored ZF.
+            index, source = read_bit.groups()
+            counts["bt-mem"] += 1
+            mask = 1 << (int(index) & 31)
+            ops = [f"pushl {source}", "pushl %eax", "setz %ah", f"testl ${mask}, 4(%esp)",
+                   "setnz %al", "cmpb $1, %ah", "rorb $1, %al", "popl %eax", "leal 4(%esp), %esp"]
         elif bit:
             # Use a separate destination slot so index and base can alias
             # each other or either scratch register. SHL masks the index.

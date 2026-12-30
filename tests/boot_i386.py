@@ -168,13 +168,14 @@ def enter_gate(cpu, vector, vectors):
     vectors[-1].add(vector)
 
 
-def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None):
+def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None, gs_tls=False, timeout_us=10_000_000):
     cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
     cpu.mem_map(0, RAM_END)
     cpu.mem_write(ENTRY, image)
     # Synthetic flat code and data descriptors allow native IRETD.
     cpu.mem_write(0x1000, struct.pack("<QQQ", 0, 0x00cf9a000000ffff, 0x00cf92000000ffff))
-    cpu.reg_write(x86.UC_X86_REG_GDTR, (0, 0x1000, 23, 0))
+    cpu.reg_write(x86.UC_X86_REG_GDTR, (0, 0x1000, 55 if gs_tls else 23, 0))
+    tls_base = bytearray(3)
     for reg in (x86.UC_X86_REG_DS, x86.UC_X86_REG_ES, x86.UC_X86_REG_SS):
         cpu.reg_write(reg, 16)
     cpu.reg_write(x86.UC_X86_REG_CS, 8)
@@ -196,8 +197,8 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None):
             return value
         if video is not None and 0x3d0 <= port <= 0x3df and size == 1:
             return video.read(port)
-        # COM1, INT 80h and LIDT present. No GS extension, SD or default video.
-        return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0xb0: 255, 0x3d0: 255, 0x90: 255}[port]
+        # COM1, INT 80h and LIDT present. GS is opt-in. No SD or default video.
+        return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0xb0: 0x67 if gs_tls else 255, 0x3d0: 255, 0x90: 255}[port]
 
     def write_port(cpu, port, size, value, _):
         if com2 is not None and 0x2f8 <= port <= 0x2ff and size == 1:
@@ -205,6 +206,19 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None):
             return
         if video is not None and 0x3d0 <= port <= 0x3df and size == 1:
             video.write(port, value)
+            return
+        if gs_tls and size == 1 and 0xb1 <= port <= 0xb4:
+            # Mirror compact_tls.c's three address bytes and GS slot 6.
+            if port != 0xb4:
+                tls_base[port - 0xb1] = value
+            elif value == 0:
+                cpu.reg_write(x86.UC_X86_REG_GS, 0)
+                cpu.mem_write(0x1030, bytes(8))
+            elif value == 1:
+                base = int.from_bytes(tls_base, "little")
+                cpu.mem_write(0x1030, struct.pack("<Q", 0x00cff2000000ffff | (base << 16)))
+            else:
+                raise AssertionError(f"Unexpected GS commit {value}")
             return
         if port != 0x3f8 or size != 1:
             raise AssertionError(f"Unexpected OUT {port:#x}/{size}")
@@ -223,7 +237,7 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None):
         enter_gate(cpu, vector, entries)
 
     cpu.hook_add(uc.UC_HOOK_INTR, enter_gate if syscalls is None else observe_gate, vectors)
-    cpu.emu_start(ENTRY, RAM_END, timeout=10_000_000)
+    cpu.emu_start(ENTRY, RAM_END, timeout=timeout_us)
     pc = cpu.reg_read(x86.UC_X86_REG_EIP)
     if rx or cpu.query(uc.UC_QUERY_TIMEOUT) or cpu.mem_read(pc - 1, 1) != b"\xf4":
         raise AssertionError(f"Kernel did not finish at HLT, EIP={pc:#x}, UART tail={tx[-120:]!r}")

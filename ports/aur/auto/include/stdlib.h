@@ -6,3 +6,5 @@ long atol(const char *);
 long strtol(const char *, char **, int);
 unsigned long strtoul(const char *, char **, int);
 char *getenv(const char *);
+void srandom(unsigned);
+long random(void);

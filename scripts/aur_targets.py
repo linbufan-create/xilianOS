@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import re
 
-BUILD_FILES = {"Makefile", "makefile", "GNUmakefile", "CMakeLists.txt", "Makefile.am"}
+BUILD_FILES = {"Makefile", "makefile", "GNUmakefile", "CMakeLists.txt", "Makefile.am", "Makefile.in"}
 TOOLS = {"make", "cmake", "automake", "autoconf", "gcc"}
 VAR = re.compile(r"\$\(([A-Za-z_]\w*)\)|\$\{([A-Za-z_]\w*)\}", re.ASCII)
 IDENT = re.compile(r"[A-Za-z_]\w*(?:=[-+a-zA-Z0-9._]+)?", re.ASCII)
@@ -123,6 +123,7 @@ def make_target(text, name, library, automake, files):
 def cmake_target(text, name, library):
     variables = {"CMAKE_CURRENT_SOURCE_DIR": ".", "CMAKE_SOURCE_DIR": "."}
     targets, settings = {}, []
+    generated_docs, global_defs, global_includes = set(), [], []
     text = re.sub(r"#[^\n]*", "", text)
     pos = 0
     statement = re.compile(r"\s*(\w+)\s*\(([^()]*)\)", re.ASCII)
@@ -135,7 +136,27 @@ def cmake_target(text, name, library):
         op = call[1].lower()
         if op in ("cmake_minimum_required", "install", "enable_testing"):
             continue
-        if op not in ("project", "set", "add_executable", "add_library", "target_include_directories",
+        # Documentation-only edges never enter the C target graph. In
+        # particular, neither a docs command nor its redirection is run.
+        if op == "add_custom_command":
+            match = re.fullmatch(r'\s*OUTPUT\s+([a-zA-Z0-9_.+-]+\.[1-9]\.gz)\s+'
+                                 r'COMMAND\s+gzip\s+-c\s+-9\s+'
+                                 r'(?:\$\{CMAKE_SOURCE_DIR}/)?([a-zA-Z0-9_.+-]+\.[1-9])\s+'
+                                 r'>{1,2}\s+(?:\$\{CMAKE_CURRENT_BINARY_DIR}/)?\1\s+'
+                                 r'DEPENDS\s+(?:\$\{CMAKE_SOURCE_DIR}/)?\2'
+                                 r'(?:\s+COMMENT\s+"[^"$]*")?\s*', call[2])
+            if not match or match[1] != match[2] + ".gz":
+                raise ValueError("unsupported custom CMake output")
+            generated_docs.add(match[1])
+            continue
+        if op == "add_custom_target":
+            match = re.fullmatch(r"\s*[\w.-]+\s+(?:ALL\s+)?DEPENDS\s+(\S+)\s*", call[2])
+            if not match or match[1] not in generated_docs:
+                raise ValueError("unsupported custom CMake target")
+            continue
+        if op not in ("include_directories", "add_compile_definitions", "add_definitions",
+                      "target_sources", "target_compile_features",
+                      "project", "set", "add_executable", "add_library", "target_include_directories",
                       "target_compile_definitions", "target_link_libraries"):
             raise ValueError(f"unsupported CMake directive: {op}")
         values = expand(call[2], variables).replace(";", " ").split()
@@ -145,9 +166,19 @@ def cmake_target(text, name, library):
         if op == "project":
             variables["PROJECT_NAME"] = key
         elif op == "set":
+            if key == "CMAKE_C_STANDARD" and args in (["90"], ["99"], ["11"]):
+                continue
             if key.startswith("CMAKE_") or "CACHE" in args or "PARENT_SCOPE" in args:
                 raise ValueError("unsupported CMake environment change")
             variables[key] = " ".join(args)
+        elif op == "include_directories":
+            global_includes.extend([key, *args])
+        elif op == "add_compile_definitions":
+            global_defs.extend([key, *args])
+        elif op == "add_definitions":
+            if not all(d.startswith("-D") for d in [key, *args]):
+                raise ValueError("expected -D definitions")
+            global_defs.extend(d[2:] for d in [key, *args])
         elif op in ("add_executable", "add_library"):
             if key in targets:
                 raise ValueError("duplicate CMake target")
@@ -163,80 +194,145 @@ def cmake_target(text, name, library):
     sources = targets[key][1]
     if library and sources[:1] in (["STATIC"], ["INTERFACE"]):
         sources = sources[1:]
-    result = Target("cmake", sources, [], [], [])
+    result = Target("cmake", sources, global_includes, global_defs, [])
     for op, target, values in settings:
         if target not in targets:
             raise ValueError(f"unknown CMake target: {target}")
         if key == target:
-            dest = {"target_include_directories": result.includes,
+            values = [v for v in values if v not in ("PUBLIC", "PRIVATE", "INTERFACE")]
+            if op == "target_compile_features":
+                if not set(values) <= {"c_std_90", "c_std_99", "c_std_11"}:
+                    raise ValueError("unsupported target language features")
+                continue
+            dest = {"target_sources": result.units, "target_include_directories": result.includes,
                     "target_compile_definitions": result.defines,
                     "target_link_libraries": result.links}[op]
-            dest.extend(v for v in values if v not in ("PUBLIC", "PRIVATE", "INTERFACE"))
+            dest.extend(values)
     return result
 
 
-def config_header(content, files):
-    """Recognize a minimal config.h template without invoking M4 or configure."""
+# Fixed i386 ABI and features actually available via the auto profile.
+HEADERS = {"stdio.h", "stdlib.h", "string.h", "ctype.h", "unistd.h", "errno.h",
+           "stdint.h", "stddef.h", "stdarg.h", "stdbool.h", "inttypes.h", "time.h",
+           "sys/stat.h", "sys/time.h", "sys/types.h", "fcntl.h", "getopt.h", "err.h",
+           "sys/mman.h", "dirent.h", "sys/ioctl.h"}
+FUNCTIONS = {"getopt", "strdup", "strndup", "strtok_r", "strtol", "strtoul", "strerror",
+             "memchr", "memmove", "strnlen", "getenv", "gmtime_r", "localtime_r", "snprintf",
+             "random", "srandom", "dup", "dup2", "dup3", "pread", "pwrite", "mmap", "mremap",
+             "munmap", "getpagesize"}
+SIZES = {"char": 1, "short": 2, "int": 4, "long": 4, "long long": 8, "void *": 4,
+         "size_t": 4, "off_t": 4, "time_t": 4}
+
+
+def configure(content, files):
+    """Parse literal Autoconf declarations without invoking M4 or a shell."""
     if len(content) > 65536:
-        raise ValueError("configure.ac too large")
-    header = []
+        raise ValueError("Autoconf input too large")
+    header, variables = [], {}
+    substitutions = {"CFLAGS": "", "CPPFLAGS": "", "LDFLAGS": "", "LIBS": ""}
     configured = False
     for line in content.decode("utf-8").splitlines():
         line = line.strip()
-        if not line or line.startswith("#") or line in ("AC_OUTPUT", "AC_PROG_CC"):
+        if not line or line.startswith(("#", "dnl ")) or line in (
+                "AC_OUTPUT", "AC_PROG_CC", "AC_PROG_INSTALL", "dnl"):
+            continue
+        if line == "AC_HEADER_STDC":
+            header.append("#define STDC_HEADERS 1")
             continue
         if line == "AC_FUNC_ALLOCA":
             header += ["#define HAVE_ALLOCA 1", "#define alloca __builtin_alloca"]
             continue
+        assignment = re.fullmatch(r"([A-Za-z_]\w*)=([\w.+-]+)", line, re.ASCII)
+        if assignment:
+            if len(assignment[2]) > 96:
+                raise ValueError("Autoconf literal too long")
+            variables[assignment[1]] = assignment[2]
+            continue
         call = re.fullmatch(r"(\w+)\(([^()]*)\)", line, re.ASCII)
         if not call:
-            raise ValueError("unsupported configure.ac expression")
+            raise ValueError("unsupported Autoconf expression")
         op, value = call.groups()
-        if op in ("AC_PREREQ", "AM_INIT_AUTOMAKE"):
+        plain = value[1:-1] if value.startswith("[") and value.endswith("]") else value
+        if op in ("AC_PREREQ", "AM_INIT_AUTOMAKE", "AC_PREFIX_DEFAULT"):
             continue
         if op == "AC_INIT":
+            if plain in files and plain.endswith(".c"):
+                continue
             init = re.fullmatch(r"\[([\w.+-]+)\],\s*\[([\w.+-]+)\](?:,.*)?", value, re.ASCII)
             if not init:
                 raise ValueError("expected literal package and version")
-            header.extend([f'#define PACKAGE_NAME "{init[1]}"', f'#define PACKAGE_VERSION "{init[2]}"',
-                           f'#define PACKAGE "{init[1]}"', f'#define VERSION "{init[2]}"'])
-        elif op == "AC_CONFIG_SRCDIR" and value.strip("[]") in files:
+            if max(len(init[1]), len(init[2])) > 96:
+                raise ValueError("Autoconf metadata too long")
+            for key, literal in (("PACKAGE", init[1]), ("VERSION", init[2]),
+                                 ("PACKAGE_NAME", init[1]), ("PACKAGE_VERSION", init[2])):
+                header.append(f'#define {key} "{literal}"')
+                substitutions[key] = literal
+        elif op == "AC_CONFIG_SRCDIR" and plain in files:
             continue
-        elif op == "AC_CONFIG_HEADERS" and value == "[config.h]":
+        elif op in ("AC_CONFIG_HEADERS", "AC_CONFIG_HEADER") and plain == "config.h":
             configured = True
-        elif op == "AC_CONFIG_FILES" and value == "[Makefile]":
+        elif op in ("AC_CONFIG_FILES", "AC_OUTPUT") and plain == "Makefile":
             continue
-        elif op == "AC_CHECK_HEADERS" and re.fullmatch(r"\[[\w. ]+\]", value):
-            for path in value[1:-1].split():
-                if path not in {"stdio.h", "stdlib.h", "string.h", "ctype.h", "unistd.h", "errno.h",
-                                "stdint.h", "stddef.h", "stdarg.h", "stdbool.h", "inttypes.h"}:
-                    raise ValueError(f"unsupported header probe: {path}")
-                header.append("#define HAVE_" + path.upper().replace(".", "_") + " 1")
+        elif op == "AC_SUBST" and plain in variables and plain not in substitutions:
+            substitutions[plain] = variables[plain]
+        elif op == "AC_DEFINE_UNQUOTED":
+            definition = re.fullmatch(r'([A-Za-z_]\w*),\s*"\$([A-Za-z_]\w*)"', value, re.ASCII)
+            if not definition or definition[2] not in variables or definition[1].startswith(("XOS_", "XLC_")):
+                raise ValueError("unsupported Autoconf variable definition")
+            header.append(f'#define {definition[1]} "{variables[definition[2]]}"')
+        elif op == "AC_CHECK_SIZEOF":
+            size = SIZES.get(plain.removeprefix("unsigned "))
+            if size is None:
+                raise ValueError("unsupported size probe")
+            key = re.sub("[^A-Z0-9]", "_", plain.upper())
+            header.append(f"#define SIZEOF_{key} {size}")
+        elif op in ("AC_CHECK_HEADERS", "AC_CHECK_FUNCS") and re.fullmatch(r"[\w./ ]+", plain):
+            known = HEADERS if op == "AC_CHECK_HEADERS" else FUNCTIONS
+            for symbol in plain.split():
+                if symbol == "strings.h" and op == "AC_CHECK_HEADERS":
+                    continue  # optional header absent in this profile
+                if symbol not in known:
+                    raise ValueError(f"unsupported {op} probe: {symbol}")
+                key = re.sub("[^A-Z0-9]", "_", symbol.upper())
+                header.append(f"#define HAVE_{key} 1")
         else:
-            raise ValueError(f"unsupported autoconf check: {op}")
-    return "\n".join(header) + "\n" if configured else None
+            raise ValueError(f"unsupported Autoconf check: {op}")
+    return ("\n".join(header) + "\n" if configured else None), substitutions
 
 
 def select(files, name, library=False):
     build_files = BUILD_FILES.intersection(files)
     if len(build_files) > 1:
         raise ValueError("ambiguous build systems")
+    configs = {"configure.ac", "configure.in"}.intersection(files)
+    if len(configs) > 1:
+        raise ValueError("ambiguous Autoconf inputs")
+    config, substitutions = None, {}
+    if configs:
+        if not build_files.intersection({"Makefile.in", "Makefile.am"}):
+            raise ValueError("Autoconf requires a Makefile template")
+        config, substitutions = configure(files[next(iter(configs))], files)
     if build_files:
         file = next(iter(build_files))
         if len(files[file]) > 65536:
             raise ValueError("build file too large")
         text = files[file].decode("utf-8").replace("\r\n", "\n")
+        if file == "Makefile.in":
+            if not configs:
+                raise ValueError("missing Autoconf declarations")
+            text = re.sub(r"@([A-Za-z_]\w*)@", lambda m: substitutions.get(m[1], m[0]), text)
+            if len(text) > 65536:
+                raise ValueError("expanded Makefile too large")
         target = (cmake_target(text, name, library) if file == "CMakeLists.txt" else
                   make_target(text, name, library, file == "Makefile.am", files))
+        target.config = config
+        if file == "Makefile.in":
+            target.system = "autoconf"
     else:
         units = sorted(p for p in files if p.endswith(".c"))
         if any("/" in p and not re.fullmatch(r"src/[^/]+\.c", p) for p in units):
             raise ValueError("nested C sources need a build file")
         target = Target("direct", units, [], [], [])
-    if "configure.ac" in files:
-        if target.system != "automake":
-            raise ValueError("configure.ac requires a supported Makefile.am")
-        target.config = config_header(files["configure.ac"], files)
     units = []
     for src in target.units:
         path = relative(src)

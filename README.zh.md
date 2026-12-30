@@ -41,9 +41,11 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 
 可以在电脑上[用 Git 和 makepkg 构建软件包](docs/pacman.md#build-vercmp-with-git-and-makepkg)。运行 `python -B scripts/makepkg_vercmp.py`，由 [PKGBUILD](ports/makepkg/vercmp/PKGBUILD) 调用交叉编译工具，生成 Arch 的 `vercmp` 版本比较工具及板端适配包。用 `python -B scripts/check_elf.py build/makepkg_vercmp.elf` 可先[检查 ELF 布局与初始栈](docs/uart_elf.md#offline-layout-check)，不会运行程序。指令集与系统调用还需实测。
 
-在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 AUR 构建环境。
+在已经装入 pacman 的空闲板上，运行 `pwsh -NoProfile -File tests/makepkg_live.ps1 -Port COM4`。脚本用板端 pacman 在独立 RAMFS 目录安装、核验、运行并卸载 `vercmp`。Git 和 makepkg 在电脑上运行，板端没有 yay 或 Bash 版 makepkg。
 
-对于可信的小型 C 程序，在电脑上运行 `python -B scripts/xaur.py --auto rot13`。[自动构建器](docs/aur.md#automatic-c-packages) 可读取部分 Make、CMake 和 Automake 声明，递归解析静态源码依赖，并用 `xos-cc` 交叉编译。它不会执行上游 shell 配方。[批量测试](docs/aur_batch.md) 分别记录构建、安装和执行结果。XilianOS 内的 [xmakepkg](docs/aur_guest.md) 已能从元数据和预编译的 ELF 生成 pacman 安装包。源码获取、编译和链接仍由电脑完成。
+对于可信的小型 C 程序，在电脑上运行 `python -B scripts/xaur.py --auto rot13`。[自动构建器](docs/aur.md#automatic-c-packages) 可读取部分 Make、CMake、Autoconf 和 Automake 声明，递归解析静态源码依赖，并用 `xos-cc` 交叉编译。它不会执行上游 shell 配方。[批量测试](docs/aur_batch.md) 分别记录构建、安装和执行结果。XilianOS 内的 [xmakepkg](docs/aur_guest.md) 已能从元数据和预编译的 ELF 生成 pacman 安装包。接口范围见[构建系统与时间支持](docs/aur_config.md)和[文件与内存接口](docs/aur_posix.md)。
+
+[原生 xaur 客户端](docs/aur_client.md)能在 RAMFS 源码仓库中解析依赖，按顺序解压 gzip/ustar 源码包。使用[实验版 TinyCC 工具链](docs/aur_tinycc.md)，XilianOS 可以在系统内编译 C、汇编 i386 源文件并链接 ELF，示例展示了从源码构建 `rot13` 再用 pacman 安装的过程。电脑负责准备工具链、访问 AUR Git 和获取上游 HTTPS 源码。[COM2 下载器](docs/aur_network.md)可从局域网镜像接收源码。以上流程经过仿真验证，实体 Tang Nano 20K 和 ESP32-C3 仍待测试。
 
 目前有十一个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
 

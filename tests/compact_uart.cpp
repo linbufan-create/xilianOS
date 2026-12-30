@@ -20,7 +20,7 @@ static std::string load(const char *name) {
 }
 
 int main(int argc, char **argv) {
-  if (argc != 4 && argc != 5) return 2;
+  if (argc < 4 || argc > 6) return 2;
   const auto kernel = load(argv[1]);
   const auto rx = load(argv[2]);
   const auto tx = load(argv[3]);
@@ -45,12 +45,15 @@ int main(int argc, char **argv) {
               << " RX=" << sent << " TX=" << received << "\n";
     return 1;
   };
-  // A streaming test first installs two packages. Count that setup as a
+  // A streaming test first installs packages or the compiler. Count setup as a
   // distinct phase only after verifying its entire UART reply. The CPU,
   // cycle count, injected stalls and guest state continue uninterrupted.
-  const size_t setup = argc == 5 ? std::stoul(argv[4]) : 0;
-  if (argc == 5 && (!setup || setup >= tx.size())) return 2;
-  constexpr unsigned budget = 300000000;
+  const size_t setup = argc >= 5 ? std::stoul(argv[4]) : 0;
+  if (argc >= 5 && (!setup || setup >= tx.size())) return 2;
+  // The optional compiler test transfers a full SDK and then builds programs.
+  // Preserve the original 300M per phase for all existing invocations.
+  if (argc == 6 && std::string(argv[5]) != "--compiler") return 2;
+  const unsigned budget = argc == 6 ? 1800000000u : 300000000u;
   unsigned deadline = budget;
   for (cycle = 0; cycle < deadline; ++cycle) {
     cpu.clk_i = 0;

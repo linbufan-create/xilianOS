@@ -13,15 +13,6 @@ static unsigned char program[PM_MAX_PAYLOAD];
 // First a private load arena for the existing kernel validator, then tar bytes.
 static unsigned char scratch[256 * 1024];
 
-static int load(const char *path, void *buf, unsigned cap) {
-  int fd = open(path, O_RDONLY);
-  if (fd < 0) return -1;
-  unsigned char extra;
-  int n = read(fd, buf, cap);
-  int ok = n > 0 && read(fd, &extra, 1) == 0;
-  return close(fd) == 0 && ok ? n : -1;
-}
-
 static int alnum(char c) {
   return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
@@ -130,11 +121,11 @@ static unsigned member(unsigned offset, const char *path, unsigned mode,
 }
 
 int main(void) {
-  if (!parse(load(SOURCE, source, sizeof source - 1))) {
+  if (!parse(load_file(SOURCE, source, sizeof source - 1))) {
     puts("Invalid or unsupported " SOURCE);
     return 1;
   }
-  int bytes = load(PAYLOAD, program, sizeof program);
+  int bytes = load_file(PAYLOAD, program, sizeof program);
   struct elf32_info info;
   if (bytes <= 0 || elf32_prepare_below(program, bytes, scratch, &info, ELF32_LINUX,
                                         APP_BASE + sizeof scratch)) {

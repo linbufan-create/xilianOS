@@ -10,7 +10,23 @@
 #define PAYLOAD "/ram/xprogram"
 #define INBOX "/ram/local.pkg.tar"
 
-static int create_verified(const char *path, const unsigned char *data, unsigned n) {
+// VFS can return just 4096 bytes before EOF. Require one complete, bounded file.
+static inline int load_file(const char *path, void *data, unsigned capacity) {
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return -1;
+  unsigned used = 0;
+  int n = 0;
+  while (used < capacity) {
+    n = read(fd, (unsigned char *)data + used, capacity - used);
+    if (n <= 0) break;
+    used += n;
+  }
+  unsigned char extra;
+  if (used == capacity) n = read(fd, &extra, 1);
+  return !close(fd) && !n && used ? (int)used : -1;
+}
+
+static inline int create_verified(const char *path, const unsigned char *data, unsigned n) {
   int fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0644u);
   if (fd < 0) return 0;
   int ok = write(fd, data, n) == (int)n && lseek(fd, 0, SEEK_SET) == 0;

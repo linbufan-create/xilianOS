@@ -63,12 +63,22 @@ adapted archive. Git and makepkg run on the PC.
 
 For trusted C programs, try `python -B scripts/xaur.py --auto rot13`
 on the PC. The [automatic builder](docs/aur.md#automatic-c-packages)
-reads a subset of Make, CMake and Automake declarations, resolves simple
+reads a subset of Make, CMake, Autoconf and Automake declarations, resolves simple
 static source dependencies and cross-compiles for compact i386 without
 running upstream shell recipes. Use the [batch tester](docs/aur_batch.md)
 to check multiple programs. The [native packager](docs/aur_guest.md)
 can also create a pacman archive in XilianOS from metadata and a
-precompiled ELF. Fetching sources and compiling C still require a host.
+linked ELF. See [build detection and time](docs/aur_config.md) and
+[POSIX file and memory support](docs/aur_posix.md) for the supported subset.
+
+The [native xaur client](docs/aur_client.md) can resolve dependencies in
+a local source cache and extract checked gzip/ustar snapshots. With the
+[experimental TinyCC SDK](docs/aur_tinycc.md), XilianOS can assemble i386
+source, compile C and link an ELF in RAMFS. The rot13 example builds from
+source and installs with pacman. The PC prepares the SDK and handles AUR
+Git and upstream HTTPS. An optional [COM2 downloader](docs/aur_network.md)
+uses a private LAN mirror. These paths have emulator coverage. Physical
+Tang Nano 20K and ESP32-C3 validation is still pending.
 
 The [AUR source adapter](docs/aur.md) cross-builds eleven reviewed programs.
 Run `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.

@@ -18,6 +18,14 @@ the XilianOS i386 ABI. The on-board pacman performs local transactions.
 | [urlencode](https://aur.archlinux.org/packages/urlencode) | [urlencode](https://github.com/AquilaIrreale/urlencode/tree/v1.6.0) 1.6.0-1 | Encode and decode URL data |
 | [xdump](https://aur.archlinux.org/packages/xdump) | [xdump](https://github.com/xfgusta/xdump/tree/v1.0.0) 1.0.0-1 | Read files as hex and ASCII |
 
+## Build inside XilianOS
+
+See [TinyCC](aur_tinycc.md) for a C and assembly example and an end-to-end
+rot13 build. The [source client](aur_client.md) reads a local repository
+prepared via Git on a host or populated with the [COM2 downloader](aur_network.md).
+The [automatic profile](aur_config.md) and [POSIX extensions](aur_posix.md)
+below apply to the separate host cross-compiler.
+
 ## Automatic C packages
 
 Use the [automatic builder](../scripts/aur_auto.py) on the host for small,
@@ -76,9 +84,9 @@ lines, including any flags or code generation found only inside them.
 | --- | --- |
 | No build file | All C units in the root and `src/`, with headers under those paths and `include/` |
 | Makefile, makefile or GNUmakefile | Simple assignments and variable references, named targets with C or object prerequisites, explicit object rules and single-file implicit targets |
-| CMakeLists.txt | Literal lists, `project`, `set`, `add_executable`, static library inputs, target includes, compile definitions and library names |
+| CMakeLists.txt | Literal lists, `project`, `set`, `add_executable`, static library inputs, target sources, includes, compile definitions, selected C features and library names |
 | Makefile.am | One `bin_PROGRAMS` or `lib_LIBRARIES` target, source lists and basic flags |
-| configure.ac with Makefile.am | Literal package metadata, a small set of known C header checks, compiler builtin alloca and generated config.h |
+| configure.ac or configure.in with Makefile.am or Makefile.in | Literal definitions and substitutions, selected header, function and type probes, generated config.h |
 
 No M4, configure probes, arbitrary commands, custom build steps or package
 hooks are executed. Unsupported directives, extra installed data, patches,

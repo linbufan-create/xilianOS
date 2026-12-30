@@ -2,3 +2,5 @@
 #pragma once
 #include_next <errno.h>
 #define ERANGE 34
+#define EOPNOTSUPP 95
+#define ENOTSUP EOPNOTSUPP

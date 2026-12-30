@@ -87,6 +87,43 @@ class Projects(unittest.TestCase):
             with self.assertRaises(ValueError):
                 targets.select({**files, "configure.ac": value}, "app")
 
+    def test_configure_in(self):
+        files = {"app.c": b"", "configure.in": b'AC_INIT(app.c)\nAC_CONFIG_HEADER(config.h)\n'
+                 b'PRODUCT=app\nAC_DEFINE_UNQUOTED(PRODUCT, "$PRODUCT")\nAC_SUBST(PRODUCT)\n'
+                 b'AC_CHECK_SIZEOF(unsigned long long)\nAC_CHECK_FUNCS([getopt gmtime_r])\n'
+                 b'AC_CHECK_HEADERS([sys/time.h])\nAC_OUTPUT(Makefile)\n',
+                 "Makefile.in": b"PRODUCT=@PRODUCT@\nCFLAGS=@CFLAGS@\n$(PRODUCT): $(PRODUCT).o\n\tfalse\n"}
+        target = targets.select(files, "app")
+        self.assertEqual(target.system, "autoconf")
+        self.assertEqual(target.units, ["app.c"])
+        for item in ('PRODUCT "app"', 'SIZEOF_UNSIGNED_LONG_LONG 8', 'HAVE_GETOPT 1',
+                     'HAVE_GMTIME_R 1', 'HAVE_SYS_TIME_H 1'):
+            self.assertIn('#define ' + item, target.config)
+        for extra in (b'PKG=$(false)', b'AC_DEFINE_UNQUOTED(XOS_RESERVED, "$PRODUCT")',
+                      b'AC_FUNC_MMAP', b'AC_CHECK_FUNCS([fork])', b'LONG=' + b'a' * 97):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                targets.select({**files, "configure.in": files["configure.in"] + extra}, "app")
+        with self.assertRaises(ValueError):
+            targets.select({**files, "configure.ac": b""}, "app")
+
+    def test_cmake_declarations(self):
+        config = (b'project(app C)\nset(CMAKE_C_STANDARD 11)\ninclude_directories(inc)\n'
+                  b'add_compile_definitions(API=3)\nadd_definitions(-DREADY)\n'
+                  b'add_executable(app main.c)\ntarget_sources(app PRIVATE foo.c)\n'
+                  b'target_compile_features(app PRIVATE c_std_99)\n')
+        docs = (b'add_custom_command(OUTPUT app.1.gz COMMAND gzip -c -9 app.1 > app.1.gz DEPENDS app.1)\n'
+                b'add_custom_target(doc ALL DEPENDS app.1.gz)\n')
+        files = {"main.c": b"", "foo.c": b"", "CMakeLists.txt": config + docs}
+        target = targets.select(files, "app")
+        self.assertEqual(target.units, ["main.c", "foo.c"])
+        self.assertEqual(target.includes, ["inc"])
+        self.assertEqual(target.defines, ["API=3", "READY"])
+        for tail in (docs.replace(b"gzip", b"other"), docs.replace(b"app.1.gz", b"file.c"),
+                     b"add_custom_target(foo COMMAND false)", b"target_compile_features(app PRIVATE cxx_std_11)",
+                     b"target_sources(app PRIVATE ../foo.c)"):
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                targets.select({**files, "CMakeLists.txt": config + tail}, "app")
+
     def test_reject_dynamic(self):
         for text in (b"app: $(shell echo x.c)", b"app: x.c\nCPPFLAGS=-I../private",
                      b"app: x.c\nCFLAGS=-DVALUE=1;echo", b"app: x.c\ninclude local.mk",

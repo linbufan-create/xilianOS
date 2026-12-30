@@ -67,6 +67,28 @@ static int valid(uint32_t p, unsigned n) {
   return p < heap_end && n <= heap_end - p;
 }
 
+#ifdef XOS_PC
+extern int pc_epoch(uint32_t *seconds);
+
+// Linux i386 time, gettimeofday, clock_gettime and clock_gettime64.
+static int realtime(unsigned nr, uint32_t a, uint32_t b) {
+  uint32_t out[4] = {0};
+  if (nr == 265 || nr == 403) {
+    if (a != 0) return -22; // Only CLOCK_REALTIME.
+    a = b;
+    if (!a) return -14;
+  }
+  unsigned bytes = nr == 13 ? 4 : nr == 403 ? 16 : 8;
+  if ((a && !valid(a, bytes)) || (nr == 78 && b && !valid(b, 8))) return -14;
+  int rc = pc_epoch(out);
+  if (rc) return rc;
+  if (nr != 403 && out[0] > 0x7fffffffu) return -75;
+  if (a) memcpy((void *)a, out, bytes);
+  if (nr == 78 && b) memset((void *)b, 0, 8);
+  return nr == 13 ? (int)out[0] : 0;
+}
+#endif
+
 static int input(char *buf, unsigned count) {
   if (pos == used) {
     pos = used = 0;
@@ -508,6 +530,9 @@ int syscall_dispatch(unsigned nr, uint32_t a, uint32_t b, uint32_t c,
     if (legacy_nr == 11) return execve32(a, b, c);
 #endif
     switch (nr) {
+#ifdef XOS_PC
+      case 13: case 78: case 265: case 403: return realtime(nr, a, b);
+#endif
       case 65: return 1; // pgrp
       // set_tid_address never writes on registration. There is no other
       // task sharing the address space to wake or clear a TID for on exit.

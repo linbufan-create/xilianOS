@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/time.h>
 #include "internal.h"
 
 char **environ;
@@ -481,4 +482,78 @@ _Noreturn void errx(int code, const char *fmt, ...) {
   message(fmt, ap, 0);
   va_end(ap);
   exit(code);
+}
+
+// Linux i386 time32. A kernel with no clock must propagate an error.
+_Static_assert(sizeof(time_t) == 4 && sizeof(struct timeval) == 8 &&
+               sizeof(struct timespec) == 8, "i386 time32 only");
+
+static long time_result(int rc) {
+  if ((unsigned)rc < (unsigned)-4095) return rc;
+  errno = -rc;
+  return -1;
+}
+
+time_t time(time_t *output) {
+  int rc = xos_call(xlc_api, 13, (uintptr_t)output, 0, 0);
+  return time_result(rc);
+}
+int gettimeofday(struct timeval *tv, void *tz) {
+  return time_result(xos_call(xlc_api, 78, (uintptr_t)tv, (uintptr_t)tz, 0));
+}
+int clock_gettime(clockid_t id, struct timespec *tp) {
+  return time_result(xos_call(xlc_api, 265, id, (uintptr_t)tp, 0));
+}
+
+static int leap(int y) {
+  return !(y % 4) && ((y % 100) || !(y % 400));
+}
+
+struct tm *gmtime_r(const time_t *stamp, struct tm *out) {
+  static const int days_in_month[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+  int days = *stamp / 86400, sec = *stamp % 86400;
+  if (sec < 0) {
+    sec += 86400;
+    --days;
+  }
+  out->tm_hour = sec / 3600;
+  out->tm_min = sec / 60 % 60;
+  out->tm_sec = sec % 60;
+  out->tm_wday = ((days + 4) % 7 + 7) % 7;
+  int year = 1970;
+  while (days < 0) days += 365 + leap(--year);
+  while (days >= 365 + leap(year)) days -= 365 + leap(year++);
+  out->tm_year = year - 1900;
+  out->tm_yday = days;
+  int month = 0;
+  for (;;) {
+    int length = days_in_month[month] + (month == 1 && leap(year));
+    if (days < length) break;
+    days -= length;
+    ++month;
+  }
+  out->tm_mon = month;
+  out->tm_mday = days + 1;
+  out->tm_isdst = 0;
+  return out;
+}
+
+// This profile has no timezone database or DST. Local time is UTC.
+struct tm *localtime_r(const time_t *stamp, struct tm *out) {
+  return gmtime_r(stamp, out);
+}
+struct tm *gmtime(const time_t *stamp) {
+  static struct tm result;
+  return gmtime_r(stamp, &result);
+}
+struct tm *localtime(const time_t *stamp) { return gmtime(stamp); }
+
+// Deterministic non-cryptographic sequence, independent of libc's rand ABI.
+static uint32_t state = 1;
+void srandom(unsigned seed) { state = seed ? seed : 1; }
+long random(void) {
+  state ^= state << 13;
+  state ^= state >> 17;
+  state ^= state << 5;
+  return state >> 1;
 }

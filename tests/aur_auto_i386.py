@@ -29,6 +29,15 @@ def run(directory, *, allow_unprobed=False):
                     ("cat /ram/msg", "red-red")]
     elif (name, version) == ("urlencode", "1.6.0-1"):
         commands = [("cd /ram/bin", "OK")]
+    elif (name, version) == ("ddate", "0.2.2-3"):
+        commands = [("linux /ram/bin/ddate 29 2 2024", "St. Tib's Day, 3190 YOLD\r\nExit 0"),
+                    ("linux /ram/bin/ddate 29 2 2023", "Invalid date -- out of range\r\nExit 255"),
+                    ("linux /ram/bin/ddate 1 1 2026", "Sweetmorn, Chaos 1, 3192 YOLD\r\nExit 0")]
+    elif (name, version) == ("qprint", "1.1-1"):
+        commands = [("write /ram/qp X=69lian=21", "OK"),
+                    ("linux /ram/bin/qprint -d /ram/qp", "Xilian!\r\nExit 0"),
+                    ("linux /ram/bin/qprint -e /ram/qp", "X=3D69lian=3D21=\r\nExit 0"),
+                    ("cat /ram/qp", "X=69lian=21")]
     elif name == "depcheck":
         commands = [("linux /ram/bin/depcheck", "resolved 42\r\nExit 0")]
     elif name == "bitsample":

@@ -38,14 +38,16 @@ def main():
     counts_in = ["%cl", "$0", "$1", "$2", "$31", "$32", "$33", "$255"]
     doubles = [f"{op}l {n}, %{src}, %{dst}" for op in ("shld", "shrd") for n in counts_in
                for src in REGS for dst in REGS]
-    ops = bits + copies + fills + scans + swaps + doubles
+    memory_bits = [f"btl ${i}, {src}" for i in (0, 1, 8, 9, 31, 32, 255)
+                   for src in ("-24(%ebp)", "4(%esp)", "(%eax,%ecx,4)")]
+    ops = bits + copies + fills + scans + swaps + memory_bits + doubles
     # Inline assembly must survive byte-for-byte, even for canonical opcodes.
     inline = "\t#APP\n\t" + "\n\t".join(ops) + "\n\t#NO_APP\n"
     counts = Counter()
     source = inline + "".join(f".balign {SLOT}\n\t{op} # test\n\thlt\n" for op in ops)
     compact = lower(source, counts)
     expected = {op: len(bits) // 4 for op in ("bt", "bts", "btr", "btc")}
-    expected.update({"rep-movs": 3, "rep-stos": 3, "bswap": len(swaps),
+    expected.update({"bt-mem": len(memory_bits), "rep-movs": 3, "rep-stos": 3, "bswap": len(swaps),
                      "bsf": len(scans) // 2, "bsr": len(scans) // 2,
                      "shld": len(doubles) // 2, "shrd": len(doubles) // 2})
     if not compact.startswith(inline) or counts != expected:
@@ -108,9 +110,18 @@ def main():
                 cpu.mem_write(STACK + 4084, value.to_bytes(4, "little"))
             for flags in (0, 0x8d5):
                 compare(i, regs, flags, 0x40)
-    for i in range(first_scan + len(scans), len(ops) - len(doubles)):
+    first_mem = first_scan + len(scans) + len(swaps)
+    for i in range(first_scan + len(scans), first_mem):
         for flags in (0, 0x8d5):
             compare(i, [0xab01fe23 + j for j in range(len(REGS))], flags)
+    for i, op in enumerate(memory_bits, first_mem):
+        # Clang folds stack spills into BT operands. Cover both outcomes
+        # with the same memory word, including an ESP-relative source.
+        for value in (0, 0xffffffff):
+            cpu.mem_write(STACK + 4084, value.to_bytes(4, "little"))
+            regs = [DATA, 1, 1, 2, 3, 4, STACK + 4108]
+            for flags in (0, 1, 0x40, 0x41):
+                compare(i, regs, flags, 0x41)
     for i, op in enumerate(doubles, len(ops) - len(doubles)):
         count = op.split()[1].rstrip(",")
         for n in ((0, 1, 2, 7, 31, 32, 33, 64, 255) if count == "%cl" else [int(count[1:])]):

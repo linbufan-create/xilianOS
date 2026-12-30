@@ -55,7 +55,7 @@ $sources = foreach ($name in 'main','app','idt','syscall','elf32','linux_stack',
                  'pkg','elf_uart','ui/none') {
   "$work/kernel/$name.c"
 }
-foreach ($file in $sources + @("$pc/platform.c","$pc/tls.c","$sdk/memory.c")) {
+foreach ($file in $sources + @("$pc/platform.c","$pc/tls.c","$pc/rtc.c","$sdk/memory.c")) {
   $obj = "$work/unit$($objects.Count).o"
   & clang @flags -c $file -o $obj
   if ($LASTEXITCODE) { throw "PC compilation failed for $file" }

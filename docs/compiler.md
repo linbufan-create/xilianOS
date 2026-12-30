@@ -39,8 +39,11 @@ Omitting the argument prints `usage: words TEXT` and returns 2. Change
   the old bit in CF. Register `BSWAP` uses flag-neutral moves. Register
   `SHLD` and `SHRD` accept immediate and CL counts, including aliases
   and masked zero counts. These expansions use up to twelve temporary
-  stack bytes. Memory destinations and inline assembly are outside this
-  pass. Bit scans (`BSF` / `BSR`) snapshot their register or
+  stack bytes. Immediate-index `BT` on a simple memory source snapshots
+  the word before borrowing EAX, preserves ZF and returns the tested bit
+  in CF. It never stores through the original address. Modifying memory
+  bit operations, variable-index memory tests and inline assembly are
+  outside this pass. Bit scans (`BSF` / `BSR`) snapshot their register or
   simple memory operand before writing the result and set ZF on zero.
   They use eight bytes of stack. Forward `REP MOVS` and `REP STOS` loops
   preserve flags and honor a zero count. They
