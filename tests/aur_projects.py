@@ -42,7 +42,8 @@ def tree(root):
         "duplicate.c": "#error wrong executable\n",
     }, ["libcalc>=2.9", "libseed=2.10-1"], ["cmake"])
     snapshot(root / "libcalc", "libcalc", {
-        "Makefile": "OBJ = calc.o\nFACTOR = 4\nCPPFLAGS := -I .\nCPPFLAGS += -D INTERNAL=$(FACTOR)\n"
+        "Makefile": "SRC = calc.c\nOBJ = $(SRC:.c=.o)\nFACTOR = 4\n"
+                    "CPPFLAGS := -I .\nCPPFLAGS += -D INTERNAL=$(FACTOR)\n"
                     "LDLIBS = -l seed\nlibcalc.a: $(OBJ)\n\tfalse\ncalc.o: calc.c calc.h\n"
                     "OBJ = ignore.o\nFACTOR = 0\n",
         "calc.c": '#include <seed.h>\n#ifdef EXTRA\n#error leak\n#endif\n'
@@ -94,6 +95,31 @@ class Projects(unittest.TestCase):
             targets.select({**files, "Makefile": b"app: $(UNKNOWN)\n" + text}, "app")
         with self.assertRaises(ValueError):
             targets.select({**files, "Makefile": (b"app: " + b"app.c " * 700 + b"\n") * 2}, "app")
+
+    def test_make_object_lists(self):
+        files = {"src/a.c": b"", "src/real.c": b"", "proxy.c": b"", "extra.c": b"", "inc.h": b""}
+        for expr in (b"$(SRC:.c=.o)", b"${SRC:.c=.o}"):
+            with self.subTest(expr=expr):
+                text = (b"DIR=src\nSRC=$(DIR)/a.c proxy.c\n" + expr + b": inc.h\n"
+                        b"proxy.o: src/real.c\napp: " + expr + b"\nSRC=extra.c\n")
+                target = targets.select({**files, "Makefile": text}, "app")
+                self.assertEqual(target.units, ["src/a.c", "src/real.c"])
+                text = (b"SRC=proxy.c\nOLD:=" + expr + b"\nNEW=" + expr +
+                        b"\nSRC=extra.c inc.h\napp: $(OLD) $(NEW)\nproxy.o: src/real.c\n")
+                target = targets.select({**files, "Makefile": text}, "app")
+                self.assertEqual(target.units, ["src/real.c", "extra.c"])
+
+    def test_make_object_list_limits(self):
+        for text in (b"app: $(SRC:.c=.o)\nSRC=app.c", b"SRC=$(SRC:.c=.o)\napp: $(SRC:.c=.o)",
+                     b"SRC=app.c\napp: $(SRC:.c=.o}", b"SRC=app.c\napp: $(SRC:%.c=%.o)",
+                     b"SRC=app.c\n$(SRC:.c=.o)\napp: app.c", b"SRC=../app.c\napp: $(SRC:.c=.o)",
+                     b"SRC=app.c\napp: " + b"$(SRC:.c=.o) " * 65,
+                     b"SRC=" + b"app.c " * 700 + b"\napp: $(SRC:.c=.o) $(SRC:.c=.o)"):
+            with self.subTest(text=text[:80]), self.assertRaises(ValueError):
+                targets.select({"Makefile": text, "app.c": b""}, "app")
+        with self.assertRaises(ValueError):
+            targets.select({"CMakeLists.txt": b"set(SRC app.c)\nadd_executable(app ${SRC:.c=.o})",
+                            "app.c": b""}, "app")
 
     def test_make_unresolved_at_use(self):
         for text in (b"app: $(SRC)\nSRC=app.c", b"OBJ:=$(SRC)\nSRC=app.c\napp: $(OBJ)",

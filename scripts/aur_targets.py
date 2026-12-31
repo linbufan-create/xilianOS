@@ -6,6 +6,7 @@ import re
 BUILD_FILES = {"Makefile", "makefile", "GNUmakefile", "CMakeLists.txt", "Makefile.am", "Makefile.in"}
 TOOLS = {"make", "cmake", "automake", "autoconf", "gcc"}
 VAR = re.compile(r"\$\(([A-Za-z_]\w*)\)|\$\{([A-Za-z_]\w*)\}", re.ASCII)
+MAKE_OBJECTS = re.compile(r"\$\(([A-Za-z_]\w*):\.c=\.o\)|\$\{([A-Za-z_]\w*):\.c=\.o\}", re.ASCII)
 IDENT = re.compile(r"[A-Za-z_]\w*(?:=[-+a-zA-Z0-9._]+)?", re.ASCII)
 
 
@@ -19,8 +20,9 @@ class Target:
     config: str | None = None
 
 
-def expand(value, variables):
-    for _ in range(12):
+def expand(value, variables, *, make=False, rounds=12):
+    objects = {}
+    for remaining in reversed(range(rounds)):
         if len(value) > 8192:
             raise ValueError("build expression too large")
         if "$" not in value:
@@ -32,9 +34,20 @@ def expand(value, variables):
                 raise ValueError(f"unknown build variable: {key}")
             return variables[key]
 
+        def object_list(match):
+            key = match[1] or match[2]
+            if key not in objects:
+                # Allow plain aliases in the source list, never nested transforms.
+                sources = expand(replace(match), variables, rounds=remaining)
+                objects[key] = " ".join(word[:-2] + ".o" if word.endswith(".c") else word
+                                        for word in sources.split())
+            return objects[key]
+
         # Bound expansion before concatenating repeated references.
         if value.count("$") > 64:
             raise ValueError("too many build variable references")
+        if make:
+            value = MAKE_OBJECTS.sub(object_list, value)
         value = VAR.sub(replace, value)
     raise ValueError("dynamic or cyclic build expression")
 
@@ -57,7 +70,7 @@ def make_target(text, name, library, automake, files):
         # An unselected rule may use unsupported syntax. Keep it unresolved
         # instead of letting later assignments change what it refers to.
         try:
-            return expand(value, variables)
+            return expand(value, variables, make=True)
         except ValueError:
             return None
 
@@ -92,9 +105,13 @@ def make_target(text, name, library, automake, files):
                 value = immediate(value)
             assign(variables, key, value, op == "+=")
         elif ":" in line and not automake:
-            target, prereqs = line.split(":", 1)
+            # A substitution in a target list can precede the rule separator.
+            separator = MAKE_OBJECTS.sub(lambda m: " " * len(m[0]), line).find(":")
+            if separator < 0:
+                raise ValueError("missing Make rule separator")
+            target, prereqs = line[:separator], line[separator + 1:]
             deps = immediate(prereqs.strip())
-            for t in expand(target, variables).split():
+            for t in expand(target, variables, make=True).split():
                 assign(rules, t, deps, True)
         else:
             raise ValueError("unsupported Make directive or conditional")
@@ -103,7 +120,7 @@ def make_target(text, name, library, automake, files):
         value = table.get(key, "")
         if value is None:
             raise ValueError(f"unresolved Make expression: {key}")
-        return expand(value, variables).split()
+        return expand(value, variables, make=True).split()
 
     def flag_words(key):
         # Resolve operands within this variable only. A trailing -I must

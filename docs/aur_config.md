@@ -13,6 +13,12 @@ still contains the package's C code and should only be run if trusted.
   An existing variable keeps its expansion mode with `+=`. The parser
   rejects unresolved inputs to the chosen target, including forward
   references in immediate expressions.
+- Make accepts `$(SRC:.c=.o)` and `${SRC:.c=.o}` in variables, target
+  lists and prerequisites. Each word ending in `.c` becomes an object
+  name. Other words stay unchanged. An explicit object rule can select
+  a different C source. The source list can reference plain variables.
+  Nested substitutions, pattern replacements and Make functions are
+  outside this subset.
 - Make and Automake flag variables accept both joined and separate
   operands, such as `-Iinc` or `-I inc`, `-DLEVEL=2` or `-D LEVEL=2`,
   and `-lcalc` or `-l calc`. An option and its operand must occur in the
