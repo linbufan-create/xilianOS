@@ -21,6 +21,24 @@ WELCOME = b"XilianOS 0.3-dev\r\nType help for commands.\r\n"
 SD_ATTEMPT = b"Trying XOSHD.BIN\r\nXOS SD BOOT\r\n"
 
 
+def check_guests(build, image, slot):
+    # A failed rebuild can leave a valid old installer next to a new slot.
+    # Check the embedded payload and distinguish the read-only probe from
+    # the writer even when both were built for exactly the same image.
+    for name, payload, marker in (
+        ("spi_hd_slot.bin", slot, b"HD C MATCH 131072\r\n"),
+        ("install_hd.bin", slot, b"HD INSTALL MATCH 131072\r\n"),
+        ("provision_hd.bin", image, b"XOSHD.BIN VERIFIED\r\n"),
+    ):
+        guest = (build / name).read_bytes()
+        before, found, after = guest.partition(payload)
+        if not found:
+            raise ValueError(f"{name}: embedded image differs from this HD build")
+        if marker not in before and marker not in after:
+            raise ValueError(f"{name}: missing expected guest marker")
+    print("ok HD probe, Flash installer and SD provisioner payloads")
+
+
 def boot_card(image):
     card = SDCard()
     root = card.sectors[ROOT]
@@ -231,6 +249,7 @@ def main():
         assert slot == image
     if args.require_large and len(image) - 16 <= SLOT:
         parser.error("expected a kernel payload above 128 KiB")
+    check_guests(args.build, image, slot)
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
     for source in ("S", "legacy", "fallback", "U"):

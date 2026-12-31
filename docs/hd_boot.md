@@ -130,10 +130,15 @@ python -B tests/hd_boot_i386.py --require-large --rtl
 ```
 
 The selector test includes 192 KiB synthetic payloads, a completely full
-slot and damaged inputs. The guest test boots the built kernel through C
-and SD, verifies every byte at kernel entry and exercises serial recovery
-and failed warm reload. The optional RTL run checks the compact CPU with
-recorded NOR port operations. It does not exercise physical Flash timing.
+slot and damaged inputs. Before booting, the guest test checks that the
+probe and installer contain the current slot bytes and that the SD
+provisioner contains the plain XOSHD.BIN. It checks each guest's success
+message outside the payload to catch accidentally swapped binaries.
+These checks detect mixed builds and do not authenticate the guest code.
+The test then boots through C and SD, verifies every byte at kernel entry
+and exercises serial recovery and failed warm reload. The optional RTL
+run checks the compact CPU with recorded NOR port operations. It does
+not exercise physical Flash timing.
 
 ## One-time provisioning
 
