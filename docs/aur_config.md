@@ -46,6 +46,12 @@ still contains the package's C code and should only be run if trusted.
   `AC_FUNC_MMAP`, arbitrary run tests and unknown probes fail. The optional
   `strings.h` probe is recognized as absent. A generated configuration header
   requires an explicit `config.h` declaration.
+- After `project(Demo C)`, both `${PROJECT_NAME}` and `${CMAKE_PROJECT_NAME}`
+  expand to `Demo` even if the package is named `demo-git`. Use
+  `${PROJECT_SOURCE_DIR}/src/main.c` or `${Demo_SOURCE_DIR}/inc` for paths
+  relative to the snapshot root. The project-specific variable is
+  case-sensitive and requires a simple identifier. The parser does not
+  provide binary directory variables or follow parent-directory paths.
 - CMake accepts `list(APPEND SRC a.c b.c)` and `list(PREPEND SRC main.c)`.
   A new list starts empty. Elements expand when added, in the order
   given. Later edits leave earlier target declarations unchanged.

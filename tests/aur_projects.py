@@ -32,8 +32,8 @@ def snapshot(directory, name, content, deps=(), tools=()):
 
 def tree(root):
     snapshot(root / "depcheck", "depcheck", {
-        "CMakeLists.txt": "project(depcheck C)\nset(ENTRY main.c)\nlist(APPEND UNITS ${ENTRY})\n"
-                          "add_executable(${PROJECT_NAME} ${UNITS})\n"
+        "CMakeLists.txt": "project(depcheck C)\nset(ENTRY ${PROJECT_SOURCE_DIR}/main.c)\n"
+                          "list(APPEND UNITS ${ENTRY})\nadd_executable(${CMAKE_PROJECT_NAME} ${UNITS})\n"
                           "list(PREPEND UNITS duplicate.c)\n"
                           "target_compile_definitions(depcheck PRIVATE EXTRA=2)\n"
                           "target_link_libraries(depcheck PRIVATE calc)\n"
@@ -161,6 +161,26 @@ class Projects(unittest.TestCase):
                                    b'target_include_directories(app PRIVATE ${CMAKE_SOURCE_DIR}/inc)\n',
                  "src/a.c": b"", "b.c": b""}
         self.assertEqual(targets.select(files, "app").includes, ["inc"])
+
+    def test_cmake_project_paths(self):
+        config = (b"project(Demo C)\nset(ROOT ${Demo_SOURCE_DIR})\n"
+                  b"add_executable(${CMAKE_PROJECT_NAME} ${PROJECT_SOURCE_DIR}/src/main.c)\n"
+                  b"target_sources(Demo PRIVATE ${ROOT}/extra.c)\n"
+                  b"target_include_directories(${PROJECT_NAME} PRIVATE ${Demo_SOURCE_DIR}/inc)\n")
+        files = {"CMakeLists.txt": config, "src/main.c": b"", "extra.c": b""}
+        self.assertEqual(targets.select(files, "demo-git"),
+                         targets.Target("cmake", ["src/main.c", "extra.c"], ["inc"], [], []))
+
+    def test_cmake_project_path_limits(self):
+        for root in (b"${demo_SOURCE_DIR}", b"${Other_SOURCE_DIR}", b"${PROJECT_BINARY_DIR}",
+                     b"${Demo_BINARY_DIR}", b"${PROJECT_SOURCE_DIR}/..", b"${Demo_SOURCE_DIR}/.."):
+            config = b"project(Demo C)\nadd_executable(Demo " + root + b"/main.c)\n"
+            with self.subTest(root=root), self.assertRaises(ValueError):
+                targets.select({"CMakeLists.txt": config, "main.c": b""}, "demo")
+        for var in (b"${PROJECT_SOURCE_DIR}", b"${Demo_SOURCE_DIR}", b"${CMAKE_PROJECT_NAME}"):
+            config = b"set(EARLY " + var + b")\nproject(Demo C)\nadd_executable(Demo main.c)\n"
+            with self.subTest(var=var), self.assertRaisesRegex(ValueError, "unknown build variable"):
+                targets.select({"CMakeLists.txt": config, "main.c": b""}, "demo")
 
     def test_cmake_list_order(self):
         config = (b"set(TAIL src/c.c d.c)\nlist(APPEND SRC ${TAIL})\nset(TAIL wrong.c)\n"

@@ -235,7 +235,12 @@ def cmake_target(text, name, library):
             raise ValueError(f"unsupported CMake arguments: {op}")
         key, *args = [s.strip('"') for s in values]
         if op == "project":
+            # This parser accepts one source tree, with no add_subdirectory.
+            # Keep paths relative to the snapshot, never to the host checkout.
             variables["PROJECT_NAME"] = key
+            variables["CMAKE_PROJECT_NAME"] = key
+            variables["PROJECT_SOURCE_DIR"] = "."
+            variables[key + "_SOURCE_DIR"] = "."
         elif op == "set":
             if key == "CMAKE_C_STANDARD" and args in (["90"], ["99"], ["11"]):
                 continue
