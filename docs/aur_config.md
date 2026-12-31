@@ -38,6 +38,11 @@ still contains the package's C code and should only be run if trusted.
   `AC_FUNC_MMAP`, arbitrary run tests and unknown probes fail. The optional
   `strings.h` probe is recognized as absent. A generated configuration header
   requires an explicit `config.h` declaration.
+- CMake accepts `list(APPEND SRC a.c b.c)` and `list(PREPEND SRC main.c)`.
+  A new list starts empty. Elements expand when added, in the order
+  given. Later edits leave earlier target declarations unchanged.
+  Use a literal operation, a plain variable name and at least one item.
+  Each expanded list is limited to 8192 characters.
 - CMake targets can add C sources, include directories, simple compile
   definitions, and C90, C99 or C11 feature requirements. The compiler always
   uses the project's C11 flags. A narrow gzip rule for a numbered manual page

@@ -32,8 +32,9 @@ def snapshot(directory, name, content, deps=(), tools=()):
 
 def tree(root):
     snapshot(root / "depcheck", "depcheck", {
-        "CMakeLists.txt": "project(depcheck C)\nset(UNITS main.c)\n"
+        "CMakeLists.txt": "project(depcheck C)\nset(ENTRY main.c)\nlist(APPEND UNITS ${ENTRY})\n"
                           "add_executable(${PROJECT_NAME} ${UNITS})\n"
+                          "list(PREPEND UNITS duplicate.c)\n"
                           "target_compile_definitions(depcheck PRIVATE EXTRA=2)\n"
                           "target_link_libraries(depcheck PRIVATE calc)\n"
                           "add_executable(other duplicate.c)\n",
@@ -158,6 +159,32 @@ class Projects(unittest.TestCase):
                                    b'target_include_directories(app PRIVATE ${CMAKE_SOURCE_DIR}/inc)\n',
                  "src/a.c": b"", "b.c": b""}
         self.assertEqual(targets.select(files, "app").includes, ["inc"])
+
+    def test_cmake_list_order(self):
+        config = (b"set(TAIL src/c.c d.c)\nlist(APPEND SRC ${TAIL})\nset(TAIL wrong.c)\n"
+                  b"list(PREPEND SRC a.c b.c)\nadd_executable(app ${SRC})\n"
+                  b"list(APPEND SRC wrong.c)\nlist(APPEND EXTRA e.c;f.c)\n"
+                  b"target_sources(app PRIVATE ${EXTRA})\nlist(PREPEND EXTRA wrong.c)\n"
+                  b"set(DEFS LEVEL=2)\nlist(PREPEND DEFS READY)\n"
+                  b"target_compile_definitions(app PRIVATE ${DEFS})\n")
+        units = ["a.c", "b.c", "src/c.c", "d.c", "e.c", "f.c"]
+        files = {name: b"" for name in units + ["wrong.c"]}
+        target = targets.select({**files, "CMakeLists.txt": config}, "app")
+        self.assertEqual(target.units, units)
+        self.assertEqual(target.defines, ["READY", "LEVEL=2"])
+
+    def test_cmake_list_limits(self):
+        head = b"set(SRC app.c)\nset(OP APPEND)\nset(NAME SRC)\n"
+        tail = b"\nadd_executable(app ${SRC})\n"
+        for command in (b"list(REMOVE_ITEM SRC app.c)", b"list(APPEND)", b"list(APPEND SRC)",
+                        b"list(APPEND ${NAME} app.c)", b"list(${OP} SRC app.c)",
+                        b"list(APPEND CMAKE_MODULE_PATH inc)", b"list(APPEND SRC ../app.c)",
+                        b"list(APPEND SRC ${UNKNOWN})", b"list(PREPEND SRC $<CONFIG>)"):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                targets.select({"CMakeLists.txt": head + command + tail, "app.c": b""}, "app")
+        large = (b"list(APPEND UNUSED " + b"a" * 4200 + b")\n") * 2
+        with self.assertRaisesRegex(ValueError, "CMake list too large"):
+            targets.select({"CMakeLists.txt": head + large + tail, "app.c": b""}, "app")
 
     def test_automake(self):
         files = {"Makefile.am": b"bin_PROGRAMS = tool\ntool_SOURCES = run.c api.h\n",

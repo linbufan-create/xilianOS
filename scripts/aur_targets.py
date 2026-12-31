@@ -217,7 +217,7 @@ def cmake_target(text, name, library):
             continue
         if op not in ("include_directories", "add_compile_definitions", "add_definitions",
                       "target_sources", "target_compile_features",
-                      "project", "set", "add_executable", "add_library", "target_include_directories",
+                      "project", "set", "list", "add_executable", "add_library", "target_include_directories",
                       "target_compile_definitions", "target_link_libraries"):
             raise ValueError(f"unsupported CMake directive: {op}")
         values = expand(call[2], variables).replace(";", " ").split()
@@ -232,6 +232,21 @@ def cmake_target(text, name, library):
             if key.startswith("CMAKE_") or "CACHE" in args or "PARENT_SCOPE" in args:
                 raise ValueError("unsupported CMake environment change")
             variables[key] = " ".join(args)
+        elif op == "list":
+            # Only list elements may use variables. Keep the operation and
+            # destination literal, and snapshot expanded elements at this call.
+            declaration = re.match(r"\s*(?:APPEND|PREPEND)\s+[A-Za-z_]\w*\s+", call[2], re.ASCII)
+            if not declaration or len(args) < 2:
+                raise ValueError("unsupported CMake list operation")
+            var, *items = args
+            if var.startswith("CMAKE_") or "CACHE" in items or "PARENT_SCOPE" in items:
+                raise ValueError("unsupported CMake environment change")
+            old = variables.get(var, "")
+            new = " ".join(items)
+            merged = (old + " " + new if key == "APPEND" else new + " " + old).strip()
+            if len(merged) > 8192:
+                raise ValueError("CMake list too large")
+            variables[var] = merged
         elif op == "include_directories":
             global_includes.extend([key, *args])
         elif op == "add_compile_definitions":
