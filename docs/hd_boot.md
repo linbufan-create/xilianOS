@@ -130,8 +130,12 @@ python -B tests/hd_boot_i386.py --require-large --rtl
 ```
 
 The selector test includes 192 KiB synthetic payloads, a completely full
-slot and damaged inputs. Before booting, the guest test checks that the
-probe and installer contain the current slot bytes and that the SD
+slot and damaged inputs. Run the guest test on the complete HD build
+directory. It compares `XilianOS.bin` with the payload of `XOSHD.BIN` and
+requires the local `XOSBOOT.BIN` to match the entire HD file. This catches
+stale artifacts after a separate UART or SD build. The files on a physical
+SD card may still contain different kernels. The test also checks that
+the probe and installer contain the current slot bytes and that the SD
 provisioner contains the plain XOSHD.BIN. It checks each guest's success
 message outside the payload to catch accidentally swapped binaries.
 These checks detect mixed builds and do not authenticate the guest code.

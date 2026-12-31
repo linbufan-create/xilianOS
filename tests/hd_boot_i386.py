@@ -23,6 +23,12 @@ SD_RETRY = SD_ATTEMPT + b"Bad XOS1 image\r\nXOS SD BOOT\r\n"
 
 
 def check_guests(build, image, slot):
+    # A UART rebuild can replace the flat kernel alone. A later -Pack run
+    # can also replace XOSBOOT.BIN without refreshing the HD artifacts.
+    if (build / "XilianOS.bin").read_bytes() != image[16:]:
+        raise ValueError("XilianOS.bin differs from the XOSHD.BIN payload")
+    if (build / "XOSBOOT.BIN").read_bytes() != image:
+        raise ValueError("local XOSBOOT.BIN differs from XOSHD.BIN")
     # A failed rebuild can leave a valid old installer next to a new slot.
     # Check the embedded payload and distinguish the read-only probe from
     # the writer even when both were built for exactly the same image.
@@ -37,7 +43,7 @@ def check_guests(build, image, slot):
             raise ValueError(f"{name}: embedded image differs from this HD build")
         if marker not in before and marker not in after:
             raise ValueError(f"{name}: missing expected guest marker")
-    print("ok HD probe, Flash installer and SD provisioner payloads")
+    print("ok HD kernel, local SD images, probe, Flash installer and SD provisioner payloads")
 
 
 def boot_card(image, names=("XOSHD.BIN",)):
