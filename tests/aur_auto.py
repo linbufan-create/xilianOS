@@ -83,20 +83,25 @@ class Policy(unittest.TestCase):
         self.assertEqual(auto.collect(list(parts), {"sha256": sums}, parts.get, False), (parts, parts))
 
     def test_offline_archives(self):
-        for suffix in (".tar.xz", ".tar.bz2"):
+        for suffix, codec in ((".tar.xz", ".tar.xz"), (".tar.bz2", ".tar.bz2"),
+                              (".tgz", ".tar.gz"), (".txz", ".tar.xz"), (".tbz2", ".tar.bz2")):
             with self.subTest(suffix=suffix):
-                self.check_offline_archive(suffix)
+                self.check_offline_archive(suffix, codec)
 
-    def check_offline_archive(self, suffix):
-        data = bundle([("bits/src/main.c", b"code"), ("bits/README", b"ignored")], suffix=suffix)
+    def check_offline_archive(self, suffix, codec):
+        data = bundle([("bits/src/main.c", b"code"), ("bits/README", b"ignored")], suffix=codec)
         filename = "bits" + suffix
         inputs = {filename: data}
         sums = {"sha256": [sha256(data).hexdigest()]}
-        alias = filename + "::https://example.org/release" + suffix
+        alias = filename + "::https://example.org/release" + codec
         with patch.object(auto, "urlopen", side_effect=AssertionError("unexpected download")):
             for source in (filename, alias):
                 self.assertEqual(auto.collect([source], sums, inputs.__getitem__, False),
                                  (inputs, {"src/main.c": b"code"}))
+            wrong = bundle([("bits/main.c", b"code")],
+                           suffix=".tar.xz" if codec == ".tar.gz" else ".tar.gz")
+            with self.assertRaises(ValueError):
+                auto.collect([filename], {"sha256": [sha256(wrong).hexdigest()]}, lambda _: wrong, False)
             for name in (filename, "LICENSE" + suffix):
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, "offline snapshot"):
                     auto.collect(["https://github.com/a/b/archive/v1.tar.gz",

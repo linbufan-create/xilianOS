@@ -103,9 +103,12 @@ project. See [compiler details](compiler.md).
   4 MiB combined. One archive expands to at most 8 MiB under one root.
   No links or unsafe member paths. Up to 128 selected files and 8 MiB
   retained per project, at most 24 C units each and 64 across the build.
-* The host accepts `.tar.gz` and, for offline snapshots, `.tar.xz` and
-  `.tar.bz2`. Supply the archive locally under its source name or
-  `.SRCINFO` alias. The host verifies the original archive digest before
+* The host accepts `.tar.gz`. Offline snapshots also support `.tar.xz`,
+  `.tar.bz2` and the short names `.tgz`, `.txz` and `.tbz2` for gzip,
+  XZ and bzip2 respectively. Supply the archive locally under its source
+  name or `.SRCINFO` alias, such as `tool.tgz` for
+  `tool.tgz::https://example.org/tool-1.tar.gz`. The alias selects
+  the decoder. The host verifies the original archive digest before
   decoding. XZ and bzip2 inputs must each contain one complete stream
   with no trailing data. The XZ decoder has a 32 MiB memory limit.
   The [native client](aur_sync.md) receives the selected sources as

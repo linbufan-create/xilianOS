@@ -18,8 +18,11 @@ import xos_cc as cc
 
 LIMIT = 2 * 1024 * 1024
 XZ_MEMORY = 32 * 1024 * 1024
-OFFLINE_ARCHIVES = (".tar.xz", ".tar.bz2")
-ARCHIVES = (".tar.gz", *OFFLINE_ARCHIVES)
+ARCHIVE_FORMATS = {
+    ".tar.gz": ".tar.gz", ".tgz": ".tar.gz",
+    ".tar.xz": ".tar.xz", ".txz": ".tar.xz",
+    ".tar.bz2": ".tar.bz2", ".tbz2": ".tar.bz2",
+}
 DIGESTS = ("sha256", "sha384", "sha512")
 FIELDS = {"pkgbase", "pkgname", "pkgver", "pkgrel", "pkgdesc", "url", "arch", "license",
           "depends", "makedepends", "source", *(alg + "sums" for alg in DIGESTS)}
@@ -164,8 +167,10 @@ def collect(entries, hashes, read, online):
         if filename.lower() in names:
             raise ValueError("duplicate source name")
         names.add(filename.lower())
-        suffix = next((s for s in ARCHIVES if filename.endswith(s)), None)
-        if online and suffix in OFFLINE_ARCHIVES:
+        # Check the original spelling before choosing the decoder. Even
+        # gzip shorthand is local only. Keep source names intact for replay.
+        suffix = next((s for s in ARCHIVE_FORMATS if filename.endswith(s)), None)
+        if online and suffix and suffix != ".tar.gz":
             raise ValueError(f"unsupported source: {filename} requires an offline snapshot")
         if not suffix and not supported(filename):
             raise ValueError(f"unsupported source: {filename}")
@@ -186,7 +191,7 @@ def collect(entries, hashes, read, online):
                 raise ValueError(f"{filename}: {alg} mismatch")
         inputs[filename] = data
         if suffix:
-            members = archive(data, suffix=suffix)
+            members = archive(data, suffix=ARCHIVE_FORMATS[suffix])
         else:
             members = [(filename, data)]
         for path, content in members:
