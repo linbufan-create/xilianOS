@@ -42,8 +42,9 @@ def tree(root):
         "duplicate.c": "#error wrong executable\n",
     }, ["libcalc>=2.9", "libseed=2.10-1"], ["cmake"])
     snapshot(root / "libcalc", "libcalc", {
-        "Makefile": "OBJ = calc.o\nCPPFLAGS += -I . -D INTERNAL=4\nLDLIBS = -l seed\n"
-                    "libcalc.a: $(OBJ)\n\tfalse\ncalc.o: calc.c calc.h\n",
+        "Makefile": "OBJ = calc.o\nFACTOR = 4\nCPPFLAGS := -I .\nCPPFLAGS += -D INTERNAL=$(FACTOR)\n"
+                    "LDLIBS = -l seed\nlibcalc.a: $(OBJ)\n\tfalse\ncalc.o: calc.c calc.h\n"
+                    "OBJ = ignore.o\nFACTOR = 0\n",
         "calc.c": '#include <seed.h>\n#ifdef EXTRA\n#error leak\n#endif\n'
                   'int calc(void){return INTERNAL*seed();}\n',
         "calc.h": "int calc(void);\n", "ignore.c": "#error unrelated\n",
@@ -64,6 +65,43 @@ class Projects(unittest.TestCase):
         self.assertEqual(target.units, ["path/foo.c", "src/bar.c"])
         self.assertEqual(target.defines, ["VALUE=3"])
         self.assertEqual(target.includes, ["src"])
+
+    def test_make_expansion_order(self):
+        text = (b"DIR=src\nOBJ:=$(DIR)/main.o\nDIR=extra\nOBJ+=$(DIR)/other.o\n"
+                b"NAME=tool\nall: $(NAME)\n$(NAME): $(OBJ)\nNAME=ignore\nOBJ=wrong.o\n"
+                b"IMPL=src/app.c\nsrc/main.o: $(IMPL)\nIMPL=wrong.c\n"
+                b"CPPFLAGS := -I $(DIR)\nCPPFLAGS := $(CPPFLAGS) -D FIRST\n"
+                b"CPPFLAGS ?= -DIGNORED\nCPPFLAGS += -I $(DIR)/inc\n"
+                b"CFLAGS ?= -D WHICH=$(DIR)\nCFLAGS += -I $(DIR)\nDIR=last\n"
+                b"UNUSED := $(shell false)\ndocs: $(UNKNOWN)\n")
+        files = {"Makefile": text, "src/app.c": b"", "extra/other.c": b"", "wrong.c": b""}
+        target = targets.select(files, "app")
+        self.assertEqual(target.units, ["src/app.c", "extra/other.c"])
+        self.assertEqual(target.includes, ["extra", "extra/inc", "last"])
+        self.assertEqual(target.defines, ["FIRST", "WHICH=last"])
+
+    def test_make_reassigned_variables(self):
+        text = (b"SRC=old.c\nFILES:=$(SRC)\nFILES=$(SRC)\nFILES+=$(SECOND)\n"
+                b"SRC=app.c\nSECOND=lib.c\napp: $(FILES)\nSRC=wrong.c\nSECOND=wrong.c\n")
+        files = {"Makefile": text, "app.c": b"", "lib.c": b"", "wrong.c": b""}
+        self.assertEqual(targets.select(files, "app").units, ["app.c", "lib.c"])
+
+    def test_make_multiple_rules(self):
+        text = b"FILE=app.c\napp: $(FILE)\nFILE=lib.c\napp: $(FILE)\n"
+        files = {"Makefile": text, "app.c": b"", "lib.c": b""}
+        self.assertEqual(targets.select(files, "app").units, ["app.c", "lib.c"])
+        with self.assertRaises(ValueError):
+            targets.select({**files, "Makefile": b"app: $(UNKNOWN)\n" + text}, "app")
+        with self.assertRaises(ValueError):
+            targets.select({**files, "Makefile": (b"app: " + b"app.c " * 700 + b"\n") * 2}, "app")
+
+    def test_make_unresolved_at_use(self):
+        for text in (b"app: $(SRC)\nSRC=app.c", b"OBJ:=$(SRC)\nSRC=app.c\napp: $(OBJ)",
+                     b"app: app.o\napp.o: $(SRC)\nSRC=app.c",
+                     b"CFLAGS:=$(LATE)\nCFLAGS+=-Wall\nLATE=-DOK\napp: app.c",
+                     b"BAD:=$(LATE)\nCFLAGS=$(BAD)\nLATE=-DOK\napp: app.c"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                targets.select({"Makefile": text, "app.c": b""}, "app")
 
     def test_make_split_flags(self):
         files = {"app.c": b"", "inc/api.h": b""}

@@ -7,6 +7,12 @@ still contains the package's C code and should only be run if trusted.
 
 ## Accepted declarations
 
+- The Make parser expands `:=` at assignment and rule prerequisites
+  when it reads each rule. Later assignments cannot change an earlier
+  rule's source list. Variables set with `=` or a new `?=` expand on use.
+  An existing variable keeps its expansion mode with `+=`. The parser
+  rejects unresolved inputs to the chosen target, including forward
+  references in immediate expressions.
 - Make and Automake flag variables accept both joined and separate
   operands, such as `-Iinc` or `-I inc`, `-DLEVEL=2` or `-D LEVEL=2`,
   and `-lcalc` or `-l calc`. An option and its operand must occur in the

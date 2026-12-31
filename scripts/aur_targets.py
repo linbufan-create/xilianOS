@@ -28,7 +28,7 @@ def expand(value, variables):
 
         def replace(match):
             key = match[1] or match[2]
-            if key not in variables:
+            if variables.get(key) is None:
                 raise ValueError(f"unknown build variable: {key}")
             return variables[key]
 
@@ -51,6 +51,26 @@ def relative(path):
 
 def make_target(text, name, library, automake, files):
     variables, rules = {}, {}
+    simple = set()
+
+    def immediate(value):
+        # An unselected rule may use unsupported syntax. Keep it unresolved
+        # instead of letting later assignments change what it refers to.
+        try:
+            return expand(value, variables)
+        except ValueError:
+            return None
+
+    def assign(table, key, value, append):
+        if append and key in table:
+            old = table[key]
+            value = None if old is None or value is None else old + " " + value
+        if value is not None:
+            if len(value) > 8192:
+                raise ValueError("Make expression too long")
+            value = value.strip()
+        table[key] = value
+
     for line in text.replace("\\\n", " ").splitlines():
         if line.startswith("\t"):
             continue  # Never interpret recipes, including compiler commands.
@@ -60,21 +80,30 @@ def make_target(text, name, library, automake, files):
         assignment = re.fullmatch(r"([\w.-]+)\s*([+?:]?=)\s*(.*)", line)
         if assignment:
             key, op, value = assignment.groups()
-            if op == "+=":
-                value = variables.get(key, "") + " " + value
-            if op != "?=" or key not in variables:
-                if len(value) > 8192:
-                    raise ValueError("Make variable too long")
-                variables[key] = value.strip()
+            if op == "?=" and key in variables:
+                continue
+            if op == ":=":
+                simple.add(key)
+            elif op != "+=":
+                simple.discard(key)
+            # += inherits the existing flavor. Expand before replacing the
+            # old value so FLAGS := $(FLAGS) -DNEW reads the previous FLAGS.
+            if key in simple:
+                value = immediate(value)
+            assign(variables, key, value, op == "+=")
         elif ":" in line and not automake:
             target, prereqs = line.split(":", 1)
+            deps = immediate(prereqs.strip())
             for t in expand(target, variables).split():
-                rules.setdefault(t, []).append(prereqs.strip())
+                assign(rules, t, deps, True)
         else:
             raise ValueError("unsupported Make directive or conditional")
 
-    def words(key):
-        return expand(variables.get(key, ""), variables).split()
+    def words(key, table=variables):
+        value = table.get(key, "")
+        if value is None:
+            raise ValueError(f"unresolved Make expression: {key}")
+        return expand(value, variables).split()
 
     def flag_words(key):
         # Resolve operands within this variable only. A trailing -I must
@@ -102,17 +131,17 @@ def make_target(text, name, library, automake, files):
         options = [name] if not library else [name + ".a", "lib" + name + ".a"]
         possible = [t for t in options if t in rules]
         if not possible and "all" in rules:
-            possible = expand(" ".join(rules["all"]), variables).split()
+            possible = words("all", rules)
         if len(possible) != 1:
             raise ValueError("no unambiguous Make target")
         target = possible[0]
-        sources = expand(" ".join(rules.get(target, [])), variables).split()
+        sources = words(target, rules)
         if not sources and target + ".c" in files and not library:
             sources = [target + ".c"]
         selected = []
         for src in sources:
             if src.endswith(".o"):
-                deps = expand(" ".join(rules.get(src, [])), variables).split()
+                deps = words(src, rules)
                 candidates = [p for p in deps if p.endswith(".c")]
                 if len(candidates) > 1 or any(not p.endswith((".c", ".h")) for p in deps):
                     raise ValueError(f"unsupported object rule: {src}")
