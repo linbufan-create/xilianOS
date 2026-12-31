@@ -4,6 +4,7 @@ import argparse
 from hashlib import sha256, sha512
 from io import BytesIO
 import json
+import lzma
 from pathlib import Path
 import subprocess
 import sys
@@ -18,9 +19,9 @@ import aur_auto as auto
 import xaur
 
 
-def bundle(items):
+def bundle(items, *, xz=False):
     buf = BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    with tarfile.open(fileobj=buf, mode="w" if xz else "w:gz") as tar:
         for path, data in items:
             member = tarfile.TarInfo(path)
             if data is None:
@@ -29,7 +30,7 @@ def bundle(items):
                 data = b""
             member.size = len(data)
             tar.addfile(member, BytesIO(data))
-    return buf.getvalue()
+    return lzma.compress(buf.getvalue(), preset=0) if xz else buf.getvalue()
 
 
 def metadata(data):
@@ -75,6 +76,49 @@ class Policy(unittest.TestCase):
         parts = {"test.c": b"main", "test.h": b"header"}
         sums = [sha256(v).hexdigest() for v in parts.values()]
         self.assertEqual(auto.collect(list(parts), {"sha256": sums}, parts.get, False), (parts, parts))
+
+    def test_offline_xz(self):
+        data = bundle([("bits/src/main.c", b"code"), ("bits/README", b"ignored")], xz=True)
+        inputs = {"bits.tar.xz": data}
+        sums = {"sha256": [sha256(data).hexdigest()]}
+        alias = "bits.tar.xz::https://example.org/release.tar.xz"
+        with patch.object(auto, "urlopen", side_effect=AssertionError("unexpected download")):
+            for source in ("bits.tar.xz", alias):
+                self.assertEqual(auto.collect([source], sums, inputs.__getitem__, False),
+                                 (inputs, {"src/main.c": b"code"}))
+            for name in ("bits.tar.xz", "LICENSE.tar.xz"):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "offline snapshot"):
+                    auto.collect(["https://github.com/a/b/archive/v1.tar.gz",
+                                  name + "::https://github.com/a/b/archive/v2.tar.gz"],
+                                 {}, self.fail, True)
+        with patch.object(auto, "archive", side_effect=AssertionError("unverified input")):
+            with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
+                auto.collect([alias], {"sha256": ["0" * 64]}, inputs.__getitem__, False)
+
+    def test_xz_stream_limits(self):
+        items = [("bits/main.c", b"code")]
+        data = bundle(items, xz=True)
+        with patch.dict(sys.modules, {"lzma": None}):
+            self.assertEqual(list(auto.archive(bundle(items))), [("main.c", b"code")])
+            with self.assertRaisesRegex(ValueError, "Python lzma support"):
+                list(auto.archive(data, xz=True))
+        for bad in (data[:-1], data + b"x", data + data, bundle(items)):
+            with self.subTest(size=len(bad)), self.assertRaises(ValueError):
+                list(auto.archive(bad, xz=True))
+        with patch.object(auto, "XZ_MEMORY", 1024), self.assertRaisesRegex(ValueError, "invalid .tar.xz"):
+            list(auto.archive(data, xz=True))
+        large = lzma.compress(bytes(4 * auto.LIMIT + 1), preset=0)
+        with self.assertRaisesRegex(ValueError, "exceeds 8 MiB"):
+            list(auto.archive(large, xz=True))
+
+    def test_xz_members(self):
+        for items in ([("bits/link", None)], [("bits/../a.c", b"")],
+                      [("bits/a.c", b""), ("other/b.c", b"")],
+                      [("bits/a.c", b""), ("bits/A.c", b"")]):
+            data = bundle(items, xz=True)
+            with self.subTest(items=items), self.assertRaises(ValueError):
+                auto.collect(["bits.tar.xz"], {"sha256": [sha256(data).hexdigest()]},
+                             lambda _: data, False)
 
     def test_online(self):
         data = bundle([("a/main.c", b"ok")])
