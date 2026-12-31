@@ -195,7 +195,7 @@ static int mutate(unsigned op, char *name, char *rest) {
     case COPY:
       rc = path_resolve(shell_cwd, rest, dest);
       return rc ? rc : copy(path, dest);
-    // Keep the card filename outside cwd resolution. Only save may publish.
+    // Keep the card filename outside cwd resolution. This command creates a new file.
     case SAVE: return save(path, rest);
     default: return text(path, rest, op == APPEND);
   }

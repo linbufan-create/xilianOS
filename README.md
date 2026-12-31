@@ -37,7 +37,8 @@ Installed commands last for the current kernel session.
 The [pacman port](docs/pacman.md) runs Arch's pacman 3.5.4 frontend and
 libalpm as a static Linux i386 ELF. Each trusted RAMFS package can contain
 one to eight files under `bin/`, up to 96 KiB combined. On the full kernel,
-use an idle serial port to stage the client and database once per session.
+use an idle serial port to stage the client and database in a fresh
+session, unless you already restored a [development snapshot](docs/xenv.md).
 
 ```powershell
 pwsh -NoProfile -File scripts/stage_pacman.ps1 -Port COM4
@@ -83,6 +84,13 @@ pacman and checks the installed file. The [compiler](docs/aur_compact.md)
 targets integer C. A trusted host prepares the SDK, reads AUR Git and
 fetches upstream HTTPS sources. The network tests use an emulated ESP-AT
 module. Physical Tang Nano 20K and ESP32-C3 validation is still pending.
+
+On a full Tang kernel, [`xenv save 0001`](docs/xenv.md) creates
+`XAUR0001.ENV` on a compatible writable FAT32 card. It preserves TinyCC,
+xaur, pacman, the installed binaries, package records and cached sources.
+On a fresh boot, `xenv load 0001` restores them into RAMFS. A kernel built
+with `-RestoreEnv 0001` tries the same trusted slot before the prompt.
+Saving is explicit. Choose a new number for each snapshot.
 
 The [AUR source adapter](docs/aur.md) cross-builds eleven reviewed programs.
 Run `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo` on the PC.
@@ -365,6 +373,8 @@ Commands take at most 63 printable ASCII characters including the command itself
 | screen info | Identify the [screen console and framebuffer](#screen-console-and-framebuffer) |
 | sdboot | Boot the trusted SD kernel and discard the current RAM session |
 | sd | Verify sector zero and show FAT32 partition, starting LBA and sector count |
+| xenv save 0001 | Save a new [AUR development snapshot](docs/xenv.md) on the full Tang kernel |
+| xenv load 0001 | Restore the named snapshot without overwriting an existing environment |
 | save /ram/note NOTE.TXT | Create a new file on a compatible SD card using a write-enabled FPGA build |
 | mounts | Show fixed mount paths and access modes |
 | mkdir /ram/docs | Create a volatile directory |
@@ -1186,16 +1196,18 @@ save /ram/note XOSTEST.TXT
 cat /sd/XOSTEST.TXT
 ```
 
-- Use an uppercase 8.3 name with letters, digits or underscore. The maximum file
-  size is 192 KiB plus 16 bytes. Use a backed-up, clean, healthy SDHC/SDXC card
+- Use an uppercase 8.3 name with letters, digits or underscore. The `save` command accepts
+  up to 192 KiB plus 16 bytes. Use a backed-up, clean, healthy SDHC/SDXC card
   with an MBR FAT32 partition, two mirrored FATs and root cluster 2 contained
   in one cluster with a free entry. The volume and partition lengths must match.
   Read-only access also works on supported superfloppies. Writes do not.
 - [Publication](kernel/sd_publish.h) uses FatFs create-new and sync on an
-  [in-memory sector overlay](kernel/sd_overlay.h) with 512 slots in the inactive
-  app arena. It checks file contents, existing directory bytes, allocation
-  changes and affected FAT copies before physical writes. A fragmented
-  allocation may exceed the overlay or scan budget and fail before commit.
+  [in-memory sector overlay](kernel/sd_overlay.h) in the inactive app arena.
+  Full Tang builds reserve 4096 sector slots for the larger environment
+  operation. Shell-only builds use 512. The publisher checks file contents,
+  existing directory bytes, allocation changes and affected FAT copies
+  before physical writes. A fragmented allocation may exceed the overlay
+  or scan budget and fail before commit.
 - The commit writes data, secondary FAT, primary FAT, advisory FSInfo hints
   if present, then the directory entry. It checks each sector by readback,
   remounts and compares the whole file. A commit error disables further

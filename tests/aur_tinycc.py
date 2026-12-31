@@ -52,12 +52,13 @@ def unicorn(client):
     boot(IMAGE.read_bytes(), tuple(cases), packets, gs_tls=True, timeout_us=60_000_000)
 
 
-def replay(sequence, kernel=BUILD / "XilianOS.bin"):
+def replay(sequence, kernel=BUILD / "XilianOS.bin", *, sd_trace=None, boot_output=b""):
     # Drive every byte through the unmodified compact CPU, with RAM stalls.
     from compact_uart import ROOT, compile_cpu
     rx = bytearray()
     tx = bytearray(b"XilianOS 0.3-dev\r\nType help for commands.\r\n")
-    setup = None
+    tx.extend(boot_output)
+    setup = len(tx) if boot_output else None
     for cmd, reply in sequence:
         if isinstance(cmd, Path):
             data = cmd.read_bytes()
@@ -78,9 +79,13 @@ def replay(sequence, kernel=BUILD / "XilianOS.bin"):
         work = Path(tmp)
         (work / "rx.bin").write_bytes(rx)
         (work / "tx.bin").write_bytes(tx)
+        extra = []
+        if sd_trace is not None:
+            (work / "sd.bin").write_bytes(sd_trace)
+            extra.append("sd.bin")
         env = compile_cpu(work, ROOT.parent / "x86_cpu_from_scratch", Path("C:/msys64"), True, True)
         subprocess.run([work / "obj/sim.exe", kernel.resolve(), "rx.bin", "tx.bin",
-                        str(setup), "--compiler"], cwd=work, env=env, check=True, timeout=1800)
+                        str(setup), "--compiler", *extra], cwd=work, env=env, check=True, timeout=1800)
 
 
 def qemu_replay(iso, sequence):

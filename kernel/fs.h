@@ -14,6 +14,7 @@ int fs_remove(const char *path, int directory);
 int fs_rename(const char *from, const char *to);
 // Shell only: scratch storage overlaps the inactive application arena.
 int fs_publish(const char *name, const uint8_t *data, unsigned size);
+int fs_publish_env(const char *name, const uint8_t *data, unsigned size);
 int fs_shell(char *line);
 int fs_stat(const char *path, struct xos_stat *st);
 int fs_getdents(unsigned fd, struct xos_dirent *ent);

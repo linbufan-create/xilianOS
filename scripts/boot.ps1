@@ -9,15 +9,19 @@ param(
   [switch]$CheckSD,
   [ValidateSet('Menu','TUI','GUI')][string]$Desktop,
   [switch]$Mirror,
-  [switch]$ShellOnly
+  [switch]$ShellOnly,
+  [ValidatePattern('\A[0-9]{4}\z')][string]$RestoreEnv
 )
 $ErrorActionPreference = 'Stop'
 if ($Mirror -and !$Desktop) { $Desktop = 'Menu' }
 if ($Desktop -and $ShellOnly) { throw 'The shell-only build has no desktop' }
 if ($Desktop -and $Test) { throw 'Choose either -Desktop or -Test' }
 if ($CheckSD -and !$Test) { throw 'Use -CheckSD with -Test' }
+$envOptions = @{}
+if ($PSBoundParameters.ContainsKey('RestoreEnv')) { $envOptions.RestoreEnv = $RestoreEnv }
+if ($RestoreEnv -and $Attach) { throw '-RestoreEnv is a build option and cannot change a running kernel' }
 if (!$Attach) {
-  $image = & "$PSScriptRoot/build.ps1" -Hardware $Hardware -ShellOnly:$ShellOnly
+  $image = & "$PSScriptRoot/build.ps1" -Hardware $Hardware -ShellOnly:$ShellOnly @envOptions
   & pwsh -NoProfile -File "$Hardware/scripts/send_tn20.ps1" -Port $Port -File $image -Mode32
   if ($LASTEXITCODE) { throw 'Upload failed' }
 }
@@ -31,7 +35,8 @@ function Read-XosLine([string]$Label) {
 }
 function Invoke-XosCommand([string]$Line) {
   # Large static executables and SD boot both include sector reads and SDRAM copies.
-  $uart.ReadTimeout = if ($Line -cin @('sdboot','ui launch') -or $Line -cmatch '^(run|linux|pacman) ') { 120000 } else { 15000 }
+  $uart.ReadTimeout = if ($Line -cmatch '^(xenv|xaur) ') { 600000 }
+  elseif ($Line -cin @('sdboot','ui launch') -or $Line -cmatch '^(run|linux|pacman) ') { 120000 } else { 15000 }
   # The XL33 loader enables a 16-byte FIFO. Fit one key command plus
   # its terminator in one burst. Longer lines keep the conservative pacing.
   if ($Line.StartsWith('ui ') -and $Line.Length -lt 16) {
@@ -82,7 +87,20 @@ try {
   $uart.Open()
   Start-Sleep -Milliseconds 200
   $uart.DiscardInBuffer()
-  $null = Invoke-XosCommand ''
+  if ($RestoreEnv) {
+    # The SD read may still be running. A short request fits in the UART FIFO.
+    # Drain any partial boot banner before taking the first command response.
+    $uart.ReadTimeout = 600000
+    $uart.Write("info`r")
+    for ($attempt = 0; $attempt -lt 2; $attempt++) {
+      $reply = $uart.ReadTo(([string][char]30 + 'xos> ')).Trim()
+      if ($reply -clike 'XilianOS 0.3-dev | *') { break }
+      if ($reply) { Write-Host $reply }
+    }
+    if ($attempt -eq 2) { throw 'Expected info after SD restore' }
+  } else {
+    $null = Invoke-XosCommand ''
+  }
   $info = Invoke-XosCommand 'info'
   $legacy = $Attach -and !$Test -and $info -ceq 'XilianOS 0.2 | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM'
   if ($legacy) {
@@ -101,8 +119,17 @@ try {
     if (!$ShellOnly -and (!$Attach -or (Invoke-XosCommand 'xpm') -cne 'Unknown command')) {
       $expectedHelp += "`r`nxpm -Ss [TERM] | -Q [NAME] | -S NAME | -R NAME"
     }
+    if (!$ShellOnly -and (!$Attach -or (Invoke-XosCommand 'xenv') -cne 'Unknown command')) {
+      $expectedHelp += "`r`nxenv save NNNN | xenv load NNNN"
+    }
+    if (!$Attach -or (Invoke-XosCommand 'wifi') -cne 'Unknown command') {
+      $expectedHelp += "`r`nwifi loop|probe|status|ip"
+    }
     Assert-XosReply 'help' $expectedHelp
-    if (!$Attach) {
+    if ($RestoreEnv) {
+      Assert-XosReply 'pacman -Qkk pacman' "pacman: 2 total files, 0 altered files`r`nExit 0"
+    }
+    if (!$Attach -and !$RestoreEnv) {
       Assert-XosReply 'get' ''
       Assert-XosReply 'ls /ram' '(empty)'
       Assert-XosReply 'mkdir /ram/work' 'OK'
@@ -131,7 +158,7 @@ try {
       Assert-XosReply 'run :idt' "IDT OK: INT3 INTO 80 81 FF`r`nExit 0"
     }
     if ($Int80 -or $Idt) {
-      if (!$Attach) {
+      if (!$Attach -and !$RestoreEnv) {
         Assert-XosReply 'linux :memory /ram' "i386 memory OK`r`nExit 0"
         Assert-XosReply 'linux :files /ram' "i386 files OK`r`nExit 0"
         Assert-XosReply 'ls /ram' '(empty)'

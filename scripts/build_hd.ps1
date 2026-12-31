@@ -1,9 +1,12 @@
 # Build the desktop, boot stage, two create-only installers and a read-only probe.
 # This script does not open the serial or JTAG port.
-param([string]$Hardware = 'C:\Tools\x86_cpu_from_scratch')
+param([string]$Hardware = 'C:\Tools\x86_cpu_from_scratch',
+      [ValidatePattern('\A[0-9]{4}\z')][string]$RestoreEnv)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-& "$PSScriptRoot/provision_sd.ps1" -HD -Hardware $Hardware
+$envOptions = @{}
+if ($PSBoundParameters.ContainsKey('RestoreEnv')) { $envOptions.RestoreEnv = $RestoreEnv }
+& "$PSScriptRoot/provision_sd.ps1" -HD -Hardware $Hardware @envOptions
 if ((Get-Item -LiteralPath "$root/build/XOSBOOT.BIN").Length -gt 131072) {
   throw 'XOS1 image exceeds slot C'
 }

@@ -19,7 +19,9 @@ Use the full kernel built from this branch, running on the Tang Nano 20K.
 The [UART ELF transport](uart_elf.md) and INT 80h are required. Close the
 serial terminal before staging. Choose the correct COM port. In PowerShell
 run the first command once per fresh kernel session. Use only the second
-command to reconnect if pacman is already present.
+command to reconnect if pacman is already present. If you have a
+[development snapshot](xenv.md), you can skip staging and restore the
+client and its database together with the SDK.
 
 ```powershell
 pwsh -NoProfile -File scripts/stage_pacman.ps1 -Port COM4

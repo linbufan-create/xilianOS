@@ -10,6 +10,10 @@
 #include "wifi.h"
 #endif
 
+#ifdef XOS_ENV
+#include "xenv.h"
+#endif
+
 static char note[UI_NOTE];
 
 static int equal(const char *a, const char *b) {
@@ -30,11 +34,19 @@ static int dispatch(char *line) {
 #endif
     ui_help();
     pkg_help();
+#ifdef XOS_ENV
+    con_puts("xenv save NNNN | xenv load NNNN\r\n");
+#endif
 #if !defined(XOS_PC) && !defined(XOS_NO_WIFI)
     con_puts(WIFI_USAGE);
   } else if (equal(line, "wifi") || (line[0] == 'w' && line[1] == 'i' &&
              line[2] == 'f' && line[3] == 'i' && line[4] == ' ')) {
     wifi_command(line + (line[4] ? 5 : 4));
+#endif
+#ifdef XOS_ENV
+  } else if (line[0] == 'x' && line[1] == 'e' && line[2] == 'n' && line[3] == 'v' &&
+             (!line[4] || line[4] == ' ')) {
+    xenv_command(line + (line[4] ? 5 : 4));
 #endif
   } else if (equal(line, "info")) {
 #ifdef XOS_PC
@@ -87,7 +99,13 @@ int main(void) {
   int overflow = 0, cr = 0;
   console_init();
   ui_boot(note);
+#ifdef XOS_ENV
+  con_puts("XilianOS 0.3-dev\r\nType help for commands.\r\n");
+  if (XOS_ENV[0]) xenv_command("load " XOS_ENV);
+  con_puts("\036xos> ");
+#else
   con_puts("XilianOS 0.3-dev\r\nType help for commands.\r\n\036xos> ");
+#endif
   for (;;) {
     int c = tn20_getc();
     int skip = cr && c == 10;

@@ -20,10 +20,15 @@ static std::string load(const char *name) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 4 || argc > 6) return 2;
+  if (argc < 4 || argc > 7) return 2;
   const auto kernel = load(argv[1]);
   const auto rx = load(argv[2]);
   const auto tx = load(argv[3]);
+  // Optional two-byte port trace from the independent SDHC model. Match
+  // address, direction and outgoing bytes before supplying each response.
+  const auto sd = argc == 7 ? load(argv[6]) : std::string();
+  if (argc == 7 && (sd.empty() || sd.size() % 2)) return 2;
+  size_t offset = 0;
   if (kernel.empty() || kernel.size() > 0x40000 - 0x2000 || rx.empty() || tx.empty()) return 2;
   std::copy(kernel.begin(), kernel.end(), ram + 0x2000);
   Vxilian32_compact cpu;
@@ -52,8 +57,8 @@ int main(int argc, char **argv) {
   if (argc >= 5 && (!setup || setup >= tx.size())) return 2;
   // The optional compiler test transfers a full SDK and then builds programs.
   // Preserve the original 300M per phase for all existing invocations.
-  if (argc == 6 && std::string(argv[5]) != "--compiler") return 2;
-  const unsigned budget = argc == 6 ? 1800000000u : 300000000u;
+  if (argc >= 6 && std::string(argv[5]) != "--compiler") return 2;
+  const unsigned budget = argc >= 6 ? 1800000000u : 300000000u;
   unsigned deadline = budget;
   for (cycle = 0; cycle < deadline; ++cycle) {
     cpu.clk_i = 0;
@@ -62,6 +67,7 @@ int main(int argc, char **argv) {
     if (cpu.fault_o) return fail("CPU fault");
     if (cpu.halted_o) {
       if (sent != rx.size() || received != tx.size()) return fail("Premature HLT");
+      if (offset != sd.size()) return fail("Incomplete SD replay");
       cpu.final();
       std::cout << "Compact RTL completed in " << cycle << " clocks\n";
       return 0;
@@ -75,7 +81,14 @@ int main(int argc, char **argv) {
       if (cpu.mem_we_o) ram[cpu.mem_addr_o] = cpu.mem_wdata_o;
     }
     if (cpu.io_cs_o) {
-      if (cpu.io_we_o) {
+      if (!sd.empty() && cpu.io_port_o >= 0x90 && cpu.io_port_o <= 0x97) {
+        const unsigned op = cpu.io_port_o - 0x90 + (cpu.io_we_o ? 8 : 0);
+        if (offset == sd.size() || (unsigned char)sd[offset++] != op) return fail("SD port mismatch");
+        unsigned char data = sd[offset++];
+        if (cpu.io_we_o) {
+          if (cpu.io_data_o != data) return fail("SD command mismatch");
+        } else cpu.io_data_i = data;
+      } else if (cpu.io_we_o) {
         if (cpu.io_port_o != 0x3f8) return fail("Unexpected OUT");
         if (received == tx.size() || cpu.io_data_o != (unsigned char)tx[received])
           return fail("UART mismatch");

@@ -1,6 +1,8 @@
-param([switch]$Pack, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [switch]$ShellOnly, [switch]$FitProm)
+param([switch]$Pack, [string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [switch]$ShellOnly, [switch]$FitProm,
+      [ValidatePattern('\A[0-9]{4}\z')][string]$RestoreEnv)
 $ErrorActionPreference = 'Stop'
 if ($FitProm -and !$ShellOnly) { throw 'Use -FitProm only with -ShellOnly' }
+if ($ShellOnly -and $RestoreEnv) { throw '-RestoreEnv needs the full Tang kernel' }
 $root = Split-Path -Parent $PSScriptRoot
 & "$PSScriptRoot/fatfs.ps1"
 & "$root/scripts/handoff.ps1"
@@ -18,19 +20,28 @@ $app = if ($FitProm) { "$root/kernel/app_prom.c" } else { "$root/kernel/app.c" }
 $ramFs = if ($FitProm) { "$root/kernel/ramfs_prom.c" } else { "$root/kernel/ramfs.c" }
 $memory = if ($FitProm) { "$root/kernel/linux_memory_prom.c" } else { "$root/kernel/linux_memory.c" }
 $linuxFs = if ($FitProm) { "$root/kernel/linux_fs_prom.c" } else { "$root/kernel/linux_fs.c" }
+$fs = "$root/kernel/fs.c"
 $main = if ($FitProm) { "$root/kernel/main_prom.c" } else { "$root/kernel/main.c" }
+if (!$ShellOnly) {
+  # Opt in to a single trusted read-only boot snapshot. Default to manual loading.
+  $main = "$root/build/main_env.c"
+  @("#define XOS_ENV `"$RestoreEnv`"", '#include "../kernel/main.c"') |
+    Set-Content -LiteralPath $main -Encoding ascii
+  $ramFs = "$root/kernel/ramfs_env.c"
+  $fs = "$root/kernel/fs_env.c"
+}
 $sources = @($main, $app, "$root/kernel/idt.c", $dispatcher, $elfLoader,
              "$root/kernel/linux_stack.c", $linuxFs, $memory,
              "$root/kernel/compact_tls.c",
              "$root/kernel/devfs.c", "$root/kernel/video.c", "$root/kernel/console.c", "$root/kernel/screen.c",
-             "$root/kernel/path.c", "$root/kernel/vfs.c", $ramFs, "$root/kernel/fs_shell.c", "$root/kernel/fs.c",
+             "$root/kernel/path.c", "$root/kernel/vfs.c", $ramFs, "$root/kernel/fs_shell.c", $fs,
              "$root/build/fatfs/module.c", "$root/build/fatfs/ffunicode.c")
 if (!$FitProm) { $sources += @("$root/kernel/wifi.c", "$root/kernel/linux_poll.c", "$root/kernel/linux_filemap.c") }
 if ($ShellOnly) {
   $sources += @("$root/kernel/ui/none.c", "$root/kernel/pkg_none.c")
 } else {
   & "$root/scripts/packages.ps1"
-  $sources += @("$root/kernel/pkg.c", "$root/kernel/elf_uart.c")
+  $sources += @("$root/kernel/xenv.c", "$root/kernel/pkg.c", "$root/kernel/elf_uart.c")
   $sources += @("$root/kernel/ui/model.c", "$root/kernel/ui/tui.c", "$root/kernel/ui/gui.c", "$root/kernel/ui/wide.c", "$root/kernel/ui/pixels.c", "$root/kernel/ui/sky.c")
 }
 $sdkOptions = @{}

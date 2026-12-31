@@ -1,14 +1,17 @@
 # Build only. No access to a board, Flash or SD card.
-param([string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [string]$RecoveryImage)
+param([string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [string]$RecoveryImage,
+      [ValidatePattern('\A[0-9]{4}\z')][string]$RestoreEnv)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$envOptions = @{}
+if ($PSBoundParameters.ContainsKey('RestoreEnv')) { $envOptions.RestoreEnv = $RestoreEnv }
 if ($RecoveryImage) {
   $RecoveryImage = (Resolve-Path -LiteralPath $RecoveryImage).Path
   if ((Split-Path -Parent $RecoveryImage) -eq (Join-Path $root 'build')) {
     throw 'Keep the recovery copy outside the build output path'
   }
 }
-& "$PSScriptRoot/build.ps1" -Hardware $Hardware -Pack
+& "$PSScriptRoot/build.ps1" -Hardware $Hardware -Pack @envOptions
 if ($RecoveryImage) {
   & python "$PSScriptRoot/pack_pair.py" $RecoveryImage
   if ($LASTEXITCODE) { throw 'Pair validation failed' }

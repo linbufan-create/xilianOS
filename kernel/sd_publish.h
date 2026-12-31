@@ -6,6 +6,9 @@ int fs_publish(const char *name, const uint8_t *data, unsigned size) {
   (void)name; (void)data; (void)size;
   return -30;
 }
+int fs_publish_env(const char *name, const uint8_t *data, unsigned size) {
+  return fs_publish(name, data, size);
+}
 #else
 #ifndef XOS_HOST_SD
 #include "sd_write.h"
@@ -120,7 +123,12 @@ static int matches(const char *name, const uint8_t *data, unsigned size) {
   FIL f;
   uint8_t buf[512];
   UINT n;
+#ifdef XOS_ENV_STORAGE
+  // A snapshot can need 1296 sectors and just as many FAT lookups.
+  budget = 4096;
+#else
   budget = 2048;
+#endif
   if (f_open(&f, name, FA_READ) != FR_OK) return 0;
   int ok = f_size(&f) == size;
   for (unsigned pos = 0; ok && pos < size; pos += n) {
@@ -131,14 +139,22 @@ static int matches(const char *name, const uint8_t *data, unsigned size) {
 }
 
 static int uncertain;
+#ifdef XOS_ENV_STORAGE
+static int publish(const char *name, const uint8_t *data, unsigned size, unsigned limit) {
+#else
 int fs_publish(const char *name, const uint8_t *data, unsigned size) {
+  const unsigned limit = 0x30010u;
+#endif
   if (uncertain) return -84;
-  if (!short_name(name) || !size || size > 0x30010u) return -22;
+  if (!short_name(name) || !size || size > limit) return -22;
   if (open_count) return -16;
   if (!mount_card(-1) || !geometry()) return -30;
   FIL f;
   UINT n = 0;
   changed = failed = 0;
+#ifdef XOS_ENV_STORAGE
+  memset(buckets, 0, BUCKETS * sizeof *buckets);
+#endif
   staging = 1;
   budget = 4096;
   FRESULT r = f_open(&f, name, FA_CREATE_NEW | FA_WRITE);
@@ -158,4 +174,21 @@ int fs_publish(const char *name, const uint8_t *data, unsigned size) {
   }
   return 0;
 }
+
+#ifdef XOS_ENV_STORAGE
+int fs_publish(const char *name, const uint8_t *data, unsigned size) {
+  return publish(name, data, size, 0x30010u);
+}
+
+// Only the environment snapshot writer may use the larger transfer limit.
+int fs_publish_env(const char *name, const uint8_t *data, unsigned size) {
+  static const char pattern[] = "XAUR0000.ENV";
+  for (unsigned i = 0; i < sizeof pattern; ++i) {
+    if (i >= 4 && i < 8) {
+      if (name[i] < '0' || name[i] > '9') return -22;
+    } else if (name[i] != pattern[i]) return -22;
+  }
+  return publish(name, data, size, XENV_LIMIT);
+}
+#endif
 #endif

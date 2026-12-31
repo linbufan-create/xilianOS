@@ -28,7 +28,7 @@ pwsh -NoProfile -File scripts/run_elf.ps1 -Port COM4 -File build/CC.ELF -Argumen
 
 [离线包管理器 XPM](docs/packages.md) 将独立的 i386 程序安装到内存盘。输入 `xpm -Ss` 搜索内置软件包，`xpm -S uname` 安装，再输入 `uname -a` 查看系统信息。重启后需要重新安装。XPM 使用独立的内置目录。
 
-[上游 pacman 移植](docs/pacman.md)将 Arch 的 pacman 3.5.4 前端和 libalpm 本地事务、数据库代码编译为同一个 Linux i386 ELF。完整版内核启动后，在空闲串口上运行以下命令，向 RAMFS 写入程序、配置和自身的软件包记录。
+[上游 pacman 移植](docs/pacman.md)将 Arch 的 pacman 3.5.4 前端和 libalpm 本地事务、数据库代码编译为同一个 Linux i386 ELF。完整版内核启动后，若未恢复开发环境快照，可在空闲串口上运行以下命令，向 RAMFS 写入程序、配置和自身的软件包记录。
 
 ```powershell
 pwsh -NoProfile -File scripts/stage_pacman.ps1 -Port COM4
@@ -46,6 +46,8 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 对于可信的小型 C 程序，在电脑上运行 `python -B scripts/xaur.py --auto rot13`。[自动构建器](docs/aur.md#automatic-c-packages) 可读取部分 Make、CMake、Autoconf 和 Automake 声明，递归解析静态源码依赖，并用 `xos-cc` 交叉编译。它不会执行上游 shell 配方。[批量测试](docs/aur_batch.md) 分别记录构建、安装和执行结果。XilianOS 内的 [xmakepkg](docs/aur_guest.md) 已能从元数据和预编译的 ELF 生成 pacman 安装包。接口范围见[构建系统与时间支持](docs/aur_config.md)和[文件与内存接口](docs/aur_posix.md)。
 
 在 XilianOS 里执行 [`xaur -S rot13`](docs/aur_sync.md)，客户端会读取 RAMFS 缓存，或从[局域网镜像](docs/aur_network.md)下载并校验源码。系统会解析依赖，用[原生 TinyCC SDK](docs/aur_sdk.md)编译并静态链接 i386 程序，再打包、调用 pacman 安装并核验文件。[编译器](docs/aur_compact.md)面向整数 C 程序。电脑负责准备 SDK、访问 AUR Git 和获取上游 HTTPS 源码。网络测试使用模拟的 ESP-AT 模块，实体 Tang Nano 20K 和 ESP32-C3 仍待验证。
+
+在 Tang 完整版内核中，[`xenv save 0001`](docs/xenv.md) 可以把 TinyCC、xaur、pacman、已安装的程序、包数据库和源码缓存保存到 FAT32 卡上的新文件 `XAUR0001.ENV`。重启后用 `xenv load 0001` 恢复，也可在构建时指定 `-RestoreEnv 0001`，让内核在显示提示符前尝试读取可信快照。每次保存需要使用新编号，系统不会自动写卡。
 
 目前有十一个经过审查的 [AUR 源码移植](docs/aur.md)。在电脑上运行 `python -B scripts/xaur.py -S csvquote-git ddate grepcidr hello hexd minised urlencode xdump --repo`，会核对 AUR 配方版本和上游源码，再用本地配方交叉编译。按[传输说明](docs/aur.md#install-by-name)把 `pm_aur.elf` 中的软件包放进板端 RAMFS，就可以按名称安装。考虑到命令行最多接受八个词，把八个程序分成两批。
 
@@ -191,6 +193,8 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach
 | screen info | 查看[屏幕控制台与帧缓冲](#屏幕控制台与帧缓冲) |
 | sdboot | 从受信任的 SD 内核启动，替换当前 RAM 会话 |
 | sd | 验证扇区零并显示 FAT32 分区、起始 LBA 和扇区数 |
+| xenv save 0001 | 在完整 Tang 内核中保存新的 [AUR 开发环境快照](docs/xenv.md) |
+| xenv load 0001 | 从 SD 卡恢复快照，保留已有文件 |
 | save /ram/note NOTE.TXT | 使用支持写入的 FPGA 构建在兼容 SD 卡上创建新文件 |
 | mounts | 显示固定挂载路径和访问模式 |
 | mkdir /ram/docs | 创建易失性目录 |
@@ -655,8 +659,8 @@ save /ram/note XOSTEST.TXT
 cat /sd/XOSTEST.TXT
 ```
 
-- 使用大写的 8.3 名称，包含字母、数字或下划线。文件大小最大为 192 KiB 加 16 字节。使用已备份、干净、健康的 SDHC/SDXC 卡，具有 MBR FAT32 分区、两个镜像 FAT，根簇 2 包含在一个具有空闲条目的簇中。卷和分区长度必须匹配。只读访问也适用于支持的超软盘。写入不适用。
-- [发布](kernel/sd_publish.h)在[内存扇区覆盖](kernel/sd_overlay.h)上使用 FatFs 创建新和同步，该覆盖在无效应用区中有 512 个槽。它在物理写入之前检查文件内容、现有目录字节、分配更改和受影响的 FAT 副本。碎片分配可能超出覆盖或扫描预算，并在提交前失败。
+- 使用大写的 8.3 名称，包含字母、数字或下划线。普通 `save` 命令最多写入 192 KiB 加 16 字节。使用已备份、干净、健康的 SDHC/SDXC 卡，具有 MBR FAT32 分区、两个镜像 FAT，根簇 2 包含在一个具有空闲条目的簇中。卷和分区长度必须匹配。只读访问也适用于支持的超软盘。写入不适用。
+- [发布](kernel/sd_publish.h)在[内存扇区覆盖](kernel/sd_overlay.h)上使用 FatFs 创建新和同步，完整 Tang 内核借用空闲应用内存暂存最多 4096 个扇区，精简 Shell 版保留 512 个槽。它在物理写入之前检查文件内容、现有目录字节、分配更改和受影响的 FAT 副本。碎片分配可能超出覆盖或扫描预算，并在提交前失败。
 - 提交写入数据、辅助 FAT、主 FAT、如果存在的咨询 FSInfo 提示，然后是目录条目。它通过回读检查每个扇区，重新挂载并比较整个文件。提交错误会禁用会话的进一步发布。重试前离线检查卡。FAT32 不会记录这些更改的日志。移除或电源丢失可能会泄漏簇、拆分 FAT 副本或损坏目录。永远不要中断活动写入。受信任的本机程序在此 CPU 上保留直接端口访问。
 
 ## 板检查

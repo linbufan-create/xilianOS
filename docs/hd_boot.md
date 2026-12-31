@@ -7,6 +7,10 @@ The desktop runs in SDRAM. The [GUI](desktop.md#wide-desktop) uses a
 separate indexed display plane. The keyboard and optional pointer input
 come from the PC over USB serial.
 
+The optional [AUR environment](xenv.md) loads **after** the selected kernel
+starts. `scripts/build_hd.ps1 -RestoreEnv 0001` prepares the HD kernel for
+that slot. The ROM, boot source order and recovery keys stay unchanged.
+
 ## Power-on behavior
 
 | Storage | Contents | Selection |

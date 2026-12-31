@@ -4,7 +4,7 @@
 Run python tests/boot_i386.py [path/to/XilianOS.bin] with Unicorn 2.1.4.
 The host supplies flat segments, serial bytes and same-level interrupt entry.
 The guest runs LIDT, the installed handlers, syscall code and IRETD. This
-checks software only. There is no FPGA timing, compact ISA, video or SD model.
+checks guest software only. Optional device models have no FPGA timing.
 """
 from collections import deque
 from hashlib import sha256
@@ -168,7 +168,8 @@ def enter_gate(cpu, vector, vectors):
     vectors[-1].add(vector)
 
 
-def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None, gs_tls=False, timeout_us=10_000_000):
+def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None,
+         gs_tls=False, timeout_us=10_000_000, sd=None, boot_output=b""):
     cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
     cpu.mem_map(0, RAM_END)
     cpu.mem_write(ENTRY, image)
@@ -197,7 +198,9 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None, gs
             return value
         if video is not None and 0x3d0 <= port <= 0x3df and size == 1:
             return video.read(port)
-        # COM1, INT 80h and LIDT present. GS is opt-in. No SD or default video.
+        if sd is not None and 0x90 <= port <= 0x97 and size == 1:
+            return sd.read(port)
+        # COM1, INT 80h and LIDT present. GS, SD and video are opt-in.
         return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0xb0: 0x67 if gs_tls else 255, 0x3d0: 255, 0x90: 255}[port]
 
     def write_port(cpu, port, size, value, _):
@@ -206,6 +209,9 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None, gs
             return
         if video is not None and 0x3d0 <= port <= 0x3df and size == 1:
             video.write(port, value)
+            return
+        if sd is not None and 0x90 <= port <= 0x97 and size == 1:
+            sd.write(port, value)
             return
         if gs_tls and size == 1 and 0xb1 <= port <= 0xb4:
             # Mirror compact_tls.c's three address bytes and GS slot 6.
@@ -242,7 +248,7 @@ def boot(image, cases, packets=None, *, video=None, syscalls=None, com2=None, gs
     if rx or cpu.query(uc.UC_QUERY_TIMEOUT) or cpu.mem_read(pc - 1, 1) != b"\xf4":
         raise AssertionError(f"Kernel did not finish at HLT, EIP={pc:#x}, UART tail={tx[-120:]!r}")
     banner, *replies = tx.split(PROMPT)
-    if banner != b"XilianOS 0.3-dev\r\nType help for commands.\r\n":
+    if banner != b"XilianOS 0.3-dev\r\nType help for commands.\r\n" + boot_output:
         raise AssertionError(f"Unexpected boot banner {banner!r}")
     if len(replies) != len(cases) or len(vectors) != len(cases):
         raise AssertionError(f"Expected {len(cases)} commands, saw {len(vectors)} and {len(replies)} replies")

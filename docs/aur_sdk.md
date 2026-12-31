@@ -4,7 +4,9 @@ The [TinyCC bootstrap](aur_tinycc.md) makes a two-file SDK for the full
 XilianOS Linux i386 environment. The [stager](../ports/aur/tinycc/stage.c)
 creates `/ram/xtcc` with mode 0755 and `/ram/xlib.o`. It checks file contents
 and compiler permissions, refuses existing paths and rolls back files created
-by a failed invocation. Use a fresh RAMFS workspace. Both files are volatile.
+by a failed invocation. Use a fresh RAMFS workspace. The full Tang
+kernel can [save and restore the SDK](xenv.md) with the rest of the
+development environment.
 
 ## How it fits
 

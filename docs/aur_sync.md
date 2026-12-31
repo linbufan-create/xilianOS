@@ -13,7 +13,12 @@ kernel privileges. The mirror is for public data on a trusted LAN. A
 digest establishes that the response matches the selected snapshot.
 It cannot establish that the source is trustworthy.
 
-## Bootstrap once per RAMFS session
+## Bootstrap or restore
+
+On the full Tang kernel a [saved environment](xenv.md) restores the toolchain,
+cache, pacman and its package database together. Use `xenv load 0001` on
+a fresh session for slot 0001. Skip staging when loading a snapshot.
+Use the following bootstrap for initial setup or to start over.
 
 Build the full kernel from this checkout using the [project instructions](../README.md).
 It needs the Linux i386 ABI with fork, execve, wait and static GS TLS. See the
@@ -95,7 +100,8 @@ pacman -R --noconfirm rot13
 The shell resolves `xaur` to the staged `/ram/xaur`. The equivalent
 explicit invocation is `linux /ram/xaur -S rot13`. A missing compiler or
 pacman stops the command before network access. The source cache,
-installed files and pacman database are volatile.
+installed files and pacman database live in RAMFS. Use an explicit
+`xenv save NNNN` to keep a point-in-time copy.
 
 ## Build and failure behavior
 
