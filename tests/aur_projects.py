@@ -293,6 +293,34 @@ class Projects(unittest.TestCase):
             with self.assertRaises(ValueError):
                 xaur.automatic("depcheck", root / "depcheck", fetch_deps=True)
 
+    def test_sync_unit_budget(self):
+        # Import the AUR mirror explicitly, not the desktop scripts/mirror.py.
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(xaur, "inspect", side_effect=AssertionError("network")):
+            root = Path(tmp)
+            tree(root)
+            snapshot(root / "headers", "headers", {"api.h": "int api(void);\n"})
+            for name, count in (("limit", 12), ("over", 13)):
+                files = {f"u{i}.c": f"int u{i};\n" for i in range(count)}
+                snapshot(root / name, name, files, ["libcalc", "libseed", "headers"])
+            # libcalc also needs libseed. Only calc.c is selected from libcalc.
+            # The two executables share source pins but link independently.
+            pins = root / "pins"
+            pins.mkdir()
+            args = ("192.168.1.8", 8080, root)
+            with self.assertRaisesRegex(ValueError, "over: 15 C units.*14"):
+                mirror.prepare_tree(pins, ["depcheck", "over"], *args)
+            self.assertEqual(list(pins.iterdir()), [])
+            dirs = mirror.prepare_tree(pins, ["depcheck", "limit"], *args)
+            self.assertEqual([d.name for d in dirs], ["depcheck", "libcalc", "libseed", "limit", "headers"])
+            records = {d.name: mirror.checked_pin(d) for d in dirs}
+            self.assertEqual(records["libcalc"]["units"], ["calc.c"])
+            self.assertIn("ignore.c", records["libcalc"]["members"])
+            self.assertEqual(records["headers"]["units"], [])
+            self.assertEqual(len(records["limit"]["units"]), 12)
+
     def test_fetch_opt_in(self):
         with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp:
             root = Path(tmp)

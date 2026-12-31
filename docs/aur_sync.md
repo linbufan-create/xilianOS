@@ -60,9 +60,15 @@ source files. The host parses supported declarative build inputs,
 including selected Make, Automake, Autoconf and CMake targets.
 It never runs upstream PKGBUILD, configure scripts or shell recipes.
 
+Before writing source pins, `--sync` checks each requested executable
+and its dependencies against the guest linker's 14 C unit limit.
+Shared dependencies count once per executable. Header-only packages
+and unused C files take no link slots. Separate executables have
+independent limits. This check does not predict RAMFS or memory usage.
+
 Review each `pins/BASE/manifest.json`, its upstream sources, licenses and
-the selected inputs. The courier contains an endpoint and digest table.
-Only the HTTP server needs the payload files. Serve the generated
+the selected C files listed in `units`. The courier contains an endpoint
+and digest table. Only the HTTP server needs the payload files. Serve the generated
 `public` directory in another terminal and stop the server after use.
 
 ```powershell

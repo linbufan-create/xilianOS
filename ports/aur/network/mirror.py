@@ -16,6 +16,8 @@ from urllib.request import urlopen
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 BUILD = ROOT / "build"
+# client/sync.c reserves two of the 16 link arguments for xtcc and its output.
+MAX_SYNC_UNITS = 14
 sys.path[:0] = [str(ROOT / "scripts"), str(HERE.parent / "client")]
 from aur_source import project_archive
 import aur_auto
@@ -91,6 +93,7 @@ def fetch(base, snapshot=None, *, library=None):
                         members=members)
         if target is not None:
             manifest["links"] = target.links
+            manifest["units"] = target.units
         if port:
             manifest["reviewed_sha256"] = port.digests[port.archive]
         return manifest, body
@@ -183,7 +186,7 @@ def write_snapshot(result, server, manifest, body):
 def prepare_tree(work, roots, host, port, repo=None):
     """Build only source pins. Guest resolution starts afresh on each -S."""
     server = endpoint(host, port)
-    dirs = {}
+    pending = {}
     projects = {}
 
     def load(base, library):
@@ -191,7 +194,7 @@ def prepare_tree(work, roots, host, port, repo=None):
             if projects[base][0] != library:
                 raise ValueError("conflicting executable and library roots: " + base)
             return projects[base][1]
-        if len(dirs) >= 12:
+        if len(pending) >= 12:
             raise ValueError("expected at most 12 xaur mirrors")
         source = None
         if repo is not None:
@@ -202,18 +205,27 @@ def prepare_tree(work, roots, host, port, repo=None):
         fields = xaur.metadata(base, body[:manifest["metadata_bytes"]])
         deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
         project = SimpleNamespace(version=manifest["version"], dependencies=deps,
-                                  target=SimpleNamespace(links=manifest["links"]))
-        result = work / base
-        result.mkdir()
-        write_snapshot(result, server, manifest, body)
+                                  target=SimpleNamespace(links=manifest["links"], units=manifest["units"]))
         projects[base] = (library, project)
-        dirs[base] = result
+        pending[base] = (manifest, body)
         return project
 
     for root in roots:
         aur_auto.validate_name(root)
-        aur_auto.resolve(root, load)
-    return list(dirs.values())
+        # One link per root. A shared library contributes its sources only once.
+        graph = aur_auto.resolve(root, load)
+        count = sum(len(pkg.target.units) for pkg in graph.values())
+        if count > MAX_SYNC_UNITS:
+            raise ValueError(f"{root}: {count} C units exceed the xaur limit of {MAX_SYNC_UNITS}")
+
+    # Validate every graph before writing any pins. Preserve first-visit order.
+    dirs = []
+    for base, (manifest, body) in pending.items():
+        result = work / base
+        result.mkdir()
+        write_snapshot(result, server, manifest, body)
+        dirs.append(result)
+    return dirs
 
 
 def prepare(base, host, port, snapshot=None):
