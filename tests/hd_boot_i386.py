@@ -132,9 +132,13 @@ def exercise(stage, slot, image, source, trace=None):
         slot[-1] ^= 1
         if slot[:4] == b"XLC1":
             pack_into("<I", slot, 12, crc32(slot[16:]))
-    streams = (b"", b"\x0b\x40\x17", pair, slot.ljust(SLOT, b"\xff"))
+    # Only the capacity byte differs. Keep C valid and send no override key.
+    wrong_capacity = source == "wrong-capacity"
+    jedec = b"\x0b\x40\x16" if wrong_capacity else b"\x0b\x40\x17"
+    streams = (b"", jedec, pair, slot.ljust(SLOT, b"\xff"))
     stream = deque()
     commands = []
+    id_reads = []
     polls, pair_reads = [], []
     last_status, c_reads = bytearray(), []
     dual = source in ("sd-retry", "sd-both-bad")
@@ -198,6 +202,9 @@ def exercise(stage, slot, image, source, trace=None):
             if trace is not None:
                 trace.extend((8, value))
             assert not stream or value == 0
+            if commands == [1] and not value:
+                # Measure consumption before the stop command discards the tail.
+                id_reads.append(len(jedec) - len(stream))
             if forced and commands == [1, 2] and not value:
                 pair_reads.append(len(pair) - len(stream))
             if busy and commands == [1, 2, 3] and not value:
@@ -213,6 +220,8 @@ def exercise(stage, slot, image, source, trace=None):
                     assert cpu.mem_read(HANDOFF, SLOT) == pair[:SLOT]
                 stream.extend(streams[value])
         elif 0x90 <= port <= 0x95:
+            if wrong_capacity:
+                assert commands == [1] and id_reads == [3]
             card.write(port, value)
         elif 0x3d0 <= port <= 0x3df:
             video.write(port, value)
@@ -235,9 +244,12 @@ def exercise(stage, slot, image, source, trace=None):
     cpu.emu_start(ENTRY, HANDOFF, timeout=60_000_000)
     assert not rx and not stream and not card.writes
     expected_commands = {"C": [1, 2, 3], "S": [1, 2], "U": [1, 2], "A": [1, 2], "B": [1, 2],
-                         "fallback": [1, 2, 3, 2]}
+                         "fallback": [1, 2, 3, 2], "wrong-capacity": [1]}
+    assert id_reads == [3], (source, id_reads)
     assert commands == expected_commands[key], (source, commands)
-    assert bool(card.reads) == (key == "S" or source == "fallback")
+    assert bool(card.reads) == (key == "S" or source == "fallback" or wrong_capacity)
+    if wrong_capacity:
+        assert [lba for lba in card.reads if lba > ROOT] == card._locate("XOSHD.BIN")[1]
     if busy:
         # nor_byte has 1024 polls per byte. The final poll can still succeed.
         if source == "wait-C":
@@ -362,8 +374,9 @@ def main():
     check_guests(args.build, image, slot)
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
-    for source in ("S", "legacy", "sd-retry", "sd-both-bad", "fallback", "fallback-B", "fallback-A",
-                   "wait-C", "timeout-B", "force-A", "force-B", "bad-A", "bad-B", "U"):
+    for source in ("S", "legacy", "sd-retry", "sd-both-bad", "wrong-capacity", "fallback",
+                   "fallback-B", "fallback-A", "wait-C", "timeout-B", "force-A", "force-B",
+                   "bad-A", "bad-B", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:

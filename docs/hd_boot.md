@@ -150,6 +150,12 @@ C. After 1024 busy responses, the stage must close the reader without
 consuming the byte and boot B. Both cases use the same slot contents
 and check the read length before any erased padding.
 
+With a valid C and no key pressed, the model changes just the JEDEC
+capacity byte from 0x17 to 0x16. The guest must consume all three ID
+bytes, stop the reader and skip all NOR slots. The test checks the
+complete XOSHD.BIN sector chain, the kernel bytes at entry and the
+responses to `info` and `halt` after automatic SD fallback.
+
 For forced A and B boots, the model supplies the key on the last of
 256 UART polls during the first A read. It checks the exact read length
 and verifies the selected payload at entry. A separate run corrupts
