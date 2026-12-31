@@ -42,8 +42,8 @@ def tree(root):
         "duplicate.c": "#error wrong executable\n",
     }, ["libcalc>=2.9", "libseed=2.10-1"], ["cmake"])
     snapshot(root / "libcalc", "libcalc", {
-        "Makefile": "OBJ = calc.o\nCPPFLAGS += -DINTERNAL=4\nlibcalc.a: $(OBJ)\n\tfalse\n"
-                    "calc.o: calc.c calc.h\n",
+        "Makefile": "OBJ = calc.o\nCPPFLAGS += -I . -D INTERNAL=4\nLDLIBS = -l seed\n"
+                    "libcalc.a: $(OBJ)\n\tfalse\ncalc.o: calc.c calc.h\n",
         "calc.c": '#include <seed.h>\n#ifdef EXTRA\n#error leak\n#endif\n'
                   'int calc(void){return INTERNAL*seed();}\n',
         "calc.h": "int calc(void);\n", "ignore.c": "#error unrelated\n",
@@ -64,6 +64,30 @@ class Projects(unittest.TestCase):
         self.assertEqual(target.units, ["path/foo.c", "src/bar.c"])
         self.assertEqual(target.defines, ["VALUE=3"])
         self.assertEqual(target.includes, ["src"])
+
+    def test_make_split_flags(self):
+        files = {"app.c": b"", "inc/api.h": b""}
+        common = b"DIR=inc\napp: app.o\n\tfalse\n"
+        joined = common + b"CPPFLAGS=-Iinc -DVALUE=-2 -DDEBUG\nLDLIBS=-lcalc -lc\n"
+        split = (common + b"CPPFLAGS=-I $(DIR) -D VALUE=-2\nCPPFLAGS+=-DDEBUG\n"
+                 b"CFLAGS=-Wall -O2\nLDLIBS=-l calc -lc\n")
+        target = targets.select({**files, "Makefile": split}, "app")
+        self.assertEqual(target, targets.select({**files, "Makefile": joined}, "app"))
+        self.assertEqual(target.includes, ["inc"])
+        self.assertEqual(target.defines, ["VALUE=-2", "DEBUG"])
+        self.assertEqual(target.links, ["calc", "c"])
+        am = (b"bin_PROGRAMS=app\napp_SOURCES=app.c\nAM_CPPFLAGS=-I inc\n"
+              b"app_CFLAGS=-D VALUE=-2 -D DEBUG\napp_LDADD=-l calc -l c\n")
+        self.assertEqual(targets.select({**files, "Makefile.am": am}, "app"),
+                         targets.Target("automake", ["app.c"], ["inc"], ["VALUE=-2", "DEBUG"], ["calc", "c"]))
+
+    def test_make_flag_operands(self):
+        for flags in (b"CPPFLAGS=-I\nCFLAGS=inc", b"CPPFLAGS=-I -Wall", b"CFLAGS=-D",
+                      b"LDLIBS=-l", b"LDLIBS=-l -lc", b"CPPFLAGS=-I ../inc",
+                      b"CPPFLAGS=-D XOS_RESERVED", b"CFLAGS=-D NAME=1;false",
+                      b"LDLIBS=-l ../calc", b"CPPFLAGS=-I $(shell false)"):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                targets.select({"Makefile": b"app: app.c\n" + flags, "app.c": b""}, "app")
 
     def test_cmake(self):
         files = {"CMakeLists.txt": b'project(app C)\nadd_executable(app "src/a.c"\n b.c)\n'

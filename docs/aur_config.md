@@ -7,6 +7,12 @@ still contains the package's C code and should only be run if trusted.
 
 ## Accepted declarations
 
+- Make and Automake flag variables accept both joined and separate
+  operands, such as `-Iinc` or `-I inc`, `-DLEVEL=2` or `-D LEVEL=2`,
+  and `-lcalc` or `-l calc`. An option and its operand must occur in the
+  same expanded variable. Include paths remain relative to the project.
+  Library names must match a declared dependency (with or without its
+  `lib` prefix) or the built-in C runtime (`-lc`).
 - One top-level build input selects the target. `Makefile.in` requires
   `configure.in` or `configure.ac`. `Makefile.am` may also use one of these.
   The parser recognizes literal package/version and legacy source-file

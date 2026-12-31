@@ -76,7 +76,19 @@ def make_target(text, name, library, automake, files):
     def words(key):
         return expand(variables.get(key, ""), variables).split()
 
-    flags = words("CPPFLAGS") + words("CFLAGS") + words("LDLIBS") + words("LDFLAGS")
+    def flag_words(key):
+        # Resolve operands within this variable only. A trailing -I must
+        # never consume the next variable's first token or another option.
+        args = iter(words(key))
+        for flag in args:
+            if flag in ("-I", "-D", "-l"):
+                value = next(args, "")
+                if not value or value.startswith("-"):
+                    raise ValueError(f"missing operand for {flag} in {key}")
+                flag += value
+            yield flag
+
+    flags = [flag for key in ("CPPFLAGS", "CFLAGS", "LDLIBS", "LDFLAGS") for flag in flag_words(key)]
     if automake:
         targets = words("lib_LIBRARIES" if library else "bin_PROGRAMS")
         if len(targets) != 1:
@@ -85,7 +97,7 @@ def make_target(text, name, library, automake, files):
         sources = words(prefix + "_SOURCES")
         for var in ("AM_CPPFLAGS", "AM_CFLAGS", prefix + "_CPPFLAGS", prefix + "_CFLAGS",
                     prefix + "_LDADD", prefix + "_LDFLAGS"):
-            flags += words(var)
+            flags.extend(flag_words(var))
     else:
         options = [name] if not library else [name + ".a", "lib" + name + ".a"]
         possible = [t for t in options if t in rules]
@@ -114,7 +126,10 @@ def make_target(text, name, library, automake, files):
         elif flag.startswith("-I"):
             inc.append(flag[2:])
         elif flag.startswith("-l"):
-            libs.append(flag[2:])
+            lib = flag[2:]
+            if lib in (".", "..") or not re.fullmatch(r"[\w.+][\w.+-]*", lib, re.ASCII):
+                raise ValueError(f"unsupported Make library: {lib!r}")
+            libs.append(lib)
         elif not re.fullmatch(r"-(?:W[\w=-]*|O[0-3sz]?|g|pedantic|std=(?:gnu|c)(?:89|90|99|11))", flag):
             raise ValueError(f"unsupported Make flag: {flag!r}")
     return Target("automake" if automake else "make", sources, inc, defs, libs)
