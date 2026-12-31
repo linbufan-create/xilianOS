@@ -144,6 +144,12 @@ backups are valid and A when B also fails CRC. These two cases use
 distinct synthetic XOS1 payloads. The test verifies the copied bytes and
 executes their entry HLT without accessing the simulated SD card.
 
+The guest test also delays the final stored byte of a valid C image.
+After 1023 busy responses, the next poll must read that byte and boot
+C. After 1024 busy responses, the stage must close the reader without
+consuming the byte and boot B. Both cases use the same slot contents
+and check the read length before any erased padding.
+
 For forced A and B boots, the model supplies the key on the last of
 256 UART polls during the first A read. It checks the exact read length
 and verifies the selected payload at entry. A separate run corrupts

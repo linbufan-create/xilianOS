@@ -109,10 +109,14 @@ def exercise(stage, slot, image, source, trace=None):
     nor_fallback = source in ("fallback-A", "fallback-B")
     bad_choice = source in ("bad-A", "bad-B")
     forced = bad_choice or source in ("force-A", "force-B")
-    if nor_fallback or forced:
+    busy = {"wait-C": 1023, "timeout-B": 1024}.get(source, 0)
+    pair_boot = nor_fallback or forced or source == "timeout-B"
+    # Use identical valid slots on both sides of the busy timeout.
+    if pair_boot or busy:
         a = recovery_image(b"A", SLOT - 16)
         b = recovery_image(b"B", 513)
-        expected = a if source.endswith("-A") else b
+        if pair_boot:
+            expected = a if source.endswith("-A") else b
         if source == "bad-A":
             a = a[:-1] + bytes([a[-1] ^ 1])
         if source in ("fallback-A", "bad-B"):
@@ -132,10 +136,13 @@ def exercise(stage, slot, image, source, trace=None):
     stream = deque()
     commands = []
     polls, pair_reads = [], []
+    last_status, c_reads = bytearray(), []
     dual = source in ("sd-retry", "sd-both-bad")
     key = "S" if dual or source == "legacy" else source
-    if nor_fallback:
+    if nor_fallback or source == "timeout-B":
         key = "fallback"
+    elif source == "wait-C":
+        key = "C"
     elif forced:
         key = source[-1]
     rx = deque(key.encode("ascii") if key in ("S", "U") else b"")
@@ -155,7 +162,18 @@ def exercise(stage, slot, image, source, trace=None):
     def read_port(cpu, port, size, _):
         assert size == 1
         if port in (0x9c, 0x9d):
-            value = (0xa3 if stream else 0xa0) if port == 0x9c else stream.popleft()
+            # Delay only the final stored byte of a valid C image. The
+            # remaining stream includes erased padding, even for XLC1.
+            if busy and commands == [1, 2, 3] and SLOT - len(stream) == len(slot) - 1:
+                if port == 0x9c:
+                    value = 0xa2 if len(last_status) < busy else 0xa3
+                    last_status.append(value)
+                else:
+                    assert source == "wait-C" and last_status[-1:] == b"\xa3"
+                    value = stream.popleft()
+                    assert value == slot[-1]
+            else:
+                value = (0xa3 if stream else 0xa0) if port == 0x9c else stream.popleft()
             if trace is not None:
                 trace.extend((port - 0x9c, value))
             return value
@@ -182,6 +200,8 @@ def exercise(stage, slot, image, source, trace=None):
             assert not stream or value == 0
             if forced and commands == [1, 2] and not value:
                 pair_reads.append(len(pair) - len(stream))
+            if busy and commands == [1, 2, 3] and not value:
+                c_reads.append(SLOT - len(stream))
             stream.clear()
             if value:
                 commands.append(value)
@@ -218,6 +238,14 @@ def exercise(stage, slot, image, source, trace=None):
                          "fallback": [1, 2, 3, 2]}
     assert commands == expected_commands[key], (source, commands)
     assert bool(card.reads) == (key == "S" or source == "fallback")
+    if busy:
+        # nor_byte has 1024 polls per byte. The final poll can still succeed.
+        if source == "wait-C":
+            assert last_status == b"\xa2" * 1023 + b"\xa3"
+            assert c_reads == [len(slot)]
+        else:
+            assert last_status == b"\xa2" * 1024
+            assert c_reads == [len(slot) - 1]
     if forced:
         assert polls == list(range(512, SLOT + 1, 512)), (source, polls)
         assert pair_reads == [SLOT if key == "A" else SLOT + len(expected)], (source, pair_reads)
@@ -240,8 +268,8 @@ def exercise(stage, slot, image, source, trace=None):
         return
     assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF, tx
     assert cpu.mem_read(0x40000, len(expected)) == expected
-    path = b"SPI C " if source == "C" else SD_ATTEMPT
-    if nor_fallback or forced:
+    path = b"SPI C " if key == "C" else SD_ATTEMPT
+    if pair_boot:
         path = b"SPI " + source[-1].encode("ascii") + b" "
     elif source == "legacy":
         path += b"No XOSHD.BIN\r\nXOS SD BOOT\r\n"
@@ -258,7 +286,7 @@ def exercise(stage, slot, image, source, trace=None):
         assert cpu.mem_read(ENTRY, len(expected) - 16) == expected[16:]
 
     handoff()
-    if nor_fallback or forced:
+    if pair_boot:
         cpu.emu_start(ENTRY, RAM_END, count=2)
         assert cpu.reg_read(x86.UC_X86_REG_EIP) == ENTRY + 1 and bytes(tx) == prefix
         assert not card.reads and not card.writes
@@ -335,7 +363,7 @@ def main():
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
     for source in ("S", "legacy", "sd-retry", "sd-both-bad", "fallback", "fallback-B", "fallback-A",
-                   "force-A", "force-B", "bad-A", "bad-B", "U"):
+                   "wait-C", "timeout-B", "force-A", "force-B", "bad-A", "bad-B", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:
