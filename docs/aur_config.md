@@ -57,6 +57,11 @@ still contains the package's C code and should only be run if trusted.
   given. Later edits leave earlier target declarations unchanged.
   Use a literal operation, a plain variable name and at least one item.
   Each expanded list is limited to 8192 characters.
+- In `add_compile_definitions` and `target_compile_definitions`, both
+  `LEVEL=2` and `-DLEVEL=2` produce the same definition. Keep the prefix
+  attached to its name. Bare `-D`, repeated prefixes and reserved
+  `XOS_` or `XLC_` names are rejected. The older `add_definitions`
+  declaration still requires an attached `-D` on every argument.
 - CMake targets can add C sources, include directories, simple compile
   definitions, and C90, C99 or C11 feature requirements. The compiler always
   uses the project's C11 flags. A narrow gzip rule for a numbered manual page

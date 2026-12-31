@@ -265,7 +265,7 @@ def cmake_target(text, name, library):
         elif op == "include_directories":
             global_includes.extend([key, *args])
         elif op == "add_compile_definitions":
-            global_defs.extend([key, *args])
+            global_defs.extend(d.removeprefix("-D") for d in [key, *args])
         elif op == "add_definitions":
             if not all(d.startswith("-D") for d in [key, *args]):
                 raise ValueError("expected -D definitions")
@@ -291,6 +291,9 @@ def cmake_target(text, name, library):
             raise ValueError(f"unknown CMake target: {target}")
         if key == target:
             values = [v for v in values if v not in ("PUBLIC", "PRIVATE", "INTERFACE")]
+            if op == "target_compile_definitions":
+                # Strip after scope parsing so -DPRIVATE still defines a macro.
+                values = [v.removeprefix("-D") for v in values]
             if op == "target_compile_features":
                 if not set(values) <= {"c_std_90", "c_std_99", "c_std_11"}:
                     raise ValueError("unsupported target language features")

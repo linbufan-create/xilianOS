@@ -35,7 +35,7 @@ def tree(root):
         "CMakeLists.txt": "project(depcheck C)\nset(ENTRY ${PROJECT_SOURCE_DIR}/main.c)\n"
                           "list(APPEND UNITS ${ENTRY})\nadd_executable(${CMAKE_PROJECT_NAME} ${UNITS})\n"
                           "list(PREPEND UNITS duplicate.c)\n"
-                          "target_compile_definitions(depcheck PRIVATE EXTRA=2)\n"
+                          "target_compile_definitions(depcheck PRIVATE -DEXTRA=2)\n"
                           "target_link_libraries(depcheck PRIVATE calc)\n"
                           "add_executable(other duplicate.c)\n",
         "main.c": '#include <stdio.h>\n#include <calc.h>\n#ifdef INTERNAL\n#error leak\n#endif\n'
@@ -181,6 +181,24 @@ class Projects(unittest.TestCase):
             config = b"set(EARLY " + var + b")\nproject(Demo C)\nadd_executable(Demo main.c)\n"
             with self.subTest(var=var), self.assertRaisesRegex(ValueError, "unknown build variable"):
                 targets.select({"CMakeLists.txt": config, "main.c": b""}, "demo")
+
+    def test_cmake_definition_prefix(self):
+        config = (b"set(OPTIONS -DDEBUG_MODE -DCOUNT=-2)\n"
+                  b"add_compile_definitions(-DVERSION=12 GLOBAL)\n"
+                  b"add_executable(app main.c)\nadd_executable(other alt.c)\n"
+                  b"target_compile_definitions(other PRIVATE -DOTHER)\n"
+                  b"target_compile_definitions(app PRIVATE ${OPTIONS} LOCAL=1 -DPRIVATE)\n")
+        files = {"CMakeLists.txt": config, "main.c": b"", "alt.c": b""}
+        target = targets.select(files, "app")
+        self.assertEqual(target.defines, ["VERSION=12", "GLOBAL", "DEBUG_MODE",
+                                          "COUNT=-2", "LOCAL=1", "PRIVATE"])
+        for command in (b"add_compile_definitions(", b"target_compile_definitions(app PRIVATE "):
+            for value in (b"-D", b"-D NAME", b"-D-DNAME", b"-DNAME=", b"-D1BAD",
+                          b"-DXOS_INTERNAL", b"-DXLC_INTERNAL", b"-UDEBUG"):
+                bad = config + command + value + b")\n"
+                with self.subTest(command=command, value=value), self.assertRaisesRegex(
+                        ValueError, "unsupported compile definition"):
+                    targets.select({**files, "CMakeLists.txt": bad}, "app")
 
     def test_cmake_list_order(self):
         config = (b"set(TAIL src/c.c d.c)\nlist(APPEND SRC ${TAIL})\nset(TAIL wrong.c)\n"
