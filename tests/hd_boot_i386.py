@@ -107,16 +107,21 @@ def exercise(stage, slot, image, source, trace=None):
     pair = b"\xff" * (2 * SLOT)
     expected = image
     nor_fallback = source in ("fallback-A", "fallback-B")
+    bad_choice = source in ("bad-A", "bad-B")
+    forced = bad_choice or source in ("force-A", "force-B")
+    if nor_fallback or forced:
+        a = recovery_image(b"A", SLOT - 16)
+        b = recovery_image(b"B", 513)
+        expected = a if source.endswith("-A") else b
+        if source == "bad-A":
+            a = a[:-1] + bytes([a[-1] ^ 1])
+        if source in ("fallback-A", "bad-B"):
+            b = b[:-1] + bytes([b[-1] ^ 1])
+        pair = a + b.ljust(SLOT, b"\xff")
     if source == "fallback":
         # Blank A/B and a damaged C should fall through to the SD image.
         slot = slot[:-1] + bytes([slot[-1] ^ 1])
     elif nor_fallback:
-        a = recovery_image(b"A", SLOT - 16)
-        b = recovery_image(b"B", 513)
-        expected = a if source == "fallback-A" else b
-        if source == "fallback-A":
-            b = b[:-1] + bytes([b[-1] ^ 1])
-        pair = a + b.ljust(SLOT, b"\xff")
         # Flip the final literal, keeping XLC1's outer checksum valid.
         # The stage must finish decoding before detecting the inner CRC error.
         slot = bytearray(slot)
@@ -126,10 +131,13 @@ def exercise(stage, slot, image, source, trace=None):
     streams = (b"", b"\x0b\x40\x17", pair, slot.ljust(SLOT, b"\xff"))
     stream = deque()
     commands = []
+    polls, pair_reads = [], []
     dual = source in ("sd-retry", "sd-both-bad")
     key = "S" if dual or source == "legacy" else source
     if nor_fallback:
         key = "fallback"
+    elif forced:
+        key = source[-1]
     rx = deque(key.encode("ascii") if key in ("S", "U") else b"")
     tx = bytearray()
     if source == "legacy":
@@ -151,7 +159,14 @@ def exercise(stage, slot, image, source, trace=None):
             if trace is not None:
                 trace.extend((port - 0x9c, value))
             return value
+        if forced and port == 0x3fd and commands == [1, 2] and stream:
+            # The final 512-byte poll is the last chance to override C.
+            polls.append(len(pair) - len(stream))
+            if polls[-1] == SLOT:
+                rx.append(ord(key))
         if port == 0x3f8:
+            if forced:
+                assert commands == [1, 2] and len(pair) - len(stream) == SLOT
             return rx.popleft()
         if 0x90 <= port <= 0x97:
             return card.read(port)
@@ -165,6 +180,8 @@ def exercise(stage, slot, image, source, trace=None):
             if trace is not None:
                 trace.extend((8, value))
             assert not stream or value == 0
+            if forced and commands == [1, 2] and not value:
+                pair_reads.append(len(pair) - len(stream))
             stream.clear()
             if value:
                 commands.append(value)
@@ -197,28 +214,34 @@ def exercise(stage, slot, image, source, trace=None):
     # Stop at both real branch destinations, before the SDK can clear BSS.
     cpu.emu_start(ENTRY, HANDOFF, timeout=60_000_000)
     assert not rx and not stream and not card.writes
-    expected_commands = {"C": [1, 2, 3], "S": [1, 2], "U": [1, 2], "fallback": [1, 2, 3, 2]}
+    expected_commands = {"C": [1, 2, 3], "S": [1, 2], "U": [1, 2], "A": [1, 2], "B": [1, 2],
+                         "fallback": [1, 2, 3, 2]}
     assert commands == expected_commands[key], (source, commands)
-    assert bool(card.reads) == (not nor_fallback and key not in ("C", "U"))
+    assert bool(card.reads) == (key == "S" or source == "fallback")
+    if forced:
+        assert polls == list(range(512, SLOT + 1, 512)), (source, polls)
+        assert pair_reads == [SLOT if key == "A" else SLOT + len(expected)], (source, pair_reads)
     if dual:
         # Ignore metadata reads. Require both complete data chains in order.
         primary = card._locate("XOSHD.BIN")[1]
         recovery = card._locate("XOSBOOT.BIN")[1]
         assert set(primary).isdisjoint(recovery)
         assert [lba for lba in card.reads if lba > ROOT] == primary + recovery
-    if source in ("U", "sd-both-bad"):
+    if bad_choice or source in ("U", "sd-both-bad"):
         pc = cpu.reg_read(x86.UC_X86_REG_EIP)
         assert not cpu.query(uc.UC_QUERY_TIMEOUT)
         assert ENTRY < pc < ENTRY + len(stage) and cpu.mem_read(pc - 1, 1) == b"\xf4", tx
         assert b"[U] UART" in tx and b"XilianOS" not in tx and b"CRC OK" not in tx
         if source == "sd-both-bad":
             assert tx.endswith(SD_RETRY + b"Bad XOS1 image\r\n"), tx
+        if bad_choice:
+            assert tx == b"XOS SPI PAIR [A] recovery [B] desktop [S] SD [U] UART default C\r\n", tx
         print(f"ok {source}: stage halted for serial recovery without handoff")
         return
     assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF, tx
     assert cpu.mem_read(0x40000, len(expected)) == expected
     path = b"SPI C " if source == "C" else SD_ATTEMPT
-    if nor_fallback:
+    if nor_fallback or forced:
         path = b"SPI " + source[-1].encode("ascii") + b" "
     elif source == "legacy":
         path += b"No XOSHD.BIN\r\nXOS SD BOOT\r\n"
@@ -235,11 +258,11 @@ def exercise(stage, slot, image, source, trace=None):
         assert cpu.mem_read(ENTRY, len(expected) - 16) == expected[16:]
 
     handoff()
-    if nor_fallback:
+    if nor_fallback or forced:
         cpu.emu_start(ENTRY, RAM_END, count=2)
         assert cpu.reg_read(x86.UC_X86_REG_EIP) == ENTRY + 1 and bytes(tx) == prefix
         assert not card.reads and not card.writes
-        print(f"ok {source}: late C rejection, recovery payload verified through entry HLT")
+        print(f"ok {source}: recovery payload verified through entry HLT")
         return
     if source == "S" and len(image) > SLOT:
         # A cold stage at 0x40000 would spill past 0x60000 into live RAMFS.
@@ -311,7 +334,8 @@ def main():
     check_guests(args.build, image, slot)
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
-    for source in ("S", "legacy", "sd-retry", "sd-both-bad", "fallback", "fallback-B", "fallback-A", "U"):
+    for source in ("S", "legacy", "sd-retry", "sd-both-bad", "fallback", "fallback-B", "fallback-A",
+                   "force-A", "force-B", "bad-A", "bad-B", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:

@@ -144,6 +144,13 @@ backups are valid and A when B also fails CRC. These two cases use
 distinct synthetic XOS1 payloads. The test verifies the copied bytes and
 executes their entry HLT without accessing the simulated SD card.
 
+For forced A and B boots, the model supplies the key on the last of
+256 UART polls during the first A read. It checks the exact read length
+and verifies the selected payload at entry. A separate run corrupts
+the last payload byte of the chosen slot. Even with the other slot, C
+and SD intact, the stage must halt for UART recovery without handing
+off, reading C or accessing SD.
+
 With both SD files present, the test corrupts the last byte of XOSHD.BIN.
 It checks that the ROM reads the entire XOSBOOT.BIN chain and starts
 the recovery kernel. When both files fail CRC under forced SD boot,
