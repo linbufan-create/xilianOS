@@ -172,7 +172,16 @@ With both SD files present, the test corrupts the last byte of XOSHD.BIN.
 It checks that the ROM reads the entire XOSBOOT.BIN chain and starts
 the recovery kernel. When both files fail CRC under forced SD boot,
 the stage must halt for UART recovery without handing off or writing
-to the card. The optional RTL run
+to the card.
+
+The `auto-all-bad` case sends no key. It corrupts the payloads of all
+three NOR slots and both SD files while keeping the headers readable.
+For XLC1 it recomputes the outer CRC so the stage must decode C first.
+The test checks NOR read lengths and closure before the first SD command,
+the two full SD data chains in order, and the final halt in the boot
+stage. It stops before the serial ROM accepts a new upload.
+
+The optional RTL run
 checks the compact CPU with recorded NOR port operations. It does not
 exercise physical Flash timing.
 

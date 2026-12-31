@@ -17,6 +17,7 @@ from sd_model import FAT, FAT_SIZE, ROOT, SDCard
 
 SLOT = 128 * 1024
 HANDOFF = 0x80000
+BOOT_BANNER = b"XOS SPI PAIR [A] recovery [B] desktop [S] SD [U] UART default C\r\n"
 WELCOME = b"XilianOS 0.3-dev\r\nType help for commands.\r\n"
 SD_ATTEMPT = b"Trying XOSHD.BIN\r\nXOS SD BOOT\r\n"
 SD_RETRY = SD_ATTEMPT + b"Bad XOS1 image\r\nXOS SD BOOT\r\n"
@@ -112,26 +113,28 @@ def recovery_image(marker, size):
 def exercise(stage, slot, image, source, trace=None):
     pair = b"\xff" * (2 * SLOT)
     expected = image
+    all_bad = source == "auto-all-bad"
     nor_fallback = source in ("fallback-A", "fallback-B")
+    bad_inner_crc = nor_fallback or all_bad
     bad_choice = source in ("bad-A", "bad-B")
     forced = bad_choice or source in ("force-A", "force-B")
     busy = {"wait-C": 1023, "timeout-B": 1024}.get(source, 0)
     pair_boot = nor_fallback or forced or source == "timeout-B"
     # Use identical valid slots on both sides of the busy timeout.
-    if pair_boot or busy:
+    if pair_boot or busy or all_bad:
         a = recovery_image(b"A", SLOT - 16)
         b = recovery_image(b"B", 513)
         if pair_boot:
             expected = a if source.endswith("-A") else b
-        if source == "bad-A":
+        if source == "bad-A" or all_bad:
             a = a[:-1] + bytes([a[-1] ^ 1])
-        if source in ("fallback-A", "bad-B"):
+        if source in ("fallback-A", "bad-B") or all_bad:
             b = b[:-1] + bytes([b[-1] ^ 1])
         pair = a + b.ljust(SLOT, b"\xff")
     if source == "fallback":
         # Blank A/B and a damaged C should fall through to the SD image.
         slot = slot[:-1] + bytes([slot[-1] ^ 1])
-    elif nor_fallback:
+    elif bad_inner_crc:
         # Flip the final literal, keeping XLC1's outer checksum valid.
         # The stage must finish decoding before detecting the inner CRC error.
         slot = bytearray(slot)
@@ -147,10 +150,13 @@ def exercise(stage, slot, image, source, trace=None):
     id_reads = []
     polls, pair_reads = [], []
     last_status, c_reads = bytearray(), []
-    dual = source in ("sd-retry", "sd-both-bad")
-    key = "S" if dual or source == "legacy" else source
-    if nor_fallback or source == "timeout-B":
+    sd_failed = source == "sd-both-bad" or all_bad
+    dual = source == "sd-retry" or sd_failed
+    key = source
+    if bad_inner_crc or source == "timeout-B":
         key = "fallback"
+    elif dual or source == "legacy":
+        key = "S"
     elif source == "wait-C":
         key = "C"
     elif forced:
@@ -163,7 +169,7 @@ def exercise(stage, slot, image, source, trace=None):
         # A late payload error must not prevent trying the second file.
         card = boot_card(image, ("XOSHD.BIN", "XOSBOOT.BIN"))
         card.corrupt("XOSHD.BIN", len(image) - 1)
-        if source == "sd-both-bad":
+        if sd_failed:
             card.corrupt("XOSBOOT.BIN", len(image) - 2)
     else:
         card = boot_card(image)
@@ -211,14 +217,14 @@ def exercise(stage, slot, image, source, trace=None):
             if commands == [1] and not value:
                 # Measure consumption before the stop command discards the tail.
                 id_reads.append(len(jedec) - len(stream))
-            if forced and commands == [1, 2] and not value:
+            if (forced or all_bad) and commands[-1:] == [2] and not value:
                 pair_reads.append(len(pair) - len(stream))
-            if busy and commands == [1, 2, 3] and not value:
+            if (busy or all_bad) and commands == [1, 2, 3] and not value:
                 c_reads.append(SLOT - len(stream))
             stream.clear()
             if value:
                 commands.append(value)
-                if nor_fallback and commands == [1, 2, 3, 2]:
+                if bad_inner_crc and commands == [1, 2, 3, 2]:
                     # Before the second A/B read, check the full rejected C
                     # and the backup where the handoff stub will later go.
                     damaged = image[:-1] + bytes([image[-1] ^ 1])
@@ -228,6 +234,10 @@ def exercise(stage, slot, image, source, trace=None):
         elif 0x90 <= port <= 0x95:
             if wrong_capacity:
                 assert commands == [1] and id_reads == [3]
+            if all_bad:
+                # The last stop must precede even the first SD command.
+                assert not stream and pair_reads == [SLOT, SLOT + len(b)]
+                assert c_reads == [len(slot)]
             card.write(port, value)
         elif 0x3d0 <= port <= 0x3df:
             video.write(port, value)
@@ -253,7 +263,7 @@ def exercise(stage, slot, image, source, trace=None):
                          "fallback": [1, 2, 3, 2], "wrong-capacity": [1]}
     assert id_reads == [3], (source, id_reads)
     assert commands == expected_commands[key], (source, commands)
-    assert bool(card.reads) == (key == "S" or source == "fallback" or wrong_capacity)
+    assert bool(card.reads) == (key == "S" or source == "fallback" or wrong_capacity or all_bad)
     if wrong_capacity:
         assert [lba for lba in card.reads if lba > ROOT] == card._locate("XOSHD.BIN")[1]
     if busy:
@@ -273,15 +283,18 @@ def exercise(stage, slot, image, source, trace=None):
         recovery = card._locate("XOSBOOT.BIN")[1]
         assert set(primary).isdisjoint(recovery)
         assert [lba for lba in card.reads if lba > ROOT] == primary + recovery
-    if bad_choice or source in ("U", "sd-both-bad"):
+    if bad_choice or source == "U" or sd_failed:
         pc = cpu.reg_read(x86.UC_X86_REG_EIP)
         assert not cpu.query(uc.UC_QUERY_TIMEOUT)
         assert ENTRY < pc < ENTRY + len(stage) and cpu.mem_read(pc - 1, 1) == b"\xf4", tx
         assert b"[U] UART" in tx and b"XilianOS" not in tx and b"CRC OK" not in tx, tx
-        if source == "sd-both-bad":
-            assert tx.endswith(SD_RETRY + b"Bad XOS1 image\r\n"), tx
+        if sd_failed:
+            assert tx == BOOT_BANNER + SD_RETRY + b"Bad XOS1 image\r\n", tx
+        if all_bad:
+            assert cpu.mem_read(HANDOFF, SLOT) == pair[:SLOT]
+            assert cpu.mem_read(0x40000, len(image)) == card.file("XOSBOOT.BIN")
         if bad_choice:
-            assert tx == b"XOS SPI PAIR [A] recovery [B] desktop [S] SD [U] UART default C\r\n", tx
+            assert tx == BOOT_BANNER, tx
         print(f"ok {source}: stage halted for serial recovery without handoff")
         return
     assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF, tx
@@ -384,7 +397,7 @@ def main():
     expected = exercise(stage, slot, image, "C", trace)
     for source in ("S", "legacy", "sd-retry", "sd-both-bad", "wrong-capacity", "fallback",
                    "fallback-B", "fallback-A", "wait-C", "timeout-B", "force-A", "force-B",
-                   "bad-A", "bad-B", "U"):
+                   "bad-A", "bad-B", "auto-all-bad", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:
