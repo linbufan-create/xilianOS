@@ -80,8 +80,17 @@ Each package sees its own include paths and those of its transitive
 dependencies. Each package root takes one path. Shared dependencies
 count once, and only the current package's definitions count, including
 `HAVE_CONFIG_H=1` for generated headers. The manifest records local
-counts in `include_count` and `define_count`. These checks do not
-predict RAMFS or memory usage.
+counts in `include_count` and `define_count`.
+
+Before publishing any pins, `--sync` also rejects a dependency graph
+that needs more than 64 RAMFS nodes at link time. It counts the root,
+compiler, runtime object, pacman, source caches, extracted files and
+directories, build workspace and output ELF. Only a single package
+with one C unit skips intermediate object files. Shared dependencies
+and parent directories count once per executable. This is a lower
+bound. The client itself, existing files, extra caches and the later
+installation can require more space. The check does not predict byte
+usage or guarantee a successful build.
 
 Review each `pins/BASE/manifest.json`, its upstream sources, licenses and
 the selected C files listed in `units`. The courier contains an endpoint

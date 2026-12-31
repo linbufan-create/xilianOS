@@ -356,6 +356,11 @@ class Projects(unittest.TestCase):
             for name, count in (("limit", 12), ("over", 13)):
                 files = {f"u{i}.c": f"int u{i};\n" for i in range(count)}
                 snapshot(root / name, name, files, ["libcalc", "libseed", "headers"])
+            # The limit graph needs 9 shared nodes, 4 per base, 25 archive
+            # members and 14 objects. One extra header exceeds RAMFS at link.
+            crowded = {f"u{i}.c": f"int u{i};\n" for i in range(12)}
+            crowded["extra.h"] = "int extra(void);\n"
+            snapshot(root / "crowded", "crowded", crowded, ["libcalc", "libseed", "headers"])
             # libcalc also needs libseed. Only calc.c is selected from libcalc.
             # The two executables share source pins but link independently.
             pins = root / "pins"
@@ -364,6 +369,9 @@ class Projects(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "over: 15 C units.*14"):
                 mirror.prepare_tree(pins, ["depcheck", "over"], *args)
             self.assertEqual(list(pins.iterdir()), [])
+            with self.assertRaisesRegex(ValueError, "crowded: .*65 RAMFS nodes.*64"):
+                mirror.prepare_tree(pins, ["limit", "crowded"], *args)
+            self.assertEqual(list(pins.iterdir()), [])
             dirs = mirror.prepare_tree(pins, ["depcheck", "limit"], *args)
             self.assertEqual([d.name for d in dirs], ["depcheck", "libcalc", "libseed", "limit", "headers"])
             records = {d.name: mirror.checked_pin(d) for d in dirs}
@@ -371,6 +379,17 @@ class Projects(unittest.TestCase):
             self.assertIn("ignore.c", records["libcalc"]["members"])
             self.assertEqual(records["headers"]["units"], [])
             self.assertEqual(len(records["limit"]["units"]), 12)
+
+    def test_sync_link_nodes(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        # One package with one C file links directly. Shared ancestors count
+        # once within a base, but each base gets a separate extracted tree.
+        files = [".xaur-plan", "main.c", "inc/sub/a.h", "inc/sub/b.h"]
+        self.assertEqual(mirror.sync_link_nodes({"app": files}, 1), 9 + 4 + 4 + 2)
+        self.assertEqual(mirror.sync_link_nodes({"app": files + ["util.c"]}, 2), 9 + 4 + 5 + 2 + 2)
+        graph = {"app": files, "headers": [".xaur-plan", "inc/sub/lib.h"]}
+        self.assertEqual(mirror.sync_link_nodes(graph, 1), 9 + 8 + 6 + 4 + 1)
 
     def test_sync_argument_budget(self):
         with patch.object(sys, "path", [str(ROOT), *sys.path]):

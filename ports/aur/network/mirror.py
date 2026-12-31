@@ -5,7 +5,7 @@ from hashlib import sha256
 from io import BytesIO
 from ipaddress import IPv4Address, IPv4Network
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tarfile
@@ -19,6 +19,8 @@ BUILD = ROOT / "build"
 # client/sync.c reserves two link arguments and four compile arguments.
 MAX_SYNC_ARGS = 16
 MAX_SYNC_UNITS = MAX_SYNC_ARGS - 2
+# kernel/ramfs.c includes the mount root in this limit.
+MAX_RAMFS_NODES = 64
 sys.path[:0] = [str(ROOT / "scripts"), str(HERE.parent / "client")]
 from aur_source import project_archive
 import aur_auto
@@ -191,6 +193,20 @@ def write_snapshot(result, server, manifest, body):
     (result / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="ascii")
 
 
+def sync_link_nodes(members, units):
+    """Lower bound at link time, before sync.c removes objects and sources."""
+    # Paths are relative to /ram. The common parent '.' is node zero.
+    paths = {PurePosixPath(p) for p in ("bin/pacman", "xtcc", "xlib.o", ".xaur-build", "xprogram")}
+    for base, files in members.items():
+        cache = PurePosixPath("aur", base)
+        paths.update((cache / ".SRCINFO", cache / "src.tar.gz"))
+        paths.update(PurePosixPath("src", base, member) for member in files)
+    directories = {parent for path in paths for parent in path.parents}
+    # Only a single package with one unit skips the intermediate objects.
+    objects = 0 if len(members) == 1 and units == 1 else units
+    return len(paths | directories) + objects
+
+
 def check_sync_limits(root, graph):
     # One link per root. A shared library contributes its sources only once.
     count = sum(len(pkg.target.units) for pkg in graph.values())
@@ -211,6 +227,11 @@ def check_sync_limits(root, graph):
             raise ValueError(f"{root}: {base} needs {args} compiler arguments "
                              f"(includes={includes}, defines={pkg.define_count}), "
                              f"xaur limit is {MAX_SYNC_ARGS}")
+
+    nodes = sync_link_nodes({base: pkg.members for base, pkg in graph.items()}, count)
+    if nodes > MAX_RAMFS_NODES:
+        raise ValueError(f"{root}: linking requires at least {nodes} RAMFS nodes, "
+                         f"limit is {MAX_RAMFS_NODES}")
 
 
 def prepare_tree(work, roots, host, port, repo=None):
@@ -236,6 +257,7 @@ def prepare_tree(work, roots, host, port, repo=None):
         deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
         target = SimpleNamespace(links=manifest["links"], units=manifest["units"])
         project = SimpleNamespace(version=manifest["version"], dependencies=deps, target=target,
+                                  members=manifest["members"],
                                   include_count=manifest["include_count"],
                                   define_count=manifest["define_count"])
         projects[base] = (library, project)
