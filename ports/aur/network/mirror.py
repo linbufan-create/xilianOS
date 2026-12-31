@@ -16,8 +16,9 @@ from urllib.request import urlopen
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 BUILD = ROOT / "build"
-# client/sync.c reserves two of the 16 link arguments for xtcc and its output.
-MAX_SYNC_UNITS = 14
+# client/sync.c reserves two link arguments and four compile arguments.
+MAX_SYNC_ARGS = 16
+MAX_SYNC_UNITS = MAX_SYNC_ARGS - 2
 sys.path[:0] = [str(ROOT / "scripts"), str(HERE.parent / "client")]
 from aur_source import project_archive
 import aur_auto
@@ -86,6 +87,9 @@ def fetch(base, snapshot=None, *, library=None):
         archive = project_archive(base, sources, target)
         with tarfile.open(fileobj=BytesIO(archive), mode="r:gz") as packed:
             members = packed.getnames()
+            plan = []
+            if target is not None and ".xaur-plan" in members:
+                plan = packed.extractfile(".xaur-plan").read().splitlines()
         body = info + archive
         manifest = dict(base=base, version=version, revision=rev, metadata_bytes=len(info),
                         archive_bytes=len(archive), sha256=sha256(body).hexdigest(),
@@ -94,6 +98,10 @@ def fetch(base, snapshot=None, *, library=None):
         if target is not None:
             manifest["links"] = target.links
             manifest["units"] = target.units
+            # Count the emitted plan, including generated config.h settings.
+            # The guest always adds the base directory and deduplicates -I.
+            manifest["include_count"] = 1 + len({line for line in plan if line.startswith(b"I ")})
+            manifest["define_count"] = sum(line.startswith(b"D ") for line in plan)
         if port:
             manifest["reviewed_sha256"] = port.digests[port.archive]
         return manifest, body
@@ -183,6 +191,28 @@ def write_snapshot(result, server, manifest, body):
     (result / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="ascii")
 
 
+def check_sync_limits(root, graph):
+    # One link per root. A shared library contributes its sources only once.
+    count = sum(len(pkg.target.units) for pkg in graph.values())
+    if count > MAX_SYNC_UNITS:
+        raise ValueError(f"{root}: {count} C units exceed the xaur limit of {MAX_SYNC_UNITS}")
+
+    # resolve() returns dependencies first. Headers are transitive, while
+    # definitions are local to each package, including header-only libraries.
+    visible = {}
+    for base, pkg in graph.items():
+        scope = {base}
+        for spec in pkg.dependencies:
+            scope.update(visible[aur_auto.requirement(spec)[0]])
+        visible[base] = scope
+        includes = sum(graph[name].include_count for name in scope)
+        args = 4 + includes + pkg.define_count
+        if args > MAX_SYNC_ARGS:
+            raise ValueError(f"{root}: {base} needs {args} compiler arguments "
+                             f"(includes={includes}, defines={pkg.define_count}), "
+                             f"xaur limit is {MAX_SYNC_ARGS}")
+
+
 def prepare_tree(work, roots, host, port, repo=None):
     """Build only source pins. Guest resolution starts afresh on each -S."""
     server = endpoint(host, port)
@@ -204,19 +234,17 @@ def prepare_tree(work, roots, host, port, repo=None):
         manifest, body = fetch(base, source, library=library)
         fields = xaur.metadata(base, body[:manifest["metadata_bytes"]])
         deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
-        project = SimpleNamespace(version=manifest["version"], dependencies=deps,
-                                  target=SimpleNamespace(links=manifest["links"], units=manifest["units"]))
+        target = SimpleNamespace(links=manifest["links"], units=manifest["units"])
+        project = SimpleNamespace(version=manifest["version"], dependencies=deps, target=target,
+                                  include_count=manifest["include_count"],
+                                  define_count=manifest["define_count"])
         projects[base] = (library, project)
         pending[base] = (manifest, body)
         return project
 
     for root in roots:
         aur_auto.validate_name(root)
-        # One link per root. A shared library contributes its sources only once.
-        graph = aur_auto.resolve(root, load)
-        count = sum(len(pkg.target.units) for pkg in graph.values())
-        if count > MAX_SYNC_UNITS:
-            raise ValueError(f"{root}: {count} C units exceed the xaur limit of {MAX_SYNC_UNITS}")
+        check_sync_limits(root, aur_auto.resolve(root, load))
 
     # Validate every graph before writing any pins. Preserve first-visit order.
     dirs = []

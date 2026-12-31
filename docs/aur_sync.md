@@ -64,7 +64,16 @@ Before writing source pins, `--sync` checks each requested executable
 and its dependencies against the guest linker's 14 C unit limit.
 Shared dependencies count once per executable. Header-only packages
 and unused C files take no link slots. Separate executables have
-independent limits. This check does not predict RAMFS or memory usage.
+independent limits.
+
+The builder also checks the guest's 16 compiler argument slots. The
+driver reserves four, leaving twelve for include paths and definitions.
+Each package sees its own include paths and those of its transitive
+dependencies. Each package root takes one path. Shared dependencies
+count once, and only the current package's definitions count, including
+`HAVE_CONFIG_H=1` for generated headers. The manifest records local
+counts in `include_count` and `define_count`. These checks do not
+predict RAMFS or memory usage.
 
 Review each `pins/BASE/manifest.json`, its upstream sources, licenses and
 the selected C files listed in `units`. The courier contains an endpoint

@@ -321,6 +321,40 @@ class Projects(unittest.TestCase):
             self.assertEqual(records["headers"]["units"], [])
             self.assertEqual(len(records["limit"]["units"]), 12)
 
+    def test_sync_argument_budget(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+
+        def flags(n):
+            return "CPPFLAGS=-I . " + " ".join(f"-DF{i}" for i in range(n)) + "\n"
+
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(xaur, "inspect", side_effect=AssertionError("network")):
+            root = Path(tmp)
+            snapshot(root / "shared", "shared", {"shared.h": "int shared(void);\n"})
+            # Each sibling sees two roots. Its definitions must stay local.
+            for lib in ("left", "right"):
+                snapshot(root / lib, lib, {"Makefile": flags(10) + f"{lib}.a: lib.o\n",
+                                           "lib.c": f"int {lib};\n"}, ["shared>=2.10"])
+            for name, count in (("limit", 8), ("over", 9)):
+                snapshot(root / name, name, {"Makefile": flags(count) + f"{name}: main.o\n",
+                                             "main.c": "int main(void){return 0;}\n"}, ["left", "right"])
+            # Autoconf adds one more definition when config.h is generated.
+            snapshot(root / "config", "config", {
+                "configure.in": "AC_INIT(main.c)\nAC_CONFIG_HEADER(config.h)\nAC_OUTPUT(Makefile)\n",
+                "Makefile.in": flags(11) + "config: main.o\n", "main.c": "int main(void){return 0;}\n"})
+            pins = root / "pins"
+            pins.mkdir()
+            args = ("192.168.1.8", 8080, root)
+            for name, counts in (("over", "includes=4, defines=9"), ("config", "includes=1, defines=12")):
+                error = "17 compiler arguments.*" + counts
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, error):
+                    mirror.prepare_tree(pins, ["limit", name], *args)
+                self.assertEqual(list(pins.iterdir()), [])
+            dirs = mirror.prepare_tree(pins, ["limit"], *args)
+            self.assertEqual([d.name for d in dirs], ["limit", "left", "shared", "right"])
+            self.assertEqual([mirror.checked_pin(d)["define_count"] for d in dirs], [8, 10, 0, 10])
+
     def test_fetch_opt_in(self):
         with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp:
             root = Path(tmp)
