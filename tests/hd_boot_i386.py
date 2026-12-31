@@ -19,6 +19,7 @@ SLOT = 128 * 1024
 HANDOFF = 0x80000
 WELCOME = b"XilianOS 0.3-dev\r\nType help for commands.\r\n"
 SD_ATTEMPT = b"Trying XOSHD.BIN\r\nXOS SD BOOT\r\n"
+SD_RETRY = SD_ATTEMPT + b"Bad XOS1 image\r\nXOS SD BOOT\r\n"
 
 
 def check_guests(build, image, slot):
@@ -39,20 +40,24 @@ def check_guests(build, image, slot):
     print("ok HD probe, Flash installer and SD provisioner payloads")
 
 
-def boot_card(image):
+def boot_card(image, names=("XOSHD.BIN",)):
     card = SDCard()
     root = card.sectors[ROOT]
-    root[:11] = b"XOSHD   BIN"
-    root[11] = 0x20
-    pack_into("<HI", root, 26, 3, len(image))
-    for offset in range(0, len(image), 512):
-        cluster = 3 + offset // 512
-        link = cluster + 1 if offset + 512 < len(image) else 0x0fffffff
-        for base in (FAT, FAT + FAT_SIZE):
-            sector = card.sectors.setdefault(base + cluster // 128, bytearray(512))
-            pack_into("<I", sector, cluster % 128 * 4, link)
-        card.sectors[ROOT + cluster - 2] = bytearray(image[offset:offset + 512].ljust(512, b"\0"))
-    assert card.file("XOSHD.BIN") == image
+    cluster = 3
+    for index, name in enumerate(names):
+        pos = 32 * index
+        stem, ext = name.split(".")
+        root[pos:pos+11] = (stem.ljust(8) + ext).encode("ascii")
+        root[pos + 11] = 0x20
+        pack_into("<HI", root, pos + 26, cluster, len(image))
+        for offset in range(0, len(image), 512):
+            link = cluster + 1 if offset + 512 < len(image) else 0x0fffffff
+            for base in (FAT, FAT + FAT_SIZE):
+                sector = card.sectors.setdefault(base + cluster // 128, bytearray(512))
+                pack_into("<I", sector, cluster % 128 * 4, link)
+            card.sectors[ROOT + cluster - 2] = bytearray(image[offset:offset + 512].ljust(512, b"\0"))
+            cluster += 1
+        assert card.file(name) == image
     return card
 
 
@@ -81,8 +86,7 @@ def check_desktop(image):
                 super().write(port, value)
 
     video = C2()
-    card = boot_card(image)
-    card.sectors[ROOT][:11] = b"XOSBOOT BIN"
+    card = boot_card(image, ("XOSBOOT.BIN",))
     card.corrupt("XOSBOOT.BIN", len(image) - 1)
     gui = ("gui", "UI GUI Home Files")
     boot(image[16:], (gui, ("sdboot", "XOS SD BOOT\r\nBad XOS1 image"), gui),
@@ -99,15 +103,20 @@ def exercise(stage, slot, image, source, trace=None):
     streams = (b"", b"\x0b\x40\x17", b"\xff" * (2 * SLOT), slot.ljust(SLOT, b"\xff"))
     stream = deque()
     commands = []
-    key = "S" if source == "legacy" else source
+    dual = source in ("sd-retry", "sd-both-bad")
+    key = "S" if dual or source == "legacy" else source
     rx = deque(key.encode("ascii") if key in ("S", "U") else b"")
     tx = bytearray()
-    card = boot_card(image)
     if source == "legacy":
-        # A card with only the recovery filename must work on the short-name ROM.
-        root = card.sectors[ROOT]
-        root[:11] = b"XOSBOOT BIN"
-        assert card.file("XOSBOOT.BIN") == image
+        card = boot_card(image, ("XOSBOOT.BIN",))
+    elif dual:
+        # A late payload error must not prevent trying the second file.
+        card = boot_card(image, ("XOSHD.BIN", "XOSBOOT.BIN"))
+        card.corrupt("XOSHD.BIN", len(image) - 1)
+        if source == "sd-both-bad":
+            card.corrupt("XOSBOOT.BIN", len(image) - 2)
+    else:
+        card = boot_card(image)
     video = Wide()
 
     def read_port(cpu, port, size, _):
@@ -157,20 +166,31 @@ def exercise(stage, slot, image, source, trace=None):
     # Stop at both real branch destinations, before the SDK can clear BSS.
     cpu.emu_start(ENTRY, HANDOFF, timeout=60_000_000)
     assert not rx and not stream and not card.writes
-    if source == "U":
+    expected_commands = {"C": [1, 2, 3], "S": [1, 2], "U": [1, 2], "fallback": [1, 2, 3, 2]}
+    assert commands == expected_commands[key], (source, commands)
+    assert bool(card.reads) == (key not in ("C", "U"))
+    if dual:
+        # Ignore metadata reads. Require both complete data chains in order.
+        primary = card._locate("XOSHD.BIN")[1]
+        recovery = card._locate("XOSBOOT.BIN")[1]
+        assert set(primary).isdisjoint(recovery)
+        assert [lba for lba in card.reads if lba > ROOT] == primary + recovery
+    if source in ("U", "sd-both-bad"):
         pc = cpu.reg_read(x86.UC_X86_REG_EIP)
-        assert commands == [1, 2] and not card.reads and not cpu.query(uc.UC_QUERY_TIMEOUT)
-        assert pc < ENTRY + len(stage) and cpu.mem_read(pc - 1, 1) == b"\xf4", tx
-        assert b"[U] UART" in tx and b"XilianOS" not in tx
-        print("ok U: stage halted for serial recovery without handoff")
+        assert not cpu.query(uc.UC_QUERY_TIMEOUT)
+        assert ENTRY < pc < ENTRY + len(stage) and cpu.mem_read(pc - 1, 1) == b"\xf4", tx
+        assert b"[U] UART" in tx and b"XilianOS" not in tx and b"CRC OK" not in tx
+        if source == "sd-both-bad":
+            assert tx.endswith(SD_RETRY + b"Bad XOS1 image\r\n"), tx
+        print(f"ok {source}: stage halted for serial recovery without handoff")
         return
     assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF, tx
-    assert commands == {"C": [1, 2, 3], "S": [1, 2], "legacy": [1, 2], "fallback": [1, 2, 3, 2]}[source]
-    assert bool(card.reads) == (source != "C")
     assert cpu.mem_read(0x40000, len(image)) == image
     path = b"SPI C " if source == "C" else SD_ATTEMPT
     if source == "legacy":
         path += b"No XOSHD.BIN\r\nXOS SD BOOT\r\n"
+    elif source == "sd-retry":
+        path = SD_RETRY
     verified = b"XOS1 CRC OK bytes=%d\r\n" % (len(image) - 16)
     prefix = bytes(tx)
     assert tx.endswith(path + verified), tx
@@ -193,7 +213,7 @@ def exercise(stage, slot, image, source, trace=None):
         assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF and not rx and not card.writes, tx
         assert tx.split(PROMPT) == [
             WELCOME, b"\r\nOK\r\n",
-            b"\r\n" + SD_ATTEMPT + b"Bad XOS1 image\r\nXOS SD BOOT\r\nNo XOSBOOT.BIN\r\n",
+            b"\r\n" + SD_RETRY + b"No XOSBOOT.BIN\r\n",
             b"\r\nsurvived\r\n", b"\r\n" + SD_ATTEMPT + verified,
         ], tx
         assert cpu.mem_read(0x100000, len(image)) == image
@@ -252,7 +272,7 @@ def main():
     check_guests(args.build, image, slot)
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
-    for source in ("S", "legacy", "fallback", "U"):
+    for source in ("S", "legacy", "sd-retry", "sd-both-bad", "fallback", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:

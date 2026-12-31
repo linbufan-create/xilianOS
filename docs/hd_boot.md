@@ -136,9 +136,13 @@ provisioner contains the plain XOSHD.BIN. It checks each guest's success
 message outside the payload to catch accidentally swapped binaries.
 These checks detect mixed builds and do not authenticate the guest code.
 The test then boots through C and SD, verifies every byte at kernel entry
-and exercises serial recovery and failed warm reload. The optional RTL
-run checks the compact CPU with recorded NOR port operations. It does
-not exercise physical Flash timing.
+and exercises serial recovery and failed warm reload. With both SD files
+present, it corrupts the last byte of XOSHD.BIN and checks that the ROM
+reads the entire XOSBOOT.BIN chain and starts the recovery kernel. When
+both files fail CRC under forced SD boot, the stage must halt for UART
+recovery without handing off or writing to the card. The optional RTL run
+checks the compact CPU with recorded NOR port operations. It does not
+exercise physical Flash timing.
 
 ## One-time provisioning
 
