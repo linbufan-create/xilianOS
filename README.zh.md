@@ -164,6 +164,8 @@ pacman -R --noconfirm machine
 
 [三槽启动配置](docs/hd_boot.md)优先从 Flash 的 C 槽启动，也可从 SD 卡的 `XOSHD.BIN` 启动。保留旧 A、B 槽和原有的 `XOSBOOT.BIN`。
 
+当完整 XOS1 文件超过 128 KiB 时，[HD 构建脚本](scripts/build_hd.ps1)自动用 LZ4 压缩 C 槽副本。SD 卡上的 `XOSHD.BIN` 仍使用原始格式。内核有效载荷上限为 192 KiB，BSS 结束地址不得超过 0x40000。压缩后的 C 槽文件连同头部仍需装进 128 KiB，启动压缩镜像需要配套的新版 HD 引导程序。运行中的 `sdboot` 使用 0x100000 暂存候选镜像，读取或校验失败会保留 RAMFS，成功启动新内核后内存盘会重置。
+
 ![昔涟宽屏桌面，内核绘制缓存经 FPGA RTL 回放](docs/display/cyrene-wide.png)
 
 在已运行桌面内核的板子上，可以通过交互式 PowerShell 查看 C2 显存或宽屏桌面的内核绘制缓存。

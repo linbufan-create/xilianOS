@@ -9,6 +9,12 @@ $name = if ($HD) { 'spi_hd' } elseif ($Pair) { 'spi_pair' } elseif ($Spi) { 'spi
 $src = @("$root/boot/$name.c","$root/build/fatboot/module.c","$root/build/fatboot/ffunicode.c")
 $file = & "$Hardware/scripts/build_tn20_c.ps1" -Source $src
 $limit = if ($HD) { 12288 } else { 32768 }
+if ($HD) {
+  $listing = Join-Path (Split-Path $file) 'guest.lst'
+  if (Select-String -LiteralPath $listing -Pattern '\s(rep(n?z)?|bt|bsf|bsr)\s' -Quiet) {
+    throw "Unsupported compact instruction in $listing"
+  }
+}
 if ((Get-Item $file).Length -gt $limit) { throw "Stage 1 exceeds $limit byte pROM" }
 Copy-Item $file "$root/build/$name.bin"
 Write-Output "$root/build/$name.bin"

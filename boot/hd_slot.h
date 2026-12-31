@@ -4,20 +4,29 @@
 #define XOS_HD_SLOT_H
 #include "spi.h"
 #include "image.h"
+#include "hd_packed.h"
 
 #ifdef XOS_HOST_TEST
 static uint8_t image[] = {  // Allow fault injection into the host reference.
 #else
 static const uint8_t image[] = {
 #endif
-#include "../build/kernel.inc"
+#include "../build/slot_c.inc"
 };
-_Static_assert(sizeof image <= HALF_SLOT, "Slot C needs an XOS1 file <= 128 KiB");
+_Static_assert(sizeof image <= HALF_SLOT, "Slot C exceeds 128 KiB");
 
 enum hd_slot_status { HD_BAD, HD_EMPTY, HD_MATCH };
 
 static int hd_reference_ok(void) {
-  return image_ok(image, sizeof image) && nor_id() == 0x0b4017;
+  // Validate both layers before even probing the device. The XL33 guest
+  // and its embedded reference are below 0x40000.
+#ifdef XOS_HOST_TEST
+  static uint8_t stage[XOS_MAX_KERNEL + 16];
+#else
+  uint8_t *stage = (uint8_t *)0x40000;
+#endif
+  return (image_ok(image, sizeof image) || hd_expand(image, sizeof image, stage)) &&
+         nor_id() == 0x0b4017;
 }
 
 static enum hd_slot_status inspect_hd(void) {

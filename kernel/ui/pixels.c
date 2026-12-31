@@ -4,7 +4,9 @@
 #include <string.h>
 
 _Static_assert(FB_SIZE <= sizeof canvas, "shared desktop canvas");
+#if defined(XOS_HOST_TEST) || defined(XOS_PC)
 uint8_t canvas[UI_WIDE_BYTES];
+#endif
 
 void px_box(int x, int y, int w, int h, unsigned c) {
   if (x < 0) { w += x; x = 0; }

@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Execute the HD boot stage, handoff and full kernel on modeled NOR and SD.
+
+Use scripts/build_hd.ps1 without startup environment restoration. Build with
+-KeepAppSymbols and test with --require-large to exercise the warm reload.
+No media or serial devices are opened. The port models have no physical timing.
+"""
+import argparse
+from collections import deque
+from pathlib import Path
+from struct import pack_into, unpack_from
+from zlib import crc32
+
+from boot_i386 import ENTRY, IMAGE, PROMPT, RAM_END, boot, uc, x86
+from desktop_i386 import Wide
+from sd_model import FAT, FAT_SIZE, ROOT, SDCard
+
+SLOT = 128 * 1024
+HANDOFF = 0x80000
+WELCOME = b"XilianOS 0.3-dev\r\nType help for commands.\r\n"
+SD_ATTEMPT = b"Trying XOSHD.BIN\r\nXOS SD BOOT\r\n"
+
+
+def boot_card(image):
+    card = SDCard()
+    root = card.sectors[ROOT]
+    root[:11] = b"XOSHD   BIN"
+    root[11] = 0x20
+    pack_into("<HI", root, 26, 3, len(image))
+    for offset in range(0, len(image), 512):
+        cluster = 3 + offset // 512
+        link = cluster + 1 if offset + 512 < len(image) else 0x0fffffff
+        for base in (FAT, FAT + FAT_SIZE):
+            sector = card.sectors.setdefault(base + cluster // 128, bytearray(512))
+            pack_into("<I", sector, cluster % 128 * 4, link)
+        card.sectors[ROOT + cluster - 2] = bytearray(image[offset:offset + 512].ljust(512, b"\0"))
+    assert card.file("XOSHD.BIN") == image
+    return card
+
+
+def check_desktop(image):
+    # The legacy C2 wallpaper shares the idle application arena with warm
+    # boot. Poison the cache with a rejected image, then compare full frames.
+    class C2(Wide):
+        def __init__(self):
+            super().__init__()
+            self.rgb = bytearray()
+            self.graphics = False
+
+        def read(self, port):
+            if port == 0x3dc:
+                return 0
+            if port == 0x3d0:
+                return 0xb0 | (2 if len(self.rgb) >= 19200 else 0) | self.graphics
+            return super().read(port)
+
+        def write(self, port, value):
+            if port == 0x3d1:
+                self.rgb.append(value)
+            elif port == 0x3d0 and value in (0, 1, 2):
+                self.graphics = value == 1
+            elif port not in (0x3d6, 0x3d7):
+                super().write(port, value)
+
+    video = C2()
+    card = boot_card(image)
+    card.sectors[ROOT][:11] = b"XOSBOOT BIN"
+    card.corrupt("XOSBOOT.BIN", len(image) - 1)
+    gui = ("gui", "UI GUI Home Files")
+    boot(image[16:], (gui, ("sdboot", "XOS SD BOOT\r\nBad XOS1 image"), gui),
+         video=video, sd=card, timeout_us=60_000_000)
+    assert not card.writes and len(video.rgb) == 38400
+    assert video.rgb[:19200] == video.rgb[19200:]
+    print("ok C2: wallpaper redrawn after failed sdboot")
+
+
+def exercise(stage, slot, image, source, trace=None):
+    # A/B are blank. A damaged C should fall through to the SD image.
+    if source == "fallback":
+        slot = slot[:-1] + bytes([slot[-1] ^ 1])
+    streams = (b"", b"\x0b\x40\x17", b"\xff" * (2 * SLOT), slot.ljust(SLOT, b"\xff"))
+    stream = deque()
+    commands = []
+    rx = deque(source.encode("ascii") if source in ("S", "U") else b"")
+    tx = bytearray()
+    card = boot_card(image)
+    video = Wide()
+
+    def read_port(cpu, port, size, _):
+        assert size == 1
+        if port in (0x9c, 0x9d):
+            value = (0xa3 if stream else 0xa0) if port == 0x9c else stream.popleft()
+            if trace is not None:
+                trace.extend((port - 0x9c, value))
+            return value
+        if port == 0x3f8:
+            return rx.popleft()
+        if 0x90 <= port <= 0x97:
+            return card.read(port)
+        if 0x3d0 <= port <= 0x3df:
+            return video.read(port)
+        return {0x3fd: 0x20 | bool(rx), 0x99: 0x80, 0x9a: 1, 0xb0: 255}[port]
+
+    def write_port(cpu, port, size, value, _):
+        assert size == 1
+        if port == 0x9c:
+            if trace is not None:
+                trace.extend((8, value))
+            assert not stream or value == 0
+            stream.clear()
+            if value:
+                commands.append(value)
+                stream.extend(streams[value])
+        elif 0x90 <= port <= 0x95:
+            card.write(port, value)
+        elif 0x3d0 <= port <= 0x3df:
+            video.write(port, value)
+        else:
+            assert port == 0x3f8, f"Unexpected OUT {port:#x}"
+            tx.append(value)
+            if tx.endswith(b"No XOSBOOT.BIN\r\n" + PROMPT):
+                # Restore the simulated card only after the failed attempt.
+                card.corrupt("XOSHD.BIN", len(image) - 1)
+
+    cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
+    cpu.mem_map(0, RAM_END)
+    cpu.mem_write(ENTRY, b"\xa5" * len(image))
+    cpu.mem_write(ENTRY, stage)
+    cpu.reg_write(x86.UC_X86_REG_ESP, RAM_END)
+    cpu.hook_add(uc.UC_HOOK_INSN, read_port, None, 1, 0, x86.UC_X86_INS_IN)
+    cpu.hook_add(uc.UC_HOOK_INSN, write_port, None, 1, 0, x86.UC_X86_INS_OUT)
+
+    # Stop at both real branch destinations, before the SDK can clear BSS.
+    cpu.emu_start(ENTRY, HANDOFF, timeout=60_000_000)
+    assert not rx and not stream and not card.writes
+    if source == "U":
+        pc = cpu.reg_read(x86.UC_X86_REG_EIP)
+        assert commands == [1, 2] and not card.reads and not cpu.query(uc.UC_QUERY_TIMEOUT)
+        assert pc < ENTRY + len(stage) and cpu.mem_read(pc - 1, 1) == b"\xf4", tx
+        assert b"[U] UART" in tx and b"XilianOS" not in tx
+        print("ok U: stage halted for serial recovery without handoff")
+        return
+    assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF, tx
+    assert commands == {"C": [1, 2, 3], "S": [1, 2], "fallback": [1, 2, 3, 2]}[source]
+    assert bool(card.reads) == (source != "C")
+    assert cpu.mem_read(0x40000, len(image)) == image
+    path = b"SPI C " if source == "C" else SD_ATTEMPT
+    verified = b"XOS1 CRC OK bytes=%d\r\n" % (len(image) - 16)
+    prefix = bytes(tx)
+    assert tx.endswith(path + verified), tx
+
+    def handoff():
+        cpu.emu_start(HANDOFF, ENTRY, timeout=10_000_000)
+        assert cpu.reg_read(x86.UC_X86_REG_EIP) == ENTRY
+        assert cpu.reg_read(x86.UC_X86_REG_ESP) == RAM_END
+        assert cpu.mem_read(ENTRY, len(image) - 16) == image[16:]
+
+    handoff()
+    if source == "S" and len(image) > SLOT:
+        # A cold stage at 0x40000 would spill past 0x60000 into live RAMFS.
+        # The kernel must use its own staging space for a warm sdboot.
+        cpu.mem_write(0x40000, bytes(16))
+        card.corrupt("XOSHD.BIN", len(image) - 1)
+        tx.clear()
+        rx.extend(b"write /ram/private survived\rsdboot\rcat /ram/private\rsdboot\r")
+        cpu.emu_start(ENTRY, HANDOFF, timeout=60_000_000)
+        assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF and not rx and not card.writes, tx
+        assert tx.split(PROMPT) == [
+            WELCOME, b"\r\nOK\r\n",
+            b"\r\n" + SD_ATTEMPT + b"Bad XOS1 image\r\nXOS SD BOOT\r\nNo XOSBOOT.BIN\r\n",
+            b"\r\nsurvived\r\n", b"\r\n" + SD_ATTEMPT + verified,
+        ], tx
+        assert cpu.mem_read(0x100000, len(image)) == image
+        handoff()
+        print("ok sdboot: RAMFS survived failed CRC, valid retry reached kernel entry")
+
+    rx.extend(b"info\rhalt\r")
+    tx.clear()
+    cpu.emu_start(ENTRY, RAM_END, timeout=10_000_000)
+    pc = cpu.reg_read(x86.UC_X86_REG_EIP)
+    assert not rx and not cpu.query(uc.UC_QUERY_TIMEOUT) and cpu.mem_read(pc - 1, 1) == b"\xf4", tx
+    assert tx.split(PROMPT) == [
+        WELCOME,
+        b"\r\nXilianOS 0.3-dev | Xilian-32 | Tang Nano 20K | 8 MiB SDRAM\r\n",
+        b"\r\nReturning to ROM\r\n",
+    ], tx
+    print(f"ok {source}: verified {len(image) - 16} kernel bytes, info and halt")
+    return prefix + bytes(tx)
+
+
+def replay(build, trace, expected):
+    import subprocess
+    import tempfile
+    from compact_uart import ROOT, compile_cpu
+
+    setup = expected.index(PROMPT) + len(PROMPT)
+    with tempfile.TemporaryDirectory(dir=build, prefix="obj_nor_") as tmp:
+        work = Path(tmp).resolve()
+        (work / "tx.bin").write_bytes(expected)
+        (work / "rx.bin").write_bytes(b"info\rhalt\r")
+        (work / "nor.bin").write_bytes(trace)
+        env = compile_cpu(work, ROOT.parent / "x86_cpu_from_scratch", Path("C:/msys64"), True, True)
+        print("Replaying", len(trace) // 2, "NOR port operations", flush=True)
+        subprocess.run([work / "obj/sim.exe", (build / "spi_hd.bin").resolve(), "rx.bin", "tx.bin",
+                        str(setup), "--nor", "nor.bin"], cwd=work, env=env, check=True, timeout=1800)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, default=IMAGE.parent)
+    parser.add_argument("--require-large", action="store_true", help="require a kernel payload above 128 KiB")
+    parser.add_argument("--rtl", action="store_true", help="replay slot C on compact RTL")
+    args = parser.parse_args()
+    stage = (args.build / "spi_hd.bin").read_bytes()
+    slot = (args.build / "slot_c.bin").read_bytes()
+    image = (args.build / "XOSHD.BIN").read_bytes()
+    assert 0 < len(stage) <= 12288 and 16 < len(slot) <= SLOT
+    assert unpack_from("<4sIII", image) == (b"XOS1", ENTRY, len(image) - 16, crc32(image[16:]))
+    assert 16 < len(image) <= 192 * 1024 + 16
+    if len(image) > SLOT:
+        assert unpack_from("<4sIII", slot) == (b"XLC1", len(image), len(slot) - 16, crc32(slot[16:]))
+    else:
+        assert slot == image
+    if args.require_large and len(image) - 16 <= SLOT:
+        parser.error("expected a kernel payload above 128 KiB")
+    trace = bytearray() if args.rtl else None
+    expected = exercise(stage, slot, image, "C", trace)
+    for source in ("S", "fallback", "U"):
+        exercise(stage, slot, image, source)
+    check_desktop(image)
+    if args.rtl:
+        replay(args.build, trace, expected)
+    print("XILIANOS HD BOOT I386 PASS")
+
+
+if __name__ == "__main__":
+    main()

@@ -2,9 +2,12 @@
 ; Execute outside both the loader and the validated payload.
 bits 32
 org 0x80000
-    mov esi,0x40010
+%ifndef XOS_STAGE
+%define XOS_STAGE 0x40000
+%endif
+    mov esi,XOS_STAGE+16
     mov edi,0x2000
-    mov ecx,[0x40008]
+    mov ecx,[XOS_STAGE+8]
 .copy:
     mov al,[esi]
     mov [edi],al

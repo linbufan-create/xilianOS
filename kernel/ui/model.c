@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // One selection model. Keep no file descriptors live across commands.
 #include "ui.h"
+#include "pixels.h"
 #include "../app.h"
 #include "../console.h"
 #include "../video.h"
@@ -170,6 +171,7 @@ static void leave(void) {
   d.apps.args[0] = d.apps.invalid_args = 0;
   d.switching = 0;
   active = 0;
+  px_release();
   console_overlay(0);
   console_resume();
   screen_clear();

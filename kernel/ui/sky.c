@@ -4,9 +4,19 @@
 #include <string.h>
 
 #ifndef XOS_FIXTURE_UNCACHED_SKY
+#if defined(XOS_HOST_TEST) || defined(XOS_PC)
 static uint8_t sky[FB_SIZE];
+#else
+#define sky (*(uint8_t (*)[FB_SIZE])(APP_BASE + UI_WIDE_BYTES))
+#endif
 static int ready;
 #endif
+
+void px_release(void) {
+#ifndef XOS_FIXTURE_UNCACHED_SKY
+  ready = 0;
+#endif
+}
 
 static void star(int x, int y, unsigned c) {
   px_box(x-1,y,3,1,c);

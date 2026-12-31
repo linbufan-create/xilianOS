@@ -243,8 +243,12 @@ a graphical desktop or the shell. The optional [1080p30 build](docs/desktop.md#w
 fills the screen with a 320x180 indexed desktop. The Plasma-inspired layout
 includes a launcher, fixed task buttons and a RAMFS indicator. Other C2 builds use the
 160x120 RGB332 plane. The [three-slot boot image](docs/hd_boot.md) can load
-the same HD kernel from SPI Flash or an additional SD file. Use the PC keyboard
-over USB serial. Tab switches views without losing the selected file or note.
+the same HD kernel from SPI Flash or an additional SD file. For an XOS1
+file larger than 128 KiB, the [HD build](scripts/build_hd.ps1) automatically
+compresses the slot C copy with LZ4. The SD copy stays uncompressed. The
+flat kernel is limited to 192 KiB, its BSS must end by 0x40000 and the
+stored C copy must still fit 128 KiB. Use the new HD boot stage for compressed
+images. Use the PC keyboard over USB serial. Tab switches views without losing the selected file or note.
 While reading a file, switch to Notes with F2 or System with F3. Press
 F1 to return to the same folder, row and preview page. A blue line under
 Files marks a view you can resume from the panel. On the wide desktop,
@@ -1145,6 +1149,10 @@ over the first stage, resets ESP to 0x800000 and jumps to 0x2000. The SDK
 startup clears the new BSS. A missing file, read error, invalid header or CRC
 failure returns to XL32 READY. Use only trusted cards. CRC detects corruption
 and does not authenticate executable code.
+
+In a running kernel, `sdboot` reads the candidate into the idle application
+area at 0x100000. A failed read or CRC check leaves the live RAMFS intact.
+A successful handoff starts a fresh kernel session.
 
 The [packer](scripts/pack_kernel.py) emits XOS1 magic followed by three
 little-endian 32-bit words (load address 0x2000, payload byte length and IEEE

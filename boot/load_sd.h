@@ -2,12 +2,24 @@
 // Shared read-only XOS1 loader. Include after the FAT backend.
 #include "image.h"
 
+// Cold boot owns the entire low staging area. A running kernel must not
+// overwrite live RAMFS at 0x60000 while validating a large SD candidate.
+#ifdef XOS_STAGE1
+#define SD_STAGE 0x40000u
 static const uint8_t handoff[] = {
 #include "../build/handoff.inc"
 };
+#else
+#include "../kernel/elf32.h"
+#define SD_STAGE APP_BASE
+_Static_assert(APP_BASE == 0x100000u, "Match handoff_warm in scripts/handoff.ps1");
+static const uint8_t handoff[] = {
+#include "../build/handoff_warm.inc"
+};
+#endif
 
 static int load_sd_file(const char *path) {
-  uint8_t *stage = (uint8_t *)0x40000;
+  uint8_t *stage = (uint8_t *)SD_STAGE;
   FIL file;
   UINT got = 0;
   con_puts("XOS SD BOOT\r\n");

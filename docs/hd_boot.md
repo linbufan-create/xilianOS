@@ -24,9 +24,10 @@ that slot. The ROM, boot source order and recovery keys stay unchanged.
 
 The [selector](../boot/hd_image.h) checks the JEDEC ID and tries C, B,
 A and SD in that order. If none is usable the serial ROM takes over.
-Each NOR slot has 128 KiB including a 16-byte XOS1 header. Length, load
-address and payload CRC32 are checked before handoff. A crash after
-handoff cannot trigger fallback. Use trusted images and media.
+Each physical slot has 128 KiB. A and B accept plain XOS1 only. C also
+accepts a compressed XLC1 copy. All paths check the final XOS1 length,
+load address and payload CRC32 before handoff. A crash after handoff
+cannot trigger fallback. Use trusted images and media.
 
 With the boot banner visible, send one uppercase key at 562500 baud,
 8N1. Forced A or B returns to UART on a failed check. Forced SD tries
@@ -43,6 +44,41 @@ pwsh -NoProfile -File scripts/boot.ps1 -Port COM4 -Attach -Desktop GUI -Mirror
 Other selection values are `Auto`, `DesktopB`, `Recovery` and `UART`.
 Omit `-Reconfigure` to listen before a manual reload. Use one UART
 client at a time. At the menu select 1 for TUI, 2 for GUI or 3 for shell.
+
+## Kernels larger than 128 KiB
+
+The [HD build](../scripts/build_hd.ps1) keeps `build/XOSHD.BIN` and the
+SD provisioner in plain XOS1 format. It independently produces
+`build/slot_c.bin` for the NOR probe and blank-slot installer.
+
+- At or below 131072 bytes including the XOS1 header, both copies
+  are byte-identical and work with the original C reader.
+- Above that size, the [packer](../scripts/flash_pack.py) uses the same
+  WSL Ubuntu Python 3 and liblz4 as the embedded build. It round-trips
+  the whole XOS1 file through LZ4 and adds a 16-byte XLC1 header.
+  Only the new HD stage can read compressed C. A previous stage will
+  reject it and continue to the older boot sources.
+- The flat payload limit is 196608 bytes. The build also checks the
+  linked kernel including BSS ends by 0x40000. Code growth and static
+  allocations share this budget. If XLC1 still exceeds the slot, the HD
+  build stops. Use the plain SD path and select S. Do not use leftover
+  probe or installer binaries after a failed build.
+
+The XLC1 header is little-endian `<4sIII`. It holds the magic, decoded
+XOS1 file length including the inner header, raw LZ4 block length and
+IEEE CRC32 of that block. The [reader](../boot/hd_packed.h) bounds both
+lengths, checks the outer CRC, decodes exactly one block and checks the
+inner XOS1 image. The installer and probe perform the same validation.
+Checksums detect damage but do not authenticate software.
+
+Cold boot decodes into 0x40000..0x7000f at most. The A backup at 0x80000
+survives a failed C decode, including a late inner CRC error. The compressed
+input starts at 0xa0000. Only after selection succeeds does the handoff
+stub replace the backup. During a running session, `sdboot` uses 0x100000
+instead, keeping a rejected large file clear of RAMFS at 0x60000. The
+desktop also borrows the idle app area for its canvas and sky cache and
+releases them before launching an app or reloading a kernel. The ELF
+staging area, framebuffer shadow and RAMFS capacity are unchanged.
 
 ## Build and exercise without writing media
 
@@ -63,6 +99,11 @@ pwsh -NoProfile -File "$hw/scripts/build_tn20.ps1" -SlotInstaller -DesktopSlot
 pwsh -NoProfile -File "$hw/scripts/build_tn20.ps1" -Video -VideoMode 1080p30 -WideDesktop -SdWrite -FlashReader -DesktopSlot -BootImage ./build/spi_hd.bin
 ```
 
+To include GS TLS, register bit operations and COM2 in the boot configuration,
+append `-GsTls -RegBitOps -Uart2` to the final hardware build command. The
+[COM2 pin assignment](https://github.com/linbufan-create/xilian32/blob/feat/hd-scanout/docs/tn20_uart2.md)
+uses P73 and P74. Recheck resource use and timing for the selected options.
+
 The first bitstream is an **SRAM-only installer**. Never store it at
 offset zero. The second is the **boot configuration**. Inspect the timing
 and memory reports before programming. The wide profile allows 12 KiB
@@ -70,11 +111,33 @@ for the embedded stage. The OS build also produces `build/XOSHD.BIN`,
 an exact copy of the local XOS1 artifact. The local build filename
 `build/XOSBOOT.BIN` does not select the on-card name.
 
+For a large development image, retain symbols in the embedded ELF
+programs. Use a Python environment with Unicorn for the guest tests. Run
+the RTL option with Verilator and the Xilian32 checkout in the adjacent
+`x86_cpu_from_scratch` directory. These tests expect a manual-start build
+without `-RestoreEnv`.
+
+```powershell
+pwsh -NoProfile -File scripts/build_hd.ps1 -KeepAppSymbols
+wsl -d Ubuntu --exec python3 -B tests/hd_pack.py
+pwsh -NoProfile -File tests/spi_hd.ps1
+pwsh -NoProfile -File tests/install_hd.ps1
+python -B tests/hd_boot_i386.py --require-large --rtl
+```
+
+The selector test includes 192 KiB synthetic payloads, a completely full
+slot and damaged inputs. The guest test boots the built kernel through C
+and SD, verifies every byte at kernel entry and exercises serial recovery
+and failed warm reload. The optional RTL run checks the compact CPU with
+recorded NOR port operations. It does not exercise physical Flash timing.
+
 ## One-time provisioning
 
 Keep a verified boot bitstream backup, the old A and B kernels and a
 backup of important card contents. Check that NOR C is available on this
-board. Ensure stable power. A loss of power can leave C partially written,
+board. A populated C cannot be upgraded with this blank-only installer.
+For a compressed image keep the matching new boot stage and C probe together.
+The FPGA bitstream carries the stage only. The kernel is stored separately. Ensure stable power. A loss of power can leave C partially written,
 damage the FAT volume or interrupt FPGA configuration programming.
 
 1. Check the board and verify the existing configuration with the matching

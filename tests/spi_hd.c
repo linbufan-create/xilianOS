@@ -8,7 +8,8 @@
 #include "../boot/image.h"
 #include "../boot/hd_image.h"
 
-static uint8_t slots[3 * HALF_SLOT], work[2 * HALF_SLOT + 2];
+static uint8_t slots[3 * HALF_SLOT], work[0x80000 + 2];
+static uint8_t expanded[16 + 0x30000];
 static unsigned mode, pos, key, key_at, pair_reads, c_reads, c_bytes, polls;
 static unsigned c_stop = HALF_SLOT, ab_stop = NOR_SIZE, fail_pair;
 static int wrong_id, no_c;
@@ -86,19 +87,141 @@ static void expect(enum hd_source source, int input) {
   polls = pair_reads = c_reads = c_bytes = 0;
   assert(load_hd(work+1) == source && !mode);
   assert(work[0] == 0xcd && work[sizeof work-1] == 0xcd);
+  assert(work[1 + sizeof expanded] == 0xcd); // First byte beyond the XOS1 output.
   assert(pair_reads <= 2 && c_reads <= 1);
   if (input == 'A' || input == 'B' || input == 'U' || input == 'S')
     assert(!c_reads && pair_reads == 1 && !key);
   if (source == HD_A || source == HD_B || source == HD_C) {
     const uint8_t *expected = slots + (source == HD_C ? NOR_SIZE : source == HD_B ? HALF_SLOT : 0);
     unsigned size = image_word(expected+8) + 16;
-    assert(size <= HALF_SLOT && !memcmp(work+1,expected,size));
+    assert(size <= HALF_SLOT);
+    if (source == HD_C && !memcmp(expected,"XLC1",4))
+      assert(!memcmp(work+1,expanded,sizeof expanded));
+    else assert(!memcmp(work+1,expected,size));
     if (source == HD_C) assert(c_bytes == size && pair_reads == 1);
   }
 }
 
+// Raw LZ4 fixture: literals, one distance-one match and five final literals.
+// The two literal counts produce a short block and a completely full slot.
+// CRC constants for the payload, blocks and mutations come from Python zlib.
+static uint8_t *extra_length(uint8_t *p, unsigned extra) {
+  while (extra >= 255) { *p++ = 255; extra -= 255; }
+  *p++ = extra;
+  return p;
+}
+
+static void compressed(unsigned literals) {
+  assert(literals == 17 || literals == 130275);
+  memcpy(expanded,"XOS1",4);
+  word(expanded+4,0x2000);
+  word(expanded+8,0x30000);
+  word(expanded+12,0xbc9954f8);
+  memset(expanded+16,'C',0x30000);
+  uint8_t *c = slots + NOR_SIZE, *p = c + 16;
+  *p++ = 0xff;
+  p = extra_length(p,literals - 15);
+  memcpy(p,expanded,literals);
+  p += literals;
+  *p++ = 1;
+  *p++ = 0;
+  p = extra_length(p,sizeof expanded - literals - 5 - 19);
+  *p++ = 0x50;
+  memset(p,'C',5);
+  p += 5;
+  unsigned n = p - (c + 16);
+  assert(n == (literals == 17 ? 798u : 131056u));
+  memcpy(c,"XLC1",4);
+  word(c+4,sizeof expanded);
+  word(c+8,n);
+  word(c+12,literals == 17 ? 0x5140868f : 0x6696a51c);
+}
+
+static void test_compressed(void) {
+  uint8_t *c = slots + NOR_SIZE;
+  images(HALF_SLOT-16);
+  compressed(130275);
+  expect(HD_C,0);
+  expect(HD_A,'A');
+  expect(HD_B,'B');
+  expect(HD_SD,'S');
+  expect(HD_UART,'U');
+  c_stop = HALF_SLOT-1;
+  expect(HD_B,0);
+  assert(polls == 1024 && c_bytes == c_stop);
+  c_stop = HALF_SLOT;
+
+  compressed(17);
+  expect(HD_C,0);
+  c[0] ^= 1;
+  expect(HD_B,0);
+  assert(c_bytes == 16);
+  c[0] ^= 1;
+  // Reject bad output and input bounds before reading any payload.
+  const uint32_t bad[] = {0,16,sizeof expanded+1,UINT32_MAX};
+  for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+    word(c+4,bad[i]);
+    expect(HD_B,0);
+    assert(c_bytes == 16);
+  }
+  word(c+4,sizeof expanded);
+  const uint32_t bad_n[] = {0,HALF_SLOT-15,UINT32_MAX};
+  for (unsigned i = 0; i < sizeof bad_n / sizeof bad_n[0]; ++i) {
+    word(c+8,bad_n[i]);
+    expect(HD_B,0);
+    assert(c_bytes == 16);
+  }
+  word(c+8,798);
+  word(c+4,sizeof expanded-1);
+  expect(HD_B,0);
+  word(c+4,sizeof expanded);
+  c[12] ^= 1;
+  expect(HD_B,0);
+
+  // Valid outer CRCs isolate malformed LZ4 and inner XOS1 checks.
+  word(c+8,797);
+  word(c+12,0x91ecc554); // Truncated final literal.
+  expect(HD_B,0);
+  word(c+8,798);
+  c[16+19] ^= 1;
+  word(c+12,0x469ed145); // Zero match distance.
+  expect(HD_B,0);
+  c[16+19] ^= 1;
+  c[16+6] ^= 1;
+  word(c+12,0xa640beba); // Wrong load address.
+  expect(HD_B,0);
+  c[16+6] ^= 1;
+  c[16+10] ^= 1;
+  word(c+12,0xc665bfbd); // Bad inner size.
+  expect(HD_B,0);
+  c[16+10] ^= 1;
+  c[16+14] ^= 1;
+  word(c+12,0x26abdd42); // Bad inner CRC after all 192 KiB were expanded.
+  expect(HD_B,0);
+  ab_stop = 600;
+  fail_pair = 2;
+  expect(HD_A,0); // The first A backup must survive failed decompression.
+  assert(polls == 1024);
+  ab_stop = NOR_SIZE;
+  fail_pair = 0;
+  slots[NOR_SIZE-1] ^= 1;
+  expect(HD_A,0);
+  slots[HALF_SLOT-1] ^= 1;
+  expect(HD_SD,0);
+
+  // A and B remain XOS1-only, even if they hold a valid XLC1 envelope.
+  compressed(17);
+  memcpy(slots,c,HALF_SLOT);
+  memcpy(slots+HALF_SLOT,c,HALF_SLOT);
+  expect(HD_UART,'A');
+  expect(HD_UART,'B');
+  c[12] ^= 1;
+  expect(HD_SD,0);
+}
+
 int main(void) {
   assert(HALF_SLOT == 131072 && NOR_SIZE == 262144);
+  test_compressed();
   images(1);
   expect(HD_C,0);
   expect(HD_C,'?');
@@ -167,6 +290,6 @@ int main(void) {
   ab_stop = NOR_SIZE-1;
   expect(HD_A,0);
   expect(HD_UART,'B');
-  puts("SPI HD PASS: C/B/A/SD selection, forced sources, CRC, bounds, timeouts");
+  puts("SPI HD PASS: C/B/A/SD selection, forced sources, CRC, bounds, timeouts, XLC1");
   return 0;
 }

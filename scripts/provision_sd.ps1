@@ -1,9 +1,9 @@
 # Build only by default. -Install creates XOSBOOT.BIN or, with -HD, XOSHD.BIN.
 param([string]$Hardware = 'C:\Tools\x86_cpu_from_scratch', [switch]$Install, [string]$Port, [switch]$HD,
-      [ValidatePattern('\A[0-9]{4}\z')][string]$RestoreEnv)
+      [switch]$KeepAppSymbols, [ValidatePattern('\A[0-9]{4}\z')][string]$RestoreEnv)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$envOptions = @{}
+$envOptions = @{ KeepAppSymbols = $KeepAppSymbols }
 if ($PSBoundParameters.ContainsKey('RestoreEnv')) { $envOptions.RestoreEnv = $RestoreEnv }
 if ($Install -and !$Port) { throw 'Provide the ROM serial port' }
 & "$PSScriptRoot/build.ps1" -Hardware $Hardware -Pack @envOptions
