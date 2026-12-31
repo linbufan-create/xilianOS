@@ -52,7 +52,9 @@ def tree(root):
         "calc.h": "int calc(void);\n", "ignore.c": "#error unrelated\n",
     }, ["libseed<3"], ["make"])
     snapshot(root / "libseed", "libseed", {
-        "Makefile.am": "lib_LIBRARIES = libseed.a\nlibseed_a_SOURCES = seed.c seed.h\n",
+        "Makefile.am": "lib_LIBRARIES = libother.a libseed.a\nlibseed_a_SOURCES = seed.c seed.h\n"
+                       "libother_a_SOURCES = other.c\nlibother_a_CPPFLAGS = -DINTERNAL\n",
+        "other.c": "#error wrong library\n",
         "seed.h": "int seed(void);\n",
         "seed.c": "#if defined(INTERNAL)||defined(EXTRA)\n#error leak\n#endif\nint seed(void){return 10;}",
     }, tools=["automake"])
@@ -190,6 +192,35 @@ class Projects(unittest.TestCase):
         files = {"Makefile.am": b"bin_PROGRAMS = tool\ntool_SOURCES = run.c api.h\n",
                  "run.c": b"", "api.h": b"", "ignore.c": b""}
         self.assertEqual(targets.select(files, "tool").units, ["run.c"])
+        self.assertEqual(targets.select(files, "renamed").units, ["run.c"])
+
+    def test_automake_named_targets(self):
+        am = (b"TOOLS=other my-tool\nbin_PROGRAMS=$(TOOLS)\nbin_PROGRAMS+=demo\n"
+              b"AM_CPPFLAGS=-DGLOBAL\nmy_tool_SOURCES=main.c\nmy_tool_CFLAGS=-DLOCAL\n"
+              b"my_tool_LDADD=-lcalc\nother_SOURCES=bad.c\nother_CPPFLAGS=-DBAD\n"
+              b"other_LDADD=-lbad\ndemo_SOURCES=$(UNKNOWN)\n")
+        files = {"Makefile.am": am, "main.c": b"", "bad.c": b"#error"}
+        self.assertEqual(targets.select(files, "my-tool"),
+                         targets.Target("automake", ["main.c"], [], ["GLOBAL", "LOCAL"], ["calc"]))
+        files["Makefile.am"] = (b"lib_LIBRARIES=libbad.a libcalc.a\nlibbad_a_SOURCES=bad.c\n"
+                                b"libcalc_a_SOURCES=main.c\nlibcalc_a_CPPFLAGS=-DAPI\n")
+        for name in ("calc", "libcalc"):
+            with self.subTest(name=name):
+                self.assertEqual(targets.select(files, name, library=True),
+                                 targets.Target("automake", ["main.c"], [], ["API"], []))
+
+    def test_automake_ambiguous_targets(self):
+        for names in (b"other Tool", b"tool tool", b"tool ../other", b"tool ;bad"):
+            am = b"bin_PROGRAMS=" + names + b"\ntool_SOURCES=main.c\n"
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                targets.select({"Makefile.am": am, "main.c": b""}, "tool")
+        clash = b"bin_PROGRAMS=my_tool my-tool\nmy_tool_SOURCES=main.c\n"
+        with self.assertRaisesRegex(ValueError, "ambiguous Automake variable prefix"):
+            targets.select({"Makefile.am": clash, "main.c": b""}, "my-tool")
+        for am in (b"lib_LIBRARIES=calc.a libcalc.a\ncalc_a_SOURCES=main.c\nlibcalc_a_SOURCES=main.c\n",
+                   b"lib_LIBRARIES=libcalc.a libother.a\nlibother_a_SOURCES=other.h\n"):
+            with self.subTest(am=am), self.assertRaises(ValueError):
+                targets.select({"Makefile.am": am, "main.c": b"", "other.h": b""}, "calc", library=True)
 
     def test_config(self):
         files = {"Makefile.am": b"bin_PROGRAMS = app\napp_SOURCES = app.c\n",

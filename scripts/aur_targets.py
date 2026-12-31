@@ -135,17 +135,27 @@ def make_target(text, name, library, automake, files):
             yield flag
 
     flags = [flag for key in ("CPPFLAGS", "CFLAGS", "LDLIBS", "LDFLAGS") for flag in flag_words(key)]
+    options = [name] if not library else [name + ".a", "lib" + name + ".a"]
     if automake:
         targets = words("lib_LIBRARIES" if library else "bin_PROGRAMS")
-        if len(targets) != 1:
-            raise ValueError("expected one Automake program or static library")
-        prefix = re.sub(r"\W", "_", targets[0])
+        # A sole target may differ from the package name. Among several,
+        # match the original spelling before deriving Automake variable names.
+        if len(targets) > 1 and any(not re.fullmatch(r"[\w+][\w.+-]*", t, re.ASCII)
+                                    or (library and not t.endswith(".a")) for t in targets):
+            raise ValueError("expected plain Automake target names")
+        matches = targets if len(targets) == 1 else [t for t in targets if t in options]
+        if len(matches) != 1:
+            raise ValueError("no unambiguous Automake target")
+        prefix = re.sub(r"\W", "_", matches[0])
+        if sum(re.sub(r"\W", "_", t) == prefix for t in targets) != 1:
+            raise ValueError("ambiguous Automake variable prefix")
         sources = words(prefix + "_SOURCES")
+        if len(targets) > 1 and not sources:
+            raise ValueError("expected explicit sources for selected Automake target")
         for var in ("AM_CPPFLAGS", "AM_CFLAGS", prefix + "_CPPFLAGS", prefix + "_CFLAGS",
                     prefix + "_LDADD", prefix + "_LDFLAGS"):
             flags.extend(flag_words(var))
     else:
-        options = [name] if not library else [name + ".a", "lib" + name + ".a"]
         possible = [t for t in options if t in rules]
         if not possible and "all" in rules:
             possible = words("all", rules)

@@ -25,6 +25,14 @@ still contains the package's C code and should only be run if trusted.
   same expanded variable. Include paths remain relative to the project.
   Library names must match a declared dependency (with or without its
   `lib` prefix) or the built-in C runtime (`-lc`).
+- Automake selects a sole program or static library even if its name
+  differs from the package name. For several plain target names, a
+  package named `calc` must match exactly one `calc` in `bin_PROGRAMS`
+  or exactly one of `calc.a` and `libcalc.a` in `lib_LIBRARIES` for
+  a dependency. The selected target needs an explicit `_SOURCES` list.
+  Other targets' private flags and sources are ignored. Names such as
+  `my-tool` and `my_tool` cannot both identify the selected prefix
+  because they share `my_tool_SOURCES`.
 - One top-level build input selects the target. `Makefile.in` requires
   `configure.in` or `configure.ac`. `Makefile.am` may also use one of these.
   The parser recognizes literal package/version and legacy source-file

@@ -88,7 +88,7 @@ lines, including any flags or code generation found only inside them.
 | No build file | All C units in the root and `src/`, with headers under those paths and `include/` |
 | Makefile, makefile or GNUmakefile | Simple assignments and variable references, named targets with C or object prerequisites, explicit object rules and single-file implicit targets |
 | CMakeLists.txt | Literal lists, `project`, `set`, `add_executable`, static library inputs, target sources, includes, compile definitions, selected C features and library names |
-| Makefile.am | One `bin_PROGRAMS` or `lib_LIBRARIES` target, source lists and basic flags |
+| Makefile.am | A sole target or a unique [package-name match](aur_config.md#accepted-declarations) in `bin_PROGRAMS` or `lib_LIBRARIES`, with its source list and basic flags |
 | configure.ac or configure.in with Makefile.am or Makefile.in | Literal definitions and substitutions, selected header, function and type probes, generated config.h |
 
 No M4, configure probes, arbitrary commands, custom build steps or package
