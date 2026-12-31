@@ -277,7 +277,7 @@ def exercise(stage, slot, image, source, trace=None):
         pc = cpu.reg_read(x86.UC_X86_REG_EIP)
         assert not cpu.query(uc.UC_QUERY_TIMEOUT)
         assert ENTRY < pc < ENTRY + len(stage) and cpu.mem_read(pc - 1, 1) == b"\xf4", tx
-        assert b"[U] UART" in tx and b"XilianOS" not in tx and b"CRC OK" not in tx
+        assert b"[U] UART" in tx and b"XilianOS" not in tx and b"CRC OK" not in tx, tx
         if source == "sd-both-bad":
             assert tx.endswith(SD_RETRY + b"Bad XOS1 image\r\n"), tx
         if bad_choice:
@@ -365,6 +365,8 @@ def main():
     parser.add_argument("--require-large", action="store_true", help="require a kernel payload above 128 KiB")
     parser.add_argument("--rtl", action="store_true", help="replay slot C on compact RTL")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("HD boot tests require assertions. Remove -O/-OO and unset PYTHONOPTIMIZE.")
     stage = (args.build / "spi_hd.bin").read_bytes()
     slot = (args.build / "slot_c.bin").read_bytes()
     image = (args.build / "XOSHD.BIN").read_bytes()

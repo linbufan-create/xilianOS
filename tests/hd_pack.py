@@ -24,6 +24,8 @@ def reject(image, reason):
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("HD pack tests require assertions. Remove -O/-OO and unset PYTHONOPTIMIZE.")
     for n in (1, 131055, 131056):
         raw = xos(b"B" * n)
         assert slot_c(raw) == raw

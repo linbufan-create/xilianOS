@@ -119,7 +119,8 @@ For a large development image, retain symbols in the embedded ELF
 programs. Use a Python environment with Unicorn for the guest tests. Run
 the RTL option with Verilator and the Xilian32 checkout in the adjacent
 `x86_cpu_from_scratch` directory. These tests expect a manual-start build
-without `-RestoreEnv`.
+without `-RestoreEnv`. Both Python tests require assertions. Run without
+`-O` or `-OO` and leave `PYTHONOPTIMIZE` unset in both Windows and WSL.
 
 ```powershell
 pwsh -NoProfile -File scripts/build_hd.ps1 -KeepAppSymbols
