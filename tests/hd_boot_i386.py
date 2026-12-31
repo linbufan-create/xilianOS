@@ -8,7 +8,7 @@ No media or serial devices are opened. The port models have no physical timing.
 import argparse
 from collections import deque
 from pathlib import Path
-from struct import pack_into, unpack_from
+from struct import pack, pack_into, unpack_from
 from zlib import crc32
 
 from boot_i386 import ENTRY, IMAGE, PROMPT, RAM_END, boot, uc, x86
@@ -96,15 +96,40 @@ def check_desktop(image):
     print("ok C2: wallpaper redrawn after failed sdboot")
 
 
+def recovery_image(marker, size):
+    # Stop immediately at the recovered entry. Distinct lengths and bytes
+    # distinguish the two payloads even if the selector prints the wrong name.
+    payload = b"\xf4" + marker * (size - 1)
+    return pack("<4sIII", b"XOS1", ENTRY, size, crc32(payload)) + payload
+
+
 def exercise(stage, slot, image, source, trace=None):
-    # A/B are blank. A damaged C should fall through to the SD image.
+    pair = b"\xff" * (2 * SLOT)
+    expected = image
+    nor_fallback = source in ("fallback-A", "fallback-B")
     if source == "fallback":
+        # Blank A/B and a damaged C should fall through to the SD image.
         slot = slot[:-1] + bytes([slot[-1] ^ 1])
-    streams = (b"", b"\x0b\x40\x17", b"\xff" * (2 * SLOT), slot.ljust(SLOT, b"\xff"))
+    elif nor_fallback:
+        a = recovery_image(b"A", SLOT - 16)
+        b = recovery_image(b"B", 513)
+        expected = a if source == "fallback-A" else b
+        if source == "fallback-A":
+            b = b[:-1] + bytes([b[-1] ^ 1])
+        pair = a + b.ljust(SLOT, b"\xff")
+        # Flip the final literal, keeping XLC1's outer checksum valid.
+        # The stage must finish decoding before detecting the inner CRC error.
+        slot = bytearray(slot)
+        slot[-1] ^= 1
+        if slot[:4] == b"XLC1":
+            pack_into("<I", slot, 12, crc32(slot[16:]))
+    streams = (b"", b"\x0b\x40\x17", pair, slot.ljust(SLOT, b"\xff"))
     stream = deque()
     commands = []
     dual = source in ("sd-retry", "sd-both-bad")
     key = "S" if dual or source == "legacy" else source
+    if nor_fallback:
+        key = "fallback"
     rx = deque(key.encode("ascii") if key in ("S", "U") else b"")
     tx = bytearray()
     if source == "legacy":
@@ -143,6 +168,12 @@ def exercise(stage, slot, image, source, trace=None):
             stream.clear()
             if value:
                 commands.append(value)
+                if nor_fallback and commands == [1, 2, 3, 2]:
+                    # Before the second A/B read, check the full rejected C
+                    # and the backup where the handoff stub will later go.
+                    damaged = image[:-1] + bytes([image[-1] ^ 1])
+                    assert cpu.mem_read(0x40000, len(image)) == damaged
+                    assert cpu.mem_read(HANDOFF, SLOT) == pair[:SLOT]
                 stream.extend(streams[value])
         elif 0x90 <= port <= 0x95:
             card.write(port, value)
@@ -168,7 +199,7 @@ def exercise(stage, slot, image, source, trace=None):
     assert not rx and not stream and not card.writes
     expected_commands = {"C": [1, 2, 3], "S": [1, 2], "U": [1, 2], "fallback": [1, 2, 3, 2]}
     assert commands == expected_commands[key], (source, commands)
-    assert bool(card.reads) == (key not in ("C", "U"))
+    assert bool(card.reads) == (not nor_fallback and key not in ("C", "U"))
     if dual:
         # Ignore metadata reads. Require both complete data chains in order.
         primary = card._locate("XOSHD.BIN")[1]
@@ -185,13 +216,15 @@ def exercise(stage, slot, image, source, trace=None):
         print(f"ok {source}: stage halted for serial recovery without handoff")
         return
     assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF, tx
-    assert cpu.mem_read(0x40000, len(image)) == image
+    assert cpu.mem_read(0x40000, len(expected)) == expected
     path = b"SPI C " if source == "C" else SD_ATTEMPT
-    if source == "legacy":
+    if nor_fallback:
+        path = b"SPI " + source[-1].encode("ascii") + b" "
+    elif source == "legacy":
         path += b"No XOSHD.BIN\r\nXOS SD BOOT\r\n"
     elif source == "sd-retry":
         path = SD_RETRY
-    verified = b"XOS1 CRC OK bytes=%d\r\n" % (len(image) - 16)
+    verified = b"XOS1 CRC OK bytes=%d\r\n" % (len(expected) - 16)
     prefix = bytes(tx)
     assert tx.endswith(path + verified), tx
 
@@ -199,9 +232,15 @@ def exercise(stage, slot, image, source, trace=None):
         cpu.emu_start(HANDOFF, ENTRY, timeout=10_000_000)
         assert cpu.reg_read(x86.UC_X86_REG_EIP) == ENTRY
         assert cpu.reg_read(x86.UC_X86_REG_ESP) == RAM_END
-        assert cpu.mem_read(ENTRY, len(image) - 16) == image[16:]
+        assert cpu.mem_read(ENTRY, len(expected) - 16) == expected[16:]
 
     handoff()
+    if nor_fallback:
+        cpu.emu_start(ENTRY, RAM_END, count=2)
+        assert cpu.reg_read(x86.UC_X86_REG_EIP) == ENTRY + 1 and bytes(tx) == prefix
+        assert not card.reads and not card.writes
+        print(f"ok {source}: late C rejection, recovery payload verified through entry HLT")
+        return
     if source == "S" and len(image) > SLOT:
         # A cold stage at 0x40000 would spill past 0x60000 into live RAMFS.
         # The kernel must use its own staging space for a warm sdboot.
@@ -272,7 +311,7 @@ def main():
     check_guests(args.build, image, slot)
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
-    for source in ("S", "legacy", "sd-retry", "sd-both-bad", "fallback", "U"):
+    for source in ("S", "legacy", "sd-retry", "sd-both-bad", "fallback", "fallback-B", "fallback-A", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:
