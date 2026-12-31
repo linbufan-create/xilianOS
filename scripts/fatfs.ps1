@@ -1,5 +1,6 @@
 # Use the upstream ChaN release, pinned before extracting any source.
-param([switch]$Stage1)
+param([switch]$Stage1, [switch]$ShortBootNames)
+if ($ShortBootNames -and !$Stage1) { throw "Short boot names require -Stage1" }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $zip = "$root/build/ff16.zip"
@@ -22,7 +23,11 @@ try {
 }
 $config = Get-Content "$src/ffconf.h" -Raw
 $ro = [int]$Stage1.IsPresent
-foreach ($pair in "FF_FS_READONLY $ro",'FF_FS_NORTC 1','FF_FS_NOFSINFO 3','FF_FS_MINIMIZE 0','FF_CODE_PAGE 437','FF_USE_LFN 1','FF_FS_TINY 1') {
+# The HD ROM opens only XOSHD.BIN and XOSBOOT.BIN in the root.
+# Keep Unicode, directory and seek support in the running kernel.
+$minimize = if ($ShortBootNames) { 3 } else { 0 }
+$lfn = if ($ShortBootNames) { 0 } else { 1 }
+foreach ($pair in "FF_FS_READONLY $ro",'FF_FS_NORTC 1','FF_FS_NOFSINFO 3',"FF_FS_MINIMIZE $minimize",'FF_CODE_PAGE 437',"FF_USE_LFN $lfn",'FF_FS_TINY 1') {
   $name,$value = $pair.Split(' ')
   $config = $config -replace "(?m)^#define\s+$name\s+\d+", "#define $name $value"
 }

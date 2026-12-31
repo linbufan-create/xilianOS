@@ -107,7 +107,11 @@ uses P73 and P74. Recheck resource use and timing for the selected options.
 The first bitstream is an **SRAM-only installer**. Never store it at
 offset zero. The second is the **boot configuration**. Inspect the timing
 and memory reports before programming. The wide profile allows 12 KiB
-for the embedded stage. The OS build also produces `build/XOSHD.BIN`,
+for the embedded stage. The HD ROM uses a read-only FatFs subset without
+long names, directory enumeration or seeks. Keep the standard 8.3 entries
+`XOSHD.BIN` and `XOSBOOT.BIN` at the root. A long-name alias alone does not
+work in this ROM. The running kernel retains the full filesystem settings.
+The OS build also produces `build/XOSHD.BIN`,
 an exact copy of the local XOS1 artifact. The local build filename
 `build/XOSBOOT.BIN` does not select the on-card name.
 

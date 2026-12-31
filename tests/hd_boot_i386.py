@@ -81,9 +81,15 @@ def exercise(stage, slot, image, source, trace=None):
     streams = (b"", b"\x0b\x40\x17", b"\xff" * (2 * SLOT), slot.ljust(SLOT, b"\xff"))
     stream = deque()
     commands = []
-    rx = deque(source.encode("ascii") if source in ("S", "U") else b"")
+    key = "S" if source == "legacy" else source
+    rx = deque(key.encode("ascii") if key in ("S", "U") else b"")
     tx = bytearray()
     card = boot_card(image)
+    if source == "legacy":
+        # A card with only the recovery filename must work on the short-name ROM.
+        root = card.sectors[ROOT]
+        root[:11] = b"XOSBOOT BIN"
+        assert card.file("XOSBOOT.BIN") == image
     video = Wide()
 
     def read_port(cpu, port, size, _):
@@ -141,10 +147,12 @@ def exercise(stage, slot, image, source, trace=None):
         print("ok U: stage halted for serial recovery without handoff")
         return
     assert cpu.reg_read(x86.UC_X86_REG_EIP) == HANDOFF, tx
-    assert commands == {"C": [1, 2, 3], "S": [1, 2], "fallback": [1, 2, 3, 2]}[source]
+    assert commands == {"C": [1, 2, 3], "S": [1, 2], "legacy": [1, 2], "fallback": [1, 2, 3, 2]}[source]
     assert bool(card.reads) == (source != "C")
     assert cpu.mem_read(0x40000, len(image)) == image
     path = b"SPI C " if source == "C" else SD_ATTEMPT
+    if source == "legacy":
+        path += b"No XOSHD.BIN\r\nXOS SD BOOT\r\n"
     verified = b"XOS1 CRC OK bytes=%d\r\n" % (len(image) - 16)
     prefix = bytes(tx)
     assert tx.endswith(path + verified), tx
@@ -225,7 +233,7 @@ def main():
         parser.error("expected a kernel payload above 128 KiB")
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
-    for source in ("S", "fallback", "U"):
+    for source in ("S", "legacy", "fallback", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:
