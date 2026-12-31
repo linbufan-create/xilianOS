@@ -66,6 +66,14 @@ Shared dependencies count once per executable. Header-only packages
 and unused C files take no link slots. Separate executables have
 independent limits.
 
+Each explicit include directory must contain a file in the selected
+source archive, directly or in a subdirectory. Paths are case-sensitive.
+For example, `vendor/api/x.h` supplies both `-Ivendor` and `-Ivendor/api`.
+A directory containing only discarded files such as a README will be
+absent after extraction. The builder rejects that path before writing
+pins. It keeps the first occurrence of each include directory to preserve
+the compiler's search order.
+
 The builder also checks the guest's 16 compiler argument slots. The
 driver reserves four, leaving twelve for include paths and definitions.
 Each package sees its own include paths and those of its transitive

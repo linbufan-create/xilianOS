@@ -153,6 +153,38 @@ class Policy(unittest.TestCase):
             self.assertEqual(packed.extractfile("src/main.c").read(), code)
             self.assertEqual(packed.extractfile(".xaur-plan").read(), b"XAU1\nI src\nC src/main.c\n")
 
+    def test_sync_include_directories(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+
+        def snapshot(root, name, flags):
+            directory = root / name
+            directory.mkdir(exist_ok=True)
+            rule = f"CPPFLAGS = {flags}\n{name}: src/main.o\n"
+            data = bundle([("bits/Makefile", rule.encode("ascii")), ("bits/src/main.c", b"code"),
+                           ("bits/vendor/api/x.h", b""), ("bits/include/y.h", b""),
+                           ("bits/empty/README", b"ignored")])
+            (directory / "bits.tar.gz").write_bytes(data)
+            (directory / ".SRCINFO").write_bytes(metadata(data).replace(b"bitsample", name.encode()))
+
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(auto, "urlopen", side_effect=AssertionError("unexpected download")):
+            root = Path(tmp)
+            pins = root / "pins"
+            pins.mkdir()
+            snapshot(root, "good", "-I. -Ivendor/api -Ivendor -I./vendor/api -Iinclude")
+            for path in ("missing", "Vendor/api", "ven", "src/main.c", "empty"):
+                snapshot(root, "bad", "-I" + path)
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "bad: missing include"):
+                    mirror.prepare_tree(pins, ["good", "bad"], "192.168.1.8", 8080, root)
+                self.assertEqual(list(pins.iterdir()), [])
+            manifest, body = mirror.fetch("good", root / "good", library=False)
+            self.assertEqual(manifest["include_count"], 5)
+            with tarfile.open(fileobj=BytesIO(body[manifest["metadata_bytes"]:]), mode="r:gz") as packed:
+                self.assertEqual(packed.extractfile(".xaur-plan").read().splitlines(),
+                                 [b"XAU1", b"I vendor/api", b"I vendor", b"I include", b"I src",
+                                  b"C src/main.c"])
+
     def test_online(self):
         data = bundle([("a/main.c", b"ok")])
         fields = xaur.metadata("bitsample", metadata(data))

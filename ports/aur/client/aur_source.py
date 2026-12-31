@@ -43,7 +43,12 @@ def project_archive(base, files, target=None):
             # A library can be header-only or declare an explicit library target.
             target = aur_targets.select(files, base, True)
     files = dict(files)
-    includes = [d for d in target.includes if d != "."]
+    # The guest creates directories only for retained files and checks
+    # each -I path with stat. Match the archive, not the host filesystem.
+    includes = list(dict.fromkeys(d for d in target.includes if d != "."))
+    for directory in includes:
+        if not any(name.startswith(directory + "/") for name in files):
+            raise ValueError(f"{base}: missing include directory in source archive: {directory}")
     for directory in ("include", "src"):
         if any(name.startswith(directory + "/") for name in files) and directory not in includes:
             includes.append(directory)
