@@ -150,8 +150,13 @@ python -B tests/xenv_i386.py --kernel build/env-manual.bin --auto build/XilianOS
 
 The guest tests cover separate boots, occupied destinations, missing and
 corrupt slots, malformed records with recomputed checksums, node exhaustion,
-a second save and rebuilding offline. The optional `--rtl` step needs
-Verilator and the adjacent Xilian32 checkout. It checks the compact CPU
-against the recorded SD port operations during restore and the UART output
-through the rebuild. The FPGA SD controller, physical card and radio
-require separate hardware validation.
+a second save and rebuilding offline. On a copy of the simulated card the
+test rejects the final directory write for slot 0002. It checks that both
+`xenv save` and `save` block further writes, then boots again and runs
+rot13 from slot 0001. The unpublished data can still occupy FAT clusters.
+This test models a rejected sector write and cannot predict power loss.
+
+The optional `--rtl` step needs Verilator and the adjacent Xilian32
+checkout. It checks the compact CPU against the recorded SD port operations
+during restore and the UART output through the rebuild. The FPGA SD
+controller, physical card and radio require separate hardware validation.

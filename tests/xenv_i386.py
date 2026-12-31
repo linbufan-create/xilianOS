@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Persist a native xaur installation through fresh full-kernel boots on a simulated SDHC."""
 import argparse
+from copy import deepcopy
 from pathlib import Path
 from struct import Struct, pack_into, unpack_from
 from zlib import crc32
@@ -93,6 +94,37 @@ def initial(image, card, client, radio=None):
     return blob
 
 
+def second_save(image, card, blob):
+    # Fork the same card before removing rot13 and saving a new snapshot.
+    failed = deepcopy(card)
+    old_root = bytes(card.sectors[ROOT])
+    steps = [("xenv load 0001", RESTORED), REBUILD[0]]
+    run(image, card, steps + [("xenv save 0002", "Saved /sd/XAUR0002.ENV")])
+    assert card.file(SLOT) == blob
+    assert "/bin/rot13" not in records(card.file("XAUR0002.ENV"))
+    writes = card.writes[len(failed.writes):]
+    assert writes[-1] == ROOT and writes.count(ROOT) == 1
+
+    # Reject exactly the final CMD24. The SD model counts rejected writes.
+    failed.fail_write = len(card.writes)
+    uncertain = "SD commit uncertain. Check card before retry"
+    run(image, failed, steps + [
+        ("xenv save 0002", uncertain),
+        ("xenv save 0003", uncertain),
+        ("write /ram/test ok", "OK"),
+        ("save /ram/test TEST.BIN", uncertain),
+    ])
+    assert failed.writes == card.writes
+    # Both FAT copies may already allocate the new chain. Only the root
+    # should differ from the successful save, leaving slot 0001 visible.
+    assert failed.sectors == {**card.sectors, ROOT: old_root}
+    assert failed.file(SLOT) == blob
+    run(image, failed, [("xenv load 0002", "Not found"),
+                        ("xenv load 0001", RESTORED), *CHECK])
+    assert failed.writes == card.writes
+    print("ok rejected directory write: both publishers blocked, prior slot restored")
+
+
 def reboot(image, card, blob, auto):
     writes = list(card.writes)
     run(image, card, [
@@ -134,11 +166,7 @@ def reboot(image, card, blob, auto):
         run(image, card, [("xenv load 0001", "Invalid environment")] + empty)
     card.sectors[sectors[0]][:] = blob[:512]
     assert card.writes == writes
-    # Keep an old working version when recording a different installation.
-    run(image, card, [("xenv load 0001", RESTORED), REBUILD[0],
-                      ("xenv save 0002", "Saved /sd/XAUR0002.ENV")])
-    assert card.file(SLOT) == blob
-    assert "/bin/rot13" not in records(card.file("XAUR0002.ENV"))
+    second_save(image, card, blob)
     fallback = [("xenv load 0002", "Loaded /sd/XAUR0002.ENV"),
                 ("ls /ram/bin/rot13", "Not found"), success("rot13", "3-3"), CHECK[2]]
     writes = list(card.writes)
