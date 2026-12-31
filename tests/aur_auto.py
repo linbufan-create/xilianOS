@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Offline policy tests and a multi-file, recipe-free i386 build."""
 import argparse
+import bz2
 from hashlib import sha256, sha512
 from io import BytesIO
 import json
@@ -19,9 +20,9 @@ import aur_auto as auto
 import xaur
 
 
-def bundle(items, *, xz=False):
+def bundle(items, *, suffix=".tar.gz"):
     buf = BytesIO()
-    with tarfile.open(fileobj=buf, mode="w" if xz else "w:gz") as tar:
+    with tarfile.open(fileobj=buf, mode="w:gz" if suffix == ".tar.gz" else "w") as tar:
         for path, data in items:
             member = tarfile.TarInfo(path)
             if data is None:
@@ -30,7 +31,11 @@ def bundle(items, *, xz=False):
                 data = b""
             member.size = len(data)
             tar.addfile(member, BytesIO(data))
-    return lzma.compress(buf.getvalue(), preset=0) if xz else buf.getvalue()
+    if suffix == ".tar.xz":
+        return lzma.compress(buf.getvalue(), preset=0)
+    if suffix == ".tar.bz2":
+        return bz2.compress(buf.getvalue())
+    return buf.getvalue()
 
 
 def metadata(data):
@@ -77,16 +82,22 @@ class Policy(unittest.TestCase):
         sums = [sha256(v).hexdigest() for v in parts.values()]
         self.assertEqual(auto.collect(list(parts), {"sha256": sums}, parts.get, False), (parts, parts))
 
-    def test_offline_xz(self):
-        data = bundle([("bits/src/main.c", b"code"), ("bits/README", b"ignored")], xz=True)
-        inputs = {"bits.tar.xz": data}
+    def test_offline_archives(self):
+        for suffix in (".tar.xz", ".tar.bz2"):
+            with self.subTest(suffix=suffix):
+                self.check_offline_archive(suffix)
+
+    def check_offline_archive(self, suffix):
+        data = bundle([("bits/src/main.c", b"code"), ("bits/README", b"ignored")], suffix=suffix)
+        filename = "bits" + suffix
+        inputs = {filename: data}
         sums = {"sha256": [sha256(data).hexdigest()]}
-        alias = "bits.tar.xz::https://example.org/release.tar.xz"
+        alias = filename + "::https://example.org/release" + suffix
         with patch.object(auto, "urlopen", side_effect=AssertionError("unexpected download")):
-            for source in ("bits.tar.xz", alias):
+            for source in (filename, alias):
                 self.assertEqual(auto.collect([source], sums, inputs.__getitem__, False),
                                  (inputs, {"src/main.c": b"code"}))
-            for name in ("bits.tar.xz", "LICENSE.tar.xz"):
+            for name in (filename, "LICENSE" + suffix):
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, "offline snapshot"):
                     auto.collect(["https://github.com/a/b/archive/v1.tar.gz",
                                   name + "::https://github.com/a/b/archive/v2.tar.gz"],
@@ -95,30 +106,52 @@ class Policy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
                 auto.collect([alias], {"sha256": ["0" * 64]}, inputs.__getitem__, False)
 
-    def test_xz_stream_limits(self):
+    def test_offline_stream_limits(self):
         items = [("bits/main.c", b"code")]
-        data = bundle(items, xz=True)
-        with patch.dict(sys.modules, {"lzma": None}):
-            self.assertEqual(list(auto.archive(bundle(items))), [("main.c", b"code")])
-            with self.assertRaisesRegex(ValueError, "Python lzma support"):
-                list(auto.archive(data, xz=True))
-        for bad in (data[:-1], data + b"x", data + data, bundle(items)):
-            with self.subTest(size=len(bad)), self.assertRaises(ValueError):
-                list(auto.archive(bad, xz=True))
+        for suffix, module in ((".tar.xz", lzma), (".tar.bz2", bz2)):
+            data = bundle(items, suffix=suffix)
+            with self.subTest(suffix=suffix), patch.dict(sys.modules, {module.__name__: None}):
+                self.assertEqual(list(auto.archive(bundle(items))), [("main.c", b"code")])
+                with self.assertRaisesRegex(ValueError, f"Python {module.__name__} support"):
+                    list(auto.archive(data, suffix=suffix))
+            for bad in (data[:-1], data + b"x", data + data, bundle(items)):
+                with self.subTest(suffix=suffix, size=len(bad)), self.assertRaises(ValueError):
+                    list(auto.archive(bad, suffix=suffix))
+            large = module.compress(bytes(4 * auto.LIMIT + 1))
+            with self.subTest(suffix=suffix), self.assertRaisesRegex(ValueError, "exceeds 8 MiB"):
+                list(auto.archive(large, suffix=suffix))
         with patch.object(auto, "XZ_MEMORY", 1024), self.assertRaisesRegex(ValueError, "invalid .tar.xz"):
-            list(auto.archive(data, xz=True))
-        large = lzma.compress(bytes(4 * auto.LIMIT + 1), preset=0)
-        with self.assertRaisesRegex(ValueError, "exceeds 8 MiB"):
-            list(auto.archive(large, xz=True))
+            list(auto.archive(bundle(items, suffix=".tar.xz"), suffix=".tar.xz"))
 
-    def test_xz_members(self):
+    def test_offline_members(self):
         for items in ([("bits/link", None)], [("bits/../a.c", b"")],
                       [("bits/a.c", b""), ("other/b.c", b"")],
                       [("bits/a.c", b""), ("bits/A.c", b"")]):
-            data = bundle(items, xz=True)
-            with self.subTest(items=items), self.assertRaises(ValueError):
-                auto.collect(["bits.tar.xz"], {"sha256": [sha256(data).hexdigest()]},
-                             lambda _: data, False)
+            for suffix in (".tar.xz", ".tar.bz2"):
+                data = bundle(items, suffix=suffix)
+                with self.subTest(items=items, suffix=suffix), self.assertRaises(ValueError):
+                    auto.collect(["bits" + suffix], {"sha256": [sha256(data).hexdigest()]},
+                                 lambda _: data, False)
+
+    def test_bzip2_mirror(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        code = b"int main(void){return 0;}\n"
+        data = bundle([("bits/src/main.c", code), ("bits/README", b"ignored")], suffix=".tar.bz2")
+        info = metadata(data).replace(b".tar.gz", b".tar.bz2")
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(auto, "urlopen", side_effect=AssertionError("unexpected download")):
+            root = Path(tmp)
+            (root / ".SRCINFO").write_bytes(info)
+            (root / "bits.tar.bz2").write_bytes(data)
+            manifest, body = mirror.fetch("bitsample", root, library=False)
+        self.assertEqual(manifest["upstream"], {"bits.tar.bz2": sha256(data).hexdigest()})
+        self.assertEqual(manifest["units"], ["src/main.c"])
+        self.assertEqual(body[:manifest["metadata_bytes"]], info)
+        with tarfile.open(fileobj=BytesIO(body[len(info):]), mode="r:gz") as packed:
+            self.assertEqual(set(packed.getnames()), {"src/main.c", ".xaur-plan"})
+            self.assertEqual(packed.extractfile("src/main.c").read(), code)
+            self.assertEqual(packed.extractfile(".xaur-plan").read(), b"XAU1\nI src\nC src/main.c\n")
 
     def test_online(self):
         data = bundle([("a/main.c", b"ok")])

@@ -18,6 +18,8 @@ import xos_cc as cc
 
 LIMIT = 2 * 1024 * 1024
 XZ_MEMORY = 32 * 1024 * 1024
+OFFLINE_ARCHIVES = (".tar.xz", ".tar.bz2")
+ARCHIVES = (".tar.gz", *OFFLINE_ARCHIVES)
 DIGESTS = ("sha256", "sha384", "sha512")
 FIELDS = {"pkgbase", "pkgname", "pkgver", "pkgrel", "pkgdesc", "url", "arch", "license",
           "depends", "makedepends", "source", *(alg + "sums" for alg in DIGESTS)}
@@ -74,31 +76,42 @@ def plan(name, fields, *, resolve=False):
     return version, desc, entries, hashes
 
 
-def decode_xz(data, limit):
-    # Python builds without the optional lzma module can still handle gzip.
-    try:
-        import lzma
-    except ImportError as exc:
-        raise ValueError("Python lzma support required for .tar.xz") from exc
-    try:
+def decode_offline(data, suffix, limit):
+    # Load only the codec required by this snapshot.
+    if suffix == ".tar.xz":
+        try:
+            import lzma
+        except ImportError as exc:
+            raise ValueError("Python lzma support required for .tar.xz") from exc
         # Bound the decoder dictionary separately from the output size.
         decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=XZ_MEMORY)
+        invalid = lzma.LZMAError
+    elif suffix == ".tar.bz2":
+        try:
+            import bz2
+        except ImportError as exc:
+            raise ValueError("Python bz2 support required for .tar.bz2") from exc
+        decoder = bz2.BZ2Decompressor()
+        invalid = OSError
+    else:
+        raise ValueError("unsupported archive format")
+    try:
         raw = decoder.decompress(data, max_length=limit + 1)
-    except lzma.LZMAError as exc:
-        raise ValueError("invalid .tar.xz source") from exc
+    except invalid as exc:
+        raise ValueError(f"invalid {suffix} source") from exc
     if len(raw) <= limit and (not decoder.eof or decoder.unused_data):
-        raise ValueError("expected a single complete .tar.xz stream")
+        raise ValueError(f"expected a single complete {suffix} stream")
     return raw
 
 
-def archive(data, *, xz=False):
+def archive(data, *, suffix=".tar.gz"):
     # Bound decompression before tarfile reads GNU long names or PAX headers.
     try:
-        if xz:
-            raw = decode_xz(data, 4 * LIMIT)
-        else:
+        if suffix == ".tar.gz":
             with gzip.GzipFile(fileobj=BytesIO(data)) as stream:
                 raw = stream.read(4 * LIMIT + 1)
+        else:
+            raw = decode_offline(data, suffix, 4 * LIMIT)
         if len(raw) > 4 * LIMIT:
             raise ValueError("expanded source archive exceeds 8 MiB")
         root = None
@@ -118,7 +131,6 @@ def archive(data, *, xz=False):
                 if supported(parts[-1]):
                     yield "/".join(parts[1:]), tar.extractfile(item).read()
     except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
-        suffix = ".tar.xz" if xz else ".tar.gz"
         raise ValueError(f"invalid {suffix} source") from exc
 
 
@@ -152,13 +164,14 @@ def collect(entries, hashes, read, online):
         if filename.lower() in names:
             raise ValueError("duplicate source name")
         names.add(filename.lower())
-        if filename.endswith(".tar.xz") and online:
+        suffix = next((s for s in ARCHIVES if filename.endswith(s)), None)
+        if online and suffix in OFFLINE_ARCHIVES:
             raise ValueError(f"unsupported source: {filename} requires an offline snapshot")
-        if not filename.endswith((".tar.gz", ".tar.xz")) and not supported(filename):
+        if not suffix and not supported(filename):
             raise ValueError(f"unsupported source: {filename}")
-        requests.append((filename, remote))
+        requests.append((filename, remote, suffix))
     total = retained = 0
-    for i, (filename, remote) in enumerate(requests):
+    for i, (filename, remote, suffix) in enumerate(requests):
         if remote and online:
             repo, tag = remote.groups()
             with urlopen(f"https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag}", timeout=45) as f:
@@ -172,8 +185,8 @@ def collect(entries, hashes, read, online):
             if hashlib.new(alg, data).hexdigest() != sums[i].lower():
                 raise ValueError(f"{filename}: {alg} mismatch")
         inputs[filename] = data
-        if filename.endswith((".tar.gz", ".tar.xz")):
-            members = archive(data, xz=filename.endswith(".tar.xz"))
+        if suffix:
+            members = archive(data, suffix=suffix)
         else:
             members = [(filename, data)]
         for path, content in members:
