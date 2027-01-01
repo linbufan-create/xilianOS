@@ -60,6 +60,10 @@ source files. The host parses supported declarative build inputs,
 including selected Make, Automake, Autoconf and CMake targets.
 It never runs upstream PKGBUILD, configure scripts or shell recipes.
 
+`--sync` checks every requested executable name before fetching sources.
+The guest reserves `xaur` and `pacman` as installation targets. A source
+dependency named `xaur` can still be linked into another executable.
+
 Before writing source pins, `--sync` checks each requested executable
 and its dependencies against the guest linker's 14 C unit limit.
 Shared dependencies count once per executable. Header-only packages

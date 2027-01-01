@@ -592,6 +592,27 @@ class Projects(unittest.TestCase):
             dirs = mirror.prepare_tree(pins, ["app"], *args)
             self.assertEqual([mirror.checked_pin(d)["units"] for d in dirs], [["app.c"], []])
 
+    def test_sync_install_names(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp:
+            root = Path(tmp).resolve()
+            pins = root / "pins"
+            pins.mkdir()
+            args = ("192.168.1.8", 8080)
+            with patch.object(mirror, "fetch", side_effect=AssertionError("unexpected fetch")):
+                for name in ("xaur", "pacman"):
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, "reserved"):
+                        mirror.prepare_tree(pins, ["demo", name], *args)
+                self.assertEqual(list(pins.iterdir()), [])
+
+            # Only the executable becomes an installation target.
+            snapshot(root / "xaur", "xaur", {"api.h": "#define RESULT 42\n"})
+            snapshot(root / "xaur-demo", "xaur-demo", {
+                "main.c": "#include <api.h>\nint main(void){return RESULT;}\n"}, ["xaur"])
+            dirs = mirror.prepare_tree(pins, ["xaur-demo"], *args, repo=root)
+            self.assertEqual([mirror.checked_pin(d)["base"] for d in dirs], ["xaur-demo", "xaur"])
+
     def test_sync_unit_budget(self):
         # Import the AUR mirror explicitly, not the desktop scripts/mirror.py.
         with patch.object(sys, "path", [str(ROOT), *sys.path]):

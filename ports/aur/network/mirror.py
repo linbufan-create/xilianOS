@@ -293,8 +293,14 @@ def prepare_tree(work, roots, host, port, repo=None):
         pending[base] = (manifest, body)
         return project
 
+    # Check all installation targets before fetching even the first root.
+    # client.c reserves xaur at install time only, so it can be a library.
+    roots = tuple(roots)
     for root in roots:
         aur_auto.validate_name(root)
+        if root == "xaur":
+            raise ValueError("xaur: reserved installation target for xaur -S")
+    for root in roots:
         check_sync_limits(root, aur_auto.resolve(root, load))
 
     # Validate every graph before writing any pins. Preserve first-visit order.

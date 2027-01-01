@@ -73,6 +73,8 @@ def network(work, kernel, sdk):
     with serving(dirs) as address:
         radio = TCP(address, names)
         steps = initial + [
+            ("xaur -S xaur", "Installation target unavailable\r\nExit 1"),
+            ("xaur -S pacman", "Installation target unavailable\r\nExit 1"),
             ("xaur -S absent", "No mirror: absent\r\nExit 1"),
             success("depcheck", "2.10-1", cached=names, extracted=reversed(names), objects=3),
             ("linux /ram/bin/depcheck", "resolved 42\r\nExit 0"),
