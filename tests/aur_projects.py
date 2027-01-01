@@ -450,6 +450,26 @@ class Projects(unittest.TestCase):
             with self.subTest(config=config), self.assertRaises(ValueError):
                 targets.configure(config, {})
 
+    def test_autoconf_i386_sizes(self):
+        probes = (b"AC_CHECK_SIZEOF( [void *] )\nAC_CHECK_SIZEOF(void*)\n"
+                  b"AC_CHECK_SIZEOF(char *)\nAC_CHECK_SIZEOF([char*])\n"
+                  b"AC_CHECK_SIZEOF([signed short])\nAC_CHECK_SIZEOF(unsigned long)\n"
+                  b"AC_CHECK_SIZEOF([long long])\nAC_CHECK_SIZEOF([size_t])\n")
+        expected = ("#define SIZEOF_VOID_P 4\n#define SIZEOF_VOIDP 4\n"
+                    "#define SIZEOF_CHAR_P 4\n#define SIZEOF_CHARP 4\n"
+                    "#define SIZEOF_SIGNED_SHORT 2\n#define SIZEOF_UNSIGNED_LONG 4\n"
+                    "#define SIZEOF_LONG_LONG 8\n#define SIZEOF_SIZE_T 4\n")
+        files = {"app.c": b"", "Makefile.in": b"app: app.o\n"}
+        for name in ("configure.ac", "configure.in"):
+            with self.subTest(name=name):
+                content = b"AC_INIT(app.c)\nAC_CONFIG_HEADERS([config.h])\n" + probes
+                target = targets.select({**files, name: content}, "app")
+                self.assertEqual(target.config, expected)
+        for bad in ("unsigned void *", "unsigned size_t", "signed time_t", "unsigned off_t",
+                    "signed unsigned int", "void **", "void", "$TYPE", "[int], [4]"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "unsupported size probe"):
+                targets.configure(f"AC_CHECK_SIZEOF({bad})".encode("ascii"), {})
+
     def test_configure_in(self):
         files = {"app.c": b"", "configure.in": b'AC_INIT(app.c)\nAC_CONFIG_HEADER(config.h)\n'
                  b'PRODUCT=app\nAC_DEFINE_UNQUOTED(PRODUCT, "$PRODUCT")\nAC_SUBST(PRODUCT)\n'

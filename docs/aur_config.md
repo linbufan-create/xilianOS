@@ -66,6 +66,12 @@ still contains the package's C code and should only be run if trusted.
   `AC_FUNC_MMAP`, arbitrary run tests and unknown probes fail. The optional
   `strings.h` probe is recognized as absent. A generated configuration header
   requires an explicit `config.h` declaration.
+- `AC_CHECK_SIZEOF([void *])` defines `SIZEOF_VOID_P` as 4 on i386.
+  The literal spelling matters. For example, `char *` gives `SIZEOF_CHAR_P`
+  and `char*` gives `SIZEOF_CHARP`. The parser accepts these two pointer
+  types, `size_t`, `off_t`, `time_t` and the integer types `char`, `short`,
+  `int`, `long` and `long long`. Only the integer types allow a `signed`
+  or `unsigned` prefix.
 - After `project(Demo C)`, both `${PROJECT_NAME}` and `${CMAKE_PROJECT_NAME}`
   expand to `Demo` even if the package is named `demo-git`. Use
   `${PROJECT_SOURCE_DIR}/src/main.c` or `${Demo_SOURCE_DIR}/inc` for paths

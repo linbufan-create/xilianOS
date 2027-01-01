@@ -418,8 +418,11 @@ FUNCTIONS = {"getopt", "strdup", "strndup", "strtok_r", "strtol", "strtoul", "st
              "memchr", "memmove", "strnlen", "getenv", "gmtime_r", "localtime_r", "snprintf",
              "random", "srandom", "dup", "dup2", "dup3", "pread", "pwrite", "mmap", "mremap",
              "munmap", "getpagesize"}
-SIZES = {"char": 1, "short": 2, "int": 4, "long": 4, "long long": 8, "void *": 4,
-         "size_t": 4, "off_t": 4, "time_t": 4}
+INTEGER_SIZES = {"char": 1, "short": 2, "int": 4, "long": 4, "long long": 8}
+SIZES = {prefix + name: size for prefix in ("", "signed ", "unsigned ")
+         for name, size in INTEGER_SIZES.items()}
+SIZES.update({"void *": 4, "void*": 4, "char *": 4, "char*": 4,
+              "size_t": 4, "off_t": 4, "time_t": 4})
 
 
 def configure(content, files):
@@ -461,7 +464,7 @@ def configure(content, files):
         if not call:
             raise ValueError("unsupported Autoconf expression")
         op, value = call.groups()
-        if op in ("AC_CHECK_HEADERS", "AC_CHECK_FUNCS"):
+        if op in ("AC_CHECK_HEADERS", "AC_CHECK_FUNCS", "AC_CHECK_SIZEOF"):
             value = value.strip(" \t")
         plain = value[1:-1] if value.startswith("[") and value.endswith("]") else value
         if op in ("AC_PREREQ", "AM_INIT_AUTOMAKE", "AC_PREFIX_DEFAULT"):
@@ -492,10 +495,11 @@ def configure(content, files):
                 raise ValueError("unsupported Autoconf variable definition")
             header.append(f'#define {definition[1]} "{variables[definition[2]]}"')
         elif op == "AC_CHECK_SIZEOF":
-            size = SIZES.get(plain.removeprefix("unsigned "))
+            size = SIZES.get(plain)
             if size is None:
                 raise ValueError("unsupported size probe")
-            key = re.sub("[^A-Z0-9]", "_", plain.upper())
+            # Match Autoconf AS_TR_CPP for spaces and pointer stars.
+            key = plain.upper().replace(" ", "_").replace("*", "P")
             header.append(f"#define SIZEOF_{key} {size}")
         elif op in ("AC_CHECK_HEADERS", "AC_CHECK_FUNCS"):
             if not plain.strip() or not re.fullmatch(r"[\w./ \t]+", plain, re.ASCII):
