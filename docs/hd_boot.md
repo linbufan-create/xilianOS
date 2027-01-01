@@ -185,9 +185,14 @@ off, reading C or accessing SD.
 
 With both SD files present, the test corrupts the last byte of XOSHD.BIN.
 It checks that the ROM reads the entire XOSBOOT.BIN chain and starts
-the recovery kernel. When both files fail CRC under forced SD boot,
-the stage must halt for UART recovery without handing off or writing
-to the card.
+the recovery kernel. The `sd-short-recovery` case uses a separate
+513-byte recovery payload spanning two sectors with its XOS1 header.
+The test checks that the rejected image's tail remains in staging and
+fills the corresponding destination with the inverse of those bytes.
+The handoff must copy exactly 513 bytes, preserve that guard and reach
+the recovery entry HLT. When both files fail CRC under forced SD boot,
+the stage must halt for UART recovery without handing off or writing to
+the card.
 
 The `auto-all-bad` case sends no key. It corrupts the payloads of all
 three NOR slots and both SD files while keeping the headers readable.
