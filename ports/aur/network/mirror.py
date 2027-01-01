@@ -55,7 +55,7 @@ def _plan(base, info):
         raise ValueError("too many xaur dependencies")
     for spec in deps:
         aur_auto.requirement(spec)
-    return version, entries, hashes, port
+    return version, entries, hashes, port, fields.get("makedepends", ())
 
 
 def ramfs_blocks(size):
@@ -78,7 +78,7 @@ def fetch(base, snapshot=None, *, library=None):
                 info = files[".SRCINFO"]
             else:
                 info = xaur.cached(repo / ".SRCINFO", 8192)
-        version, entries, hashes, port = _plan(base, info)
+        version, entries, hashes, port, makedepends = _plan(base, info)
 
         def read(path):
             if snapshot is None and port:
@@ -93,7 +93,8 @@ def fetch(base, snapshot=None, *, library=None):
         inputs, sources = aur_auto.collect(entries, hashes, read, online=snapshot is None and not port)
         if not any(name.endswith((".c", ".h")) for name in sources):
             raise ValueError("expected C source or header files")
-        target = None if library is None else aur_targets.select(sources, base, library)
+        target = None if library is None else aur_targets.select(
+            sources, base, library, makedepends=makedepends)
         archive = project_archive(base, sources, target)
         with tarfile.open(fileobj=BytesIO(archive), mode="r:gz") as packed:
             members = packed.getnames()

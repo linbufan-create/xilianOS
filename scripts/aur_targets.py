@@ -513,7 +513,7 @@ def configure(content, files):
     return ("\n".join(header) + "\n" if configured else None), substitutions
 
 
-def select(files, name, library=False):
+def select(files, name, library=False, *, makedepends=()):
     build_files = BUILD_FILES.intersection(files)
     if len(build_files) > 1:
         raise ValueError("ambiguous build systems")
@@ -542,6 +542,9 @@ def select(files, name, library=False):
         if file == "Makefile.in":
             target.system = "autoconf"
     else:
+        # Direct C snapshots may declare gcc as their only build tool.
+        if set(makedepends) - {"gcc"}:
+            raise ValueError(f"{name}: missing supported build file for declared build tools")
         units = sorted(p for p in files if p.endswith(".c"))
         if any("/" in p and not re.fullmatch(r"src/[^/]+\.c", p) for p in units):
             raise ValueError("nested C sources need a build file")

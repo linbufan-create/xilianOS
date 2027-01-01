@@ -541,6 +541,37 @@ class Projects(unittest.TestCase):
             with self.assertRaises(ValueError):
                 xaur.automatic("depcheck", root / "depcheck", fetch_deps=True)
 
+    def test_direct_build_tools(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(xaur, "inspect", side_effect=AssertionError("network")), \
+                patch.object(auto.cc, "build", side_effect=AssertionError("compiler")):
+            root = Path(tmp).resolve()
+            pins = root / "pins"
+            pins.mkdir()
+            args = ("192.168.1.8", 8080, root)
+            snapshot(root / "api", "api", {"api.h": "#define RESULT 42\n"}, tools=["gcc"])
+            snapshot(root / "app", "app", {"app.c": '#include <api.h>\nint main(void){return RESULT;}\n'},
+                     ["api"], ["gcc"])
+            with patch.object(auto, "build", lambda work, key, load: auto.resolve(key, load)):
+                graph = xaur.automatic("app", root / "app", root)
+            self.assertEqual([p.target.system for p in graph.values()], ["direct", "direct"])
+            for tool in ("cmake", "make", "automake", "autoconf"):
+                snapshot(root / tool, tool, {"main.c": "int main(void){return 1;}\n"}, tools=["gcc", tool])
+                with self.subTest(tool=tool), self.assertRaisesRegex(ValueError, "missing supported build file"):
+                    xaur.automatic(tool, root / tool, root)
+                with self.subTest(tool=tool), self.assertRaisesRegex(ValueError, "missing supported build file"):
+                    mirror.prepare_tree(pins, ["app", tool], *args)
+                self.assertEqual(list(pins.iterdir()), [])
+            snapshot(root / "lib", "lib", {"lib.h": ""}, tools=["cmake"])
+            snapshot(root / "consumer", "consumer", {"main.c": "int main(void){return 0;}\n"}, ["lib"])
+            with self.assertRaisesRegex(ValueError, "missing supported build file"):
+                mirror.prepare_tree(pins, ["consumer"], *args)
+            self.assertEqual(list(pins.iterdir()), [])
+            dirs = mirror.prepare_tree(pins, ["app"], *args)
+            self.assertEqual([mirror.checked_pin(d)["units"] for d in dirs], [["app.c"], []])
+
     def test_sync_unit_budget(self):
         # Import the AUR mirror explicitly, not the desktop scripts/mirror.py.
         with patch.object(sys, "path", [str(ROOT), *sys.path]):

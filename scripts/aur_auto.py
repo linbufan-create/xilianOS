@@ -232,9 +232,7 @@ def project(name, rev, fields, metadata, read, online, *, library=False, pin=Non
     version, description, entries, hashes = plan(name, fields, resolve=True)
     inputs, files = collect(entries, hashes, read, online)
     inputs[".SRCINFO"] = metadata
-    target = targets.select(files, name, library)
-    if fields.get("makedepends") and target.system == "direct":
-        raise ValueError("missing supported build file for declared build tools")
+    target = targets.select(files, name, library, makedepends=fields.get("makedepends", ()))
     deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
     return Project(name, version, description, fields["license"], rev, inputs, files, target, deps, pin)
 

@@ -7,6 +7,12 @@ still contains the package's C code and should only be run if trusted.
 
 ## Accepted declarations
 
+- With no build file, `--auto` and `--sync` accept direct C sources and
+  header-only dependencies that declare either no build tools or only
+  `makedepends = gcc`. The existing compiler still builds the package.
+  This does not install GCC or guarantee support for GCC extensions.
+  Declarations of Make, CMake, Automake or Autoconf require a supported
+  build file so the planner cannot silently substitute all C files.
 - The Make parser expands `:=` at assignment and rule prerequisites
   when it reads each rule. Later assignments cannot change an earlier
   rule's source list. Variables set with `=` or a new `?=` expand on use.
