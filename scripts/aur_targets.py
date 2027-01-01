@@ -191,7 +191,28 @@ def make_target(text, name, library, automake, files):
     return Target("automake" if automake else "make", sources, inc, defs, libs)
 
 
-def cmake_target(text, name, library):
+def cmake_glob(patterns, files):
+    # A snapshot is immutable. CONFIGURE_DEPENDS needs no filesystem watcher.
+    if patterns[:1] == ["CONFIGURE_DEPENDS"]:
+        patterns = patterns[1:]
+    if not patterns:
+        raise ValueError("expected CMake source patterns")
+    selectors = set()
+    for pattern in patterns:
+        directory, slash, mask = pattern.rpartition("/")
+        if mask not in ("*.c", "*.h") or directory.endswith("/"):
+            raise ValueError(f"unsupported CMake source pattern: {pattern!r}")
+        directory = relative(directory) if slash else "."
+        selectors.add(("" if directory == "." else directory, mask[1:]))
+    # Select exact parent directories from verified input names only.
+    names = sorted(p for p in files if (p.rpartition("/")[0], p[-2:]) in selectors)
+    result = " ".join(names)
+    if len(result) > 8192:
+        raise ValueError("CMake glob result too large")
+    return result
+
+
+def cmake_target(text, name, library, files):
     variables = {"CMAKE_CURRENT_SOURCE_DIR": ".", "CMAKE_SOURCE_DIR": "."}
     targets, settings = {}, []
     generated_docs, global_defs, global_includes = set(), [], []
@@ -225,7 +246,7 @@ def cmake_target(text, name, library):
             if not match or match[1] not in generated_docs:
                 raise ValueError("unsupported custom CMake target")
             continue
-        if op not in ("include_directories", "add_compile_definitions", "add_definitions",
+        if op not in ("file", "include_directories", "add_compile_definitions", "add_definitions",
                       "target_sources", "target_compile_features",
                       "project", "set", "list", "add_executable", "add_library", "target_include_directories",
                       "target_compile_definitions", "target_link_libraries"):
@@ -247,6 +268,12 @@ def cmake_target(text, name, library):
             if key.startswith("CMAKE_") or "CACHE" in args or "PARENT_SCOPE" in args:
                 raise ValueError("unsupported CMake environment change")
             variables[key] = " ".join(args)
+        elif op == "file":
+            # Only a literal GLOB and a literal destination are supported.
+            declaration = re.match(r"\s*GLOB\s+([A-Za-z_]\w*)\s+", call[2], re.ASCII)
+            if not declaration or declaration[1].startswith("CMAKE_"):
+                raise ValueError("unsupported CMake file operation")
+            variables[declaration[1]] = cmake_glob(args[1:], files)
         elif op == "list":
             # Only list elements may use variables. Keep the operation and
             # destination literal, and snapshot expanded elements at this call.
@@ -417,7 +444,7 @@ def select(files, name, library=False):
             text = re.sub(r"@([A-Za-z_]\w*)@", lambda m: substitutions.get(m[1], m[0]), text)
             if len(text) > 65536:
                 raise ValueError("expanded Makefile too large")
-        target = (cmake_target(text, name, library) if file == "CMakeLists.txt" else
+        target = (cmake_target(text, name, library, files) if file == "CMakeLists.txt" else
                   make_target(text, name, library, file == "Makefile.am", files))
         target.config = config
         if file == "Makefile.in":

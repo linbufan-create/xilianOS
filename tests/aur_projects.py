@@ -200,6 +200,36 @@ class Projects(unittest.TestCase):
                         ValueError, "unsupported compile definition"):
                     targets.select({**files, "CMakeLists.txt": bad}, "app")
 
+    def test_cmake_snapshot_glob(self):
+        config = (b"project(app C)\nset(SRC stale.c)\n"
+                  b'file(GLOB SRC CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/*.c" inc/*.h src/*.c)\n'
+                  b"add_executable(app ${SRC})\nfile(GLOB SRC *.c)\n"
+                  b"target_sources(app PRIVATE ${SRC})\nfile(GLOB SRC absent/*.c)\n")
+        files = {p: b"" for p in ("src/z.c", "src/a.c", "src/nested/b.c", "src2/x.c",
+                                  "inc/api.h", "a.c", "main.c", "Src/c.c", "src/readme")}
+        target = targets.select({**files, "CMakeLists.txt": config}, "app")
+        self.assertEqual(target.units, ["src/a.c", "src/z.c", "a.c", "main.c"])
+        # An empty result replaces the old variable, never retaining stale units.
+        empty = b"set(SRC a.c)\nfile(GLOB SRC absent/*.c)\nadd_executable(app ${SRC})\n"
+        with self.assertRaisesRegex(ValueError, "expected 1-24 C units"):
+            targets.select({**files, "CMakeLists.txt": empty}, "app")
+
+    def test_cmake_glob_limits(self):
+        head = b"set(OP GLOB)\nset(VAR SRC)\n"
+        for args in (b"GLOB_RECURSE SRC *.c", b"READ main.c SRC", b"${OP} SRC *.c",
+                     b"GLOB ${VAR} *.c", b"GLOB CMAKE_C_FLAGS *.c", b"GLOB SRC",
+                     b"GLOB SRC CONFIGURE_DEPENDS", b"GLOB SRC RELATIVE . *.c",
+                     b"GLOB SRC /*.c", b"GLOB SRC ../*.c", b"GLOB SRC lib/../*.c",
+                     b"GLOB SRC */*.c", b"GLOB SRC src/*.cpp", b"GLOB SRC src/m*.c"):
+            text = head + b"file(" + args + b")\nadd_executable(app main.c)"
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                targets.select({"CMakeLists.txt": text, "main.c": b""}, "app")
+        text = b"file(GLOB SRC *.c *.h)\nadd_executable(app ${SRC})"
+        for files, error in (({f"u{i}.c": b"" for i in range(25)}, "expected 1-24"),
+                             ({f"{i:03d}" + "a" * 62 + ".h": b"" for i in range(125)}, "too large")):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                targets.select({**files, "CMakeLists.txt": text}, "app")
+
     def test_cmake_list_order(self):
         config = (b"set(TAIL src/c.c d.c)\nlist(APPEND SRC ${TAIL})\nset(TAIL wrong.c)\n"
                   b"list(PREPEND SRC a.c b.c)\nadd_executable(app ${SRC})\n"

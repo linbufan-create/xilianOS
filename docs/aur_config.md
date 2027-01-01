@@ -57,6 +57,14 @@ still contains the package's C code and should only be run if trusted.
   given. Later edits leave earlier target declarations unchanged.
   Use a literal operation, a plain variable name and at least one item.
   Each expanded list is limited to 8192 characters.
+- `file(GLOB SRC CONFIGURE_DEPENDS "src/*.c" include/*.h)` selects files
+  directly inside those directories from the verified snapshot. Only
+  `*.c` and `*.h` in fixed directories are supported. The parser replaces
+  `SRC` with the sorted, unique snapshot paths, matching case exactly.
+  An empty match clears the previous list. The 8192-character limit
+  applies here too. `CONFIGURE_DEPENDS` is optional and does not start
+  a filesystem watcher. Recursive searches and other `file()` operations
+  are rejected.
 - In `add_compile_definitions` and `target_compile_definitions`, both
   `LEVEL=2` and `-DLEVEL=2` produce the same definition. Keep the prefix
   attached to its name. Bare `-D`, repeated prefixes and reserved
