@@ -530,6 +530,25 @@ class Projects(unittest.TestCase):
         with self.assertRaises(ValueError):
             auto.satisfies("2.1rc1-1", ">", "2.1")
 
+    def test_dependency_version_preflight(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        for spec in ("libx>=2.1rc1", "libx<1..2", "libx>2-1.1", "libx<=1-"):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "ordered dependencies"):
+                auto.requirement(spec)
+        self.assertTrue(auto.satisfies("2.10-1", *auto.requirement("libx>=02.010-01")[1:]))
+        self.assertTrue(auto.satisfies("2.1rc1-1", *auto.requirement("libx=2.1rc1")[1:]))
+        self.assertFalse(auto.satisfies("2.10-1", *auto.requirement("libx=02.010-01")[1:]))
+
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(auto, "collect", side_effect=AssertionError("unexpected source read")):
+            root = Path(tmp).resolve()
+            snapshot(root / "demo", "demo", {"demo.c": ""}, ["libx>=2.1rc1"])
+            with self.assertRaisesRegex(ValueError, "ordered dependencies"):
+                mirror.fetch("demo", root / "demo")
+            with self.assertRaisesRegex(ValueError, "ordered dependencies"):
+                xaur.automatic("demo", root / "demo", root)
+
     def test_graph(self):
         graph = {"app": ["a", "b"], "a": ["c"], "b": ["c"], "c": []}
         seen = []

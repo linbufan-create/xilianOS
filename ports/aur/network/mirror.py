@@ -53,8 +53,6 @@ def _plan(base, info):
     deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
     if len(deps) > 12:
         raise ValueError("too many xaur dependencies")
-    for spec in deps:
-        aur_auto.requirement(spec)
     return version, entries, hashes, port, fields.get("makedepends", ())
 
 

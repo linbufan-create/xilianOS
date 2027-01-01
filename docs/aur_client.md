@@ -80,8 +80,12 @@ its shared 64 nodes include directories. No SD or Flash writes are involved.
   per package. The planner checks every edge, including shared dependencies,
   and rejects missing entries, cycles and version conflicts. It supports
   exact `=` string matches and `<`, `<=`, `>`, `>=` for dotted numeric
-  versions. A release is compared only if requested. There is no full
-  Arch version comparison, virtual provider lookup or installed DB lookup.
+  versions. A release is compared only if requested. The host checks
+  constraints from `.SRCINFO` before reading that package's source files.
+  For example, `libx>=2.10-1` and `libx=2.1rc1` are supported. The client
+  cannot order versions such as `2.1rc1`, so `libx>=2.1rc1` is rejected.
+  There is no full Arch version comparison, virtual provider lookup or
+  installed DB lookup.
 * Unversioned `glibc` and `gcc-libs` are static runtime markers. The
   `makedepends` declarations `gcc`, `make`, `cmake`, `autoconf` and
   `automake` are host build hints. These markers do not install any tools.

@@ -67,6 +67,9 @@ def plan(name, fields, *, resolve=False):
         raise ValueError("unsupported build dependencies: " + ", ".join(sorted(tools)))
     if deps and not resolve:
         raise ValueError("unavailable dependencies: " + ", ".join(sorted(deps)))
+    # Reject impossible constraints before collecting any source bytes.
+    for spec in sorted(deps):
+        requirement(spec)
     entries = fields.get("source", [])
     hashes = {alg: fields[alg + "sums"] for alg in DIGESTS if alg + "sums" in fields}
     if not 1 <= len(entries) <= 32 or not hashes:
@@ -237,11 +240,20 @@ def project(name, rev, fields, metadata, read, online, *, library=False, pin=Non
     return Project(name, version, description, fields["license"], rev, inputs, files, target, deps, pin)
 
 
+def numeric_version(version):
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:-[0-9]+)?", version):
+        raise ValueError("ordered dependencies need dotted numeric versions")
+    main, _, release = version.partition("-")
+    return tuple(map(int, main.split("."))), int(release or 0)
+
+
 def requirement(spec):
     m = re.fullmatch(r"([a-z0-9][a-z0-9._+-]{0,22})(?:(>=|<=|=|>|<)([a-zA-Z0-9._+-]{1,23}))?", spec)
     if not m:
         raise ValueError(f"unsupported dependency: {spec!r}")
     validate_name(m[1])
+    if m[2] and m[2] != "=":
+        numeric_version(m[3])
     return m.groups()
 
 
@@ -252,13 +264,7 @@ def satisfies(version, op, wanted):
     if op == "=":
         return actual == wanted
 
-    def numeric(v):
-        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:-[0-9]+)?", v):
-            raise ValueError("ordered dependencies need dotted numeric versions")
-        main, _, release = v.partition("-")
-        return tuple(map(int, main.split("."))), int(release or 0)
-
-    a, b = numeric(actual), numeric(wanted)
+    a, b = numeric_version(actual), numeric_version(wanted)
     return {">": a > b, ">=": a >= b, "<": a < b, "<=": a <= b}[op]
 
 
