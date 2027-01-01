@@ -194,6 +194,13 @@ the recovery entry HLT. When both files fail CRC under forced SD boot,
 the stage must halt for UART recovery without handing off or writing to
 the card.
 
+The `sd-size-limit` case puts a 196609-byte payload in XOSHD.BIN and
+a 196608-byte payload in XOSBOOT.BIN. Both have correct XOS1 checksums
+and occupy 385 sectors each. The first file must fail on its FAT byte
+count before any data sector is read or staging memory changes. The test
+then requires the complete recovery sector chain, checks the payload at
+entry and verifies the next byte stays intact in both memory regions.
+
 The `auto-all-bad` case sends no key. It corrupts the payloads of all
 three NOR slots and both SD files while keeping the headers readable.
 For XLC1 it recomputes the outer CRC so the stage must decode C first.

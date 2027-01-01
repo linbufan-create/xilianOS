@@ -16,6 +16,7 @@ from desktop_i386 import Wide
 from sd_model import FAT, FAT_SIZE, ROOT, SDCard
 
 SLOT = 128 * 1024
+MAX_KERNEL = 192 * 1024
 HANDOFF = 0x80000
 BOOT_BANNER = b"XOS SPI PAIR [A] recovery [B] desktop [S] SD [U] UART default C\r\n"
 WELCOME = b"XilianOS 0.3-dev\r\nType help for commands.\r\n"
@@ -159,8 +160,9 @@ def exercise(stage, slot, image, source, trace=None):
     polls, pair_reads = [], []
     last_status, c_reads = bytearray(), []
     sd_failed = source == "sd-both-bad" or all_bad
-    short_sd = source == "sd-short-recovery"
-    dual = source == "sd-retry" or short_sd or sd_failed
+    limit_sd = source == "sd-size-limit"
+    sd_probe = source == "sd-short-recovery" or limit_sd
+    dual = source == "sd-retry" or sd_probe or sd_failed
     key = source
     if bad_inner_crc or partial or source == "timeout-B":
         key = "fallback"
@@ -174,9 +176,16 @@ def exercise(stage, slot, image, source, trace=None):
     tx = bytearray()
     if source == "legacy":
         card = boot_card({"XOSBOOT.BIN": image})
+    elif limit_sd:
+        # Both files have valid lengths and CRCs internally. Only the FAT
+        # byte count can reject the first one before any payload read.
+        oversized = recovery_image(b"H", MAX_KERNEL + 1)
+        expected = recovery_image(b"R", MAX_KERNEL)
+        card = boot_card({"XOSHD.BIN": oversized, "XOSBOOT.BIN": expected})
+        untouched = b"\xa5" * len(oversized)
     elif dual:
         # A late payload error must not prevent trying the second file.
-        if short_sd:
+        if source == "sd-short-recovery":
             expected = recovery_image(b"R", 513)
         card = boot_card({"XOSHD.BIN": image, "XOSBOOT.BIN": expected})
         card.corrupt("XOSHD.BIN", len(image) - 1)
@@ -271,6 +280,9 @@ def exercise(stage, slot, image, source, trace=None):
         else:
             assert port == 0x3f8, f"Unexpected OUT {port:#x}"
             tx.append(value)
+            if limit_sd and tx.endswith(b"Bad XOS1 image\r\n"):
+                assert ROOT in card.reads and max(card.reads) == ROOT
+                assert cpu.mem_read(0x40000, len(untouched)) == untouched
             if tx.endswith(b"No XOSBOOT.BIN\r\n" + PROMPT):
                 # Restore the simulated card only after the failed attempt.
                 card.corrupt("XOSHD.BIN", len(image) - 1)
@@ -281,6 +293,8 @@ def exercise(stage, slot, image, source, trace=None):
     cpu.mem_write(ENTRY, stage)
     if partial:
         cpu.mem_write(0x40000, b"\xa5" * len(image))
+    if limit_sd:
+        cpu.mem_write(0x40000, untouched)
     if retry_a:
         cpu.mem_write(HANDOFF + SLOT - 1, b"\xa5")
     cpu.reg_write(x86.UC_X86_REG_ESP, RAM_END)
@@ -314,12 +328,17 @@ def exercise(stage, slot, image, source, trace=None):
         assert polls == list(range(512, SLOT + 1, 512)), (source, polls)
         assert pair_reads == [SLOT if key == "A" else SLOT + len(expected)], (source, pair_reads)
     if dual:
-        # Ignore metadata reads. Require both complete data chains in order.
+        # Metadata fits at or below ROOT in this single-cluster root fixture.
         primary = card._locate("XOSHD.BIN")[1]
         recovery = card._locate("XOSBOOT.BIN")[1]
         assert set(primary).isdisjoint(recovery)
-        assert [lba for lba in card.reads if lba > ROOT] == primary + recovery
-        if short_sd:
+        data_reads = [lba for lba in card.reads if lba > ROOT]
+        if limit_sd:
+            assert len(primary) == len(recovery) == 385
+            assert data_reads == recovery
+        else:
+            assert data_reads == primary + recovery
+        if source == "sd-short-recovery":
             assert len(recovery) == 2 and len(primary) > len(recovery)
     if bad_choice or source == "U" or sd_failed:
         pc = cpu.reg_read(x86.UC_X86_REG_EIP)
@@ -342,7 +361,7 @@ def exercise(stage, slot, image, source, trace=None):
         path = b"SPI " + source[-1].encode("ascii") + b" "
     elif source == "legacy":
         path += b"No XOSHD.BIN\r\nXOS SD BOOT\r\n"
-    elif source == "sd-retry" or short_sd:
+    elif dual:
         path = SD_RETRY
     verified = b"XOS1 CRC OK bytes=%d\r\n" % (len(expected) - 16)
     prefix = bytes(tx)
@@ -351,11 +370,11 @@ def exercise(stage, slot, image, source, trace=None):
         assert tx == BOOT_BANNER + b"SPI B " + verified, tx
     if retry_a:
         assert tx == BOOT_BANNER + b"SPI A " + verified, tx
-    if short_sd:
+    if sd_probe:
         assert tx == BOOT_BANNER + SD_RETRY + verified, tx
-        # A stale copy length could append rejected bytes to the recovery
-        # kernel. Poison the destination only after the stage has exited.
-        tail = card.file("XOSHD.BIN")[len(expected):]
+        # Check the staging tail, including the first byte beyond the limit.
+        # Poison the destination only after the stage has exited.
+        tail = (untouched if limit_sd else card.file("XOSHD.BIN"))[len(expected):]
         assert tail and cpu.mem_read(0x40000 + len(expected), len(tail)) == tail
         guard = bytes(byte ^ 0xff for byte in tail)
         guard_start = ENTRY + len(expected) - 16
@@ -367,11 +386,11 @@ def exercise(stage, slot, image, source, trace=None):
         assert cpu.reg_read(x86.UC_X86_REG_ESP) == RAM_END
         assert cpu.mem_read(ENTRY, len(expected) - 16) == expected[16:]
 
-    expected_reads = list(card.reads) if short_sd else []
+    expected_reads = list(card.reads) if sd_probe else []
     handoff()
-    if short_sd:
+    if sd_probe:
         assert cpu.mem_read(guard_start, len(guard)) == guard
-    if pair_boot or short_sd:
+    if pair_boot or sd_probe:
         cpu.emu_start(ENTRY, RAM_END, count=2)
         assert cpu.reg_read(x86.UC_X86_REG_EIP) == ENTRY + 1 and bytes(tx) == prefix
         assert card.reads == expected_reads and not card.writes
@@ -439,7 +458,7 @@ def main():
     image = (args.build / "XOSHD.BIN").read_bytes()
     assert 0 < len(stage) <= 12288 and 16 < len(slot) <= SLOT
     assert unpack_from("<4sIII", image) == (b"XOS1", ENTRY, len(image) - 16, crc32(image[16:]))
-    assert 16 < len(image) <= 192 * 1024 + 16
+    assert 16 < len(image) <= MAX_KERNEL + 16
     if len(image) > SLOT:
         assert unpack_from("<4sIII", slot) == (b"XLC1", len(image), len(slot) - 16, crc32(slot[16:]))
     else:
@@ -449,9 +468,10 @@ def main():
     check_guests(args.build, image, slot)
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
-    for source in ("S", "legacy", "sd-retry", "sd-short-recovery", "sd-both-bad", "wrong-capacity",
-                   "fallback", "fallback-B", "fallback-A", "retry-A", "partial-B", "wait-C", "timeout-B",
-                   "force-A", "force-B", "bad-A", "bad-B", "auto-all-bad", "U"):
+    for source in ("S", "legacy", "sd-retry", "sd-short-recovery", "sd-size-limit", "sd-both-bad",
+                   "wrong-capacity", "fallback", "fallback-B", "fallback-A", "retry-A", "partial-B",
+                   "wait-C", "timeout-B", "force-A", "force-B", "bad-A", "bad-B",
+                   "auto-all-bad", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:
