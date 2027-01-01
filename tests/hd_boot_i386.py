@@ -114,12 +114,13 @@ def exercise(stage, slot, image, source, trace=None):
     pair = b"\xff" * (2 * SLOT)
     expected = image
     all_bad = source == "auto-all-bad"
+    partial = source == "partial-B"
     nor_fallback = source in ("fallback-A", "fallback-B")
     bad_inner_crc = nor_fallback or all_bad
     bad_choice = source in ("bad-A", "bad-B")
     forced = bad_choice or source in ("force-A", "force-B")
     busy = {"wait-C": 1023, "timeout-B": 1024}.get(source, 0)
-    pair_boot = nor_fallback or forced or source == "timeout-B"
+    pair_boot = nor_fallback or partial or forced or source == "timeout-B"
     # Use identical valid slots on both sides of the busy timeout.
     if pair_boot or busy or all_bad:
         a = recovery_image(b"A", SLOT - 16)
@@ -134,6 +135,12 @@ def exercise(stage, slot, image, source, trace=None):
     if source == "fallback":
         # Blank A/B and a damaged C should fall through to the SD image.
         slot = slot[:-1] + bytes([slot[-1] ^ 1])
+    elif partial:
+        # Only the first 256-byte installer page reached the erased slot.
+        # Keep the original header, including its length and checksum.
+        assert len(slot) > 256
+        slot = slot[:256].ljust(len(slot), b"\xff")
+        assert crc32(slot[16:]) != unpack_from("<I", slot, 12)[0]
     elif bad_inner_crc:
         # Flip the final literal, keeping XLC1's outer checksum valid.
         # The stage must finish decoding before detecting the inner CRC error.
@@ -153,7 +160,7 @@ def exercise(stage, slot, image, source, trace=None):
     sd_failed = source == "sd-both-bad" or all_bad
     dual = source == "sd-retry" or sd_failed
     key = source
-    if bad_inner_crc or source == "timeout-B":
+    if bad_inner_crc or partial or source == "timeout-B":
         key = "fallback"
     elif dual or source == "legacy":
         key = "S"
@@ -217,19 +224,25 @@ def exercise(stage, slot, image, source, trace=None):
             if commands == [1] and not value:
                 # Measure consumption before the stop command discards the tail.
                 id_reads.append(len(jedec) - len(stream))
-            if (forced or all_bad) and commands[-1:] == [2] and not value:
+            if commands[-1:] == [2] and not value:
                 pair_reads.append(len(pair) - len(stream))
-            if (busy or all_bad) and commands == [1, 2, 3] and not value:
+            if commands == [1, 2, 3] and not value:
                 c_reads.append(SLOT - len(stream))
             stream.clear()
             if value:
                 commands.append(value)
-                if bad_inner_crc and commands == [1, 2, 3, 2]:
-                    # Before the second A/B read, check the full rejected C
-                    # and the backup where the handoff stub will later go.
-                    damaged = image[:-1] + bytes([image[-1] ^ 1])
-                    assert cpu.mem_read(0x40000, len(image)) == damaged
+                if (bad_inner_crc or partial) and commands == [1, 2, 3, 2]:
+                    # Check rejected C and saved A before advancing to B.
                     assert cpu.mem_read(HANDOFF, SLOT) == pair[:SLOT]
+                    if bad_inner_crc:
+                        damaged = image[:-1] + bytes([image[-1] ^ 1])
+                        assert cpu.mem_read(0x40000, len(image)) == damaged
+                    elif slot[:4] == b"XLC1":
+                        # A bad outer CRC must stop before any LZ4 output.
+                        assert cpu.mem_read(0xa0000, len(slot)) == slot
+                        assert cpu.mem_read(0x40000, len(image)) == b"\xa5" * len(image)
+                    else:
+                        assert cpu.mem_read(0x40000, len(slot)) == slot
                 stream.extend(streams[value])
         elif 0x90 <= port <= 0x95:
             if wrong_capacity:
@@ -252,6 +265,8 @@ def exercise(stage, slot, image, source, trace=None):
     cpu.mem_map(0, RAM_END)
     cpu.mem_write(ENTRY, b"\xa5" * len(image))
     cpu.mem_write(ENTRY, stage)
+    if partial:
+        cpu.mem_write(0x40000, b"\xa5" * len(image))
     cpu.reg_write(x86.UC_X86_REG_ESP, RAM_END)
     cpu.hook_add(uc.UC_HOOK_INSN, read_port, None, 1, 0, x86.UC_X86_INS_IN)
     cpu.hook_add(uc.UC_HOOK_INSN, write_port, None, 1, 0, x86.UC_X86_INS_OUT)
@@ -266,6 +281,8 @@ def exercise(stage, slot, image, source, trace=None):
     assert bool(card.reads) == (key == "S" or source == "fallback" or wrong_capacity or all_bad)
     if wrong_capacity:
         assert [lba for lba in card.reads if lba > ROOT] == card._locate("XOSHD.BIN")[1]
+    if partial:
+        assert c_reads == [len(slot)] and pair_reads == [SLOT, SLOT + len(expected)]
     if busy:
         # nor_byte has 1024 polls per byte. The final poll can still succeed.
         if source == "wait-C":
@@ -309,6 +326,8 @@ def exercise(stage, slot, image, source, trace=None):
     verified = b"XOS1 CRC OK bytes=%d\r\n" % (len(expected) - 16)
     prefix = bytes(tx)
     assert tx.endswith(path + verified), tx
+    if partial:
+        assert tx == BOOT_BANNER + b"SPI B " + verified, tx
 
     def handoff():
         cpu.emu_start(HANDOFF, ENTRY, timeout=10_000_000)
@@ -396,7 +415,7 @@ def main():
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
     for source in ("S", "legacy", "sd-retry", "sd-both-bad", "wrong-capacity", "fallback",
-                   "fallback-B", "fallback-A", "wait-C", "timeout-B", "force-A", "force-B",
+                   "fallback-B", "fallback-A", "partial-B", "wait-C", "timeout-B", "force-A", "force-B",
                    "bad-A", "bad-B", "auto-all-bad", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)

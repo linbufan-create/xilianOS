@@ -149,6 +149,14 @@ backups are valid and A when B also fails CRC. These two cases use
 distinct synthetic XOS1 payloads. The test verifies the copied bytes and
 executes their entry HLT without accessing the simulated SD card.
 
+The `partial-B` case models an interrupted C installation. Only the first
+256-byte page is present, including the intact length and CRC fields.
+All later bytes read as `0xff`. The test checks that the stage reads the
+declared length, preserves A and boots B without SD access. For raw
+XOS1 it compares the rejected bytes in SDRAM. For XLC1 it checks the
+compressed input and verifies that the entire output buffer still holds
+its initial pattern when the second A/B read begins.
+
 The guest test also delays the final stored byte of a valid C image.
 After 1023 busy responses, the next poll must read that byte and boot
 C. After 1024 busy responses, the stage must close the reader without
