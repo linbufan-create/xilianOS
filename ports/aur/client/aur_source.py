@@ -65,6 +65,9 @@ def project_archive(base, files, target=None):
             for value in values:
                 if len(value) > 80 or not re.fullmatch(r"[a-zA-Z0-9+_./=-]+", value):
                     raise ValueError("unsupported guest plan field")
+                # sync.c and xtcc.c allow 63 name bytes plus a terminator.
+                if key == "D" and len(value.partition("=")[0]) > 63:
+                    raise ValueError(f"{base}: macro name exceeds the guest limit of 63 bytes")
                 lines.append(key + " " + value)
         plan = ("\n".join(lines) + "\n").encode("ascii")
         if len(plan) > 2048:

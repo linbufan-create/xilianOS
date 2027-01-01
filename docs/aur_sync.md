@@ -79,7 +79,9 @@ driver reserves four, leaving twelve for include paths and definitions.
 Each package sees its own include paths and those of its transitive
 dependencies. Each package root takes one path. Shared dependencies
 count once, and only the current package's definitions count, including
-`HAVE_CONFIG_H=1` for generated headers. The manifest records local
+`HAVE_CONFIG_H=1` for generated headers. A command-line macro name can
+use up to 63 ASCII bytes. The full `NAME` or `NAME=VALUE` field can use
+up to 80 bytes, excluding the `-D` prefix. The manifest records local
 counts in `include_count` and `define_count`.
 
 Each `xaur -S` invocation can collect up to eight distinct `license` values

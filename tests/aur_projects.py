@@ -522,6 +522,30 @@ class Projects(unittest.TestCase):
             dirs = mirror.prepare_tree(pins, ["first", "second"], *args)
             self.assertEqual([d.name for d in dirs], ["first", "part", "shared", "second"])
 
+    def test_sync_macro_lengths(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(xaur, "inspect", side_effect=AssertionError("network")):
+            root = Path(tmp)
+            pins = root / "pins"
+            pins.mkdir()
+            args = ("192.168.1.8", 8080, root)
+            key = "M" * 63
+            full = key + "=" + "1" * 16
+            for name, macro in (("fit", full), ("bare", key + "X"),
+                                ("assigned", key + "X=1"), ("long", full + "1")):
+                snapshot(root / name, name, {
+                    "Makefile": f"CPPFLAGS=-D{macro}\n{name}: main.o\n",
+                    "main.c": "int main(void){return 0;}\n"})
+            for name, error in (("bare", "macro name"), ("assigned", "macro name"),
+                                ("long", "guest plan field")):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, error):
+                    mirror.prepare_tree(pins, ["fit", name], *args)
+                self.assertEqual(list(pins.iterdir()), [])
+            directories = mirror.prepare_tree(pins, ["fit"], *args)
+            self.assertEqual(mirror.checked_pin(directories[0])["define_count"], 1)
+
     def test_sync_argument_budget(self):
         with patch.object(sys, "path", [str(ROOT), *sys.path]):
             from ports.aur.network import mirror
