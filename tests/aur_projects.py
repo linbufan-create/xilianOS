@@ -17,10 +17,11 @@ import aur_targets as targets
 import xaur
 
 
-def snapshot(directory, name, content, deps=(), tools=()):
+def snapshot(directory, name, content, deps=(), tools=(), licenses=("MIT",)):
     directory.mkdir(parents=True)
     lines = [f"pkgbase = {name}", f"pkgname = {name}", "pkgver = 2.10", "pkgrel = 1",
-             "arch = any", "pkgdesc = Fixture", "license = MIT"]
+             "arch = any", "pkgdesc = Fixture"]
+    lines.extend("license = " + label for label in licenses)
     lines.extend("depends = " + d for d in deps)
     lines.extend("makedepends = " + d for d in tools)
     for path, source in content.items():
@@ -496,6 +497,30 @@ class Projects(unittest.TestCase):
             dirs = mirror.prepare_tree(pins, ["fit"], *args)
             self.assertEqual({d.name: mirror.checked_pin(d)["source_blocks"] for d in dirs},
                              {"fit": 47, "part": 54, "shared": 54})
+
+    def test_sync_license_budget(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(xaur, "inspect", side_effect=AssertionError("network")):
+            root = Path(tmp).resolve()
+            snapshot(root / "shared", "shared", {"api.h": ""}, licenses=[
+                "MIT", "ISC", "Zlib", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"])
+            snapshot(root / "part", "part", {"part.h": ""}, ["shared"], licenses=["MIT", "GPL3"])
+            # Each root has its own budget. The guest trims outer spaces
+            # and compares labels case-sensitively across the entire graph.
+            for name, labels in (("first", [" MIT", "BSL-1.0"]), ("second", ["MPL-2.0"]),
+                                 ("over", ["mit", "BSL-1.0"])):
+                snapshot(root / name, name, {name + ".c": "int main(void){return 0;}\n"},
+                         ["part"], licenses=labels)
+            pins = root / "pins"
+            pins.mkdir()
+            args = ("192.168.1.8", 8080, root)
+            with self.assertRaisesRegex(ValueError, "over: 9 distinct licenses.*8"):
+                mirror.prepare_tree(pins, ["first", "over"], *args)
+            self.assertEqual(list(pins.iterdir()), [])
+            dirs = mirror.prepare_tree(pins, ["first", "second"], *args)
+            self.assertEqual([d.name for d in dirs], ["first", "part", "shared", "second"])
 
     def test_sync_argument_budget(self):
         with patch.object(sys, "path", [str(ROOT), *sys.path]):

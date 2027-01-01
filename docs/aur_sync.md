@@ -82,6 +82,12 @@ count once, and only the current package's definitions count, including
 `HAVE_CONFIG_H=1` for generated headers. The manifest records local
 counts in `include_count` and `define_count`.
 
+Each `xaur -S` invocation can collect up to eight distinct `license` values
+across the requested package and its transitive dependencies. The host
+checks each root separately before writing any pins. Like the client, it
+trims surrounding whitespace and compares values case-sensitively. This
+check leaves the original `.SRCINFO` bytes intact.
+
 Before publishing any pins, `--sync` also rejects a dependency graph
 that needs more than 64 RAMFS nodes at link time. It counts the root,
 compiler, runtime object, pacman, source caches, extracted files and

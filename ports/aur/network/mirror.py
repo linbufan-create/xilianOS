@@ -19,6 +19,8 @@ BUILD = ROOT / "build"
 # client/sync.c reserves two link arguments and four compile arguments.
 MAX_SYNC_ARGS = 16
 MAX_SYNC_UNITS = MAX_SYNC_ARGS - 2
+# client/client.c collects source licenses across one -S invocation.
+MAX_SYNC_LICENSES = 8
 # kernel/ramfs.c includes the mount root in this limit.
 MAX_RAMFS_NODES = 64
 RAMFS_BLOCK_BYTES = 4096
@@ -226,6 +228,11 @@ def check_sync_limits(root, graph):
     if count > MAX_SYNC_UNITS:
         raise ValueError(f"{root}: {count} C units exceed the xaur limit of {MAX_SYNC_UNITS}")
 
+    licenses = {label.strip() for pkg in graph.values() for label in pkg.licenses}
+    if len(licenses) > MAX_SYNC_LICENSES:
+        raise ValueError(f"{root}: {len(licenses)} distinct licenses exceed the xaur limit "
+                         f"of {MAX_SYNC_LICENSES}")
+
     # resolve() returns dependencies first. Headers are transitive, while
     # definitions are local to each package, including header-only libraries.
     visible = {}
@@ -277,6 +284,7 @@ def prepare_tree(work, roots, host, port, repo=None):
         deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
         target = SimpleNamespace(links=manifest["links"], units=manifest["units"])
         project = SimpleNamespace(version=manifest["version"], dependencies=deps, target=target,
+                                  licenses=fields["license"],
                                   members=manifest["members"], source_blocks=manifest["source_blocks"],
                                   include_count=manifest["include_count"],
                                   define_count=manifest["define_count"])
