@@ -17,8 +17,15 @@ still contains the package's C code and should only be run if trusted.
   lists and prerequisites. Each word ending in `.c` becomes an object
   name. Other words stay unchanged. An explicit object rule can select
   a different C source. The source list can reference plain variables.
-  Nested substitutions, pattern replacements and Make functions are
-  outside this subset.
+- Make and Automake accept `SRC := $(wildcard src/*.c lib/*.c)` and
+  `OBJ = $(SRC:.c=.o)`. Each pattern matches only immediate, non-hidden
+  files in the verified snapshot. Matches are sorted per pattern and
+  concatenated in declaration order. Directory variables such as
+  `$(wildcard $(DIR)/*.h)` follow the assignment rules above. Only
+  `*.c` and `*.h` are supported. An expression with no matches is
+  rejected to avoid compiling an unrelated implicit source. Nested
+  object substitutions, pattern replacements and other Make functions
+  are outside this subset.
 - Make and Automake flag variables accept both joined and separate
   operands, such as `-Iinc` or `-I inc`, `-DLEVEL=2` or `-D LEVEL=2`,
   and `-lcalc` or `-l calc`. An option and its operand must occur in the

@@ -112,6 +112,38 @@ class Projects(unittest.TestCase):
                 target = targets.select({**files, "Makefile": text}, "app")
                 self.assertEqual(target.units, ["src/real.c", "extra.c"])
 
+    def test_make_snapshot_wildcard(self):
+        files = {p: b"" for p in ("a.c", "src/z.c", "src/b.c", "src/.hidden.c", "src/sub/c.c",
+                                  "lib/x.c", "inc/api.h", "src/k.h", "other/real.c")}
+        config = (b"D=src\nSRC := $(wildcard $(D)/*.c *.c)\nLATER = ${wildcard ${D}/*.c}\n"
+                  b"D=lib\nOBJ = $(SRC:.c=.o)\napp: $(OBJ) ${LATER:.c=.o} $(wildcard inc/*.h)\n"
+                  b"D=other\nsrc/z.o: other/real.c\n")
+        target = targets.select({**files, "Makefile": config}, "app")
+        self.assertEqual(target.units, ["src/b.c", "other/real.c", "a.c", "lib/x.c"])
+        am = b"bin_PROGRAMS=app\napp_SOURCES=$(wildcard ./src/*.c lib/*.c)\n"
+        self.assertEqual(targets.select({**files, "Makefile.am": am}, "app").units,
+                         ["src/b.c", "src/z.c", "lib/x.c"])
+
+    def test_make_wildcard_limits(self):
+        for expr in (b"$(wildcard /*.c)", b"$(wildcard ../*.c)", b"$(wildcard **/*.c)",
+                     b"$(wildcard *.cpp)", b"$(wildcard absent/*.c)", b"$(wildcard $(shell false))",
+                     b"$(wildcard $(UNKNOWN)/*.c)", b"$($(FN) *.c)", b"$(wildcard *.c}",
+                     b"$(wildcard *.c) " * 65):
+            text = b"FN=wildcard\napp: " + expr
+            with self.subTest(expr=expr[:48]), self.assertRaises(ValueError):
+                targets.select({"Makefile": text, "app.c": b""}, "app")
+        for text in (b"SRC:=$(wildcard $(D)/*.c)\nD=src\napp: $(SRC)",
+                     b"SRC=$(wildcard *.c)\nOBJ=$(SRC:.c=.o)\napp: $(OBJ:.c=.o)"):
+            with self.assertRaises(ValueError):
+                targets.select({"Makefile": text, "app.c": b"", "src/app.c": b""}, "app")
+        with self.assertRaises(ValueError):
+            targets.select({"CMakeLists.txt": b"add_executable(app $(wildcard *.c))", "app.c": b""}, "app")
+        files = {f"u{i}.c": b"" for i in range(25)}
+        with self.assertRaisesRegex(ValueError, "expected 1-24"):
+            targets.select({**files, "Makefile": b"app: $(wildcard *.c)"}, "app")
+        with self.assertRaisesRegex(ValueError, "unresolved Make expression"):
+            targets.select({**files, "Makefile": b"app: $(wildcard " + b"*.c " * 80 + b")"}, "app")
+
     def test_make_object_list_limits(self):
         for text in (b"app: $(SRC:.c=.o)\nSRC=app.c", b"SRC=$(SRC:.c=.o)\napp: $(SRC:.c=.o)",
                      b"SRC=app.c\napp: $(SRC:.c=.o}", b"SRC=app.c\napp: $(SRC:%.c=%.o)",

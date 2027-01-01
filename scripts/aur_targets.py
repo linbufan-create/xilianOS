@@ -7,6 +7,9 @@ BUILD_FILES = {"Makefile", "makefile", "GNUmakefile", "CMakeLists.txt", "Makefil
 TOOLS = {"make", "cmake", "automake", "autoconf", "gcc"}
 VAR = re.compile(r"\$\(([A-Za-z_]\w*)\)|\$\{([A-Za-z_]\w*)\}", re.ASCII)
 MAKE_OBJECTS = re.compile(r"\$\(([A-Za-z_]\w*):\.c=\.o\)|\$\{([A-Za-z_]\w*):\.c=\.o\}", re.ASCII)
+# Inside wildcard, allow literal paths and simple variable references only.
+PATTERNS = r"(?:[^$(){}]|\$\([A-Za-z_]\w*\)|\$\{[A-Za-z_]\w*\})+"
+MAKE_WILDCARD = re.compile(rf"\$\(wildcard[ \t]({PATTERNS})\)|\$\{{wildcard[ \t]({PATTERNS})\}}", re.ASCII)
 IDENT = re.compile(r"[A-Za-z_]\w*(?:=[-+a-zA-Z0-9._]+)?", re.ASCII)
 
 
@@ -20,7 +23,7 @@ class Target:
     config: str | None = None
 
 
-def expand(value, variables, *, make=False, rounds=12):
+def expand(value, variables, *, make_files=None, object_lists=True, rounds=12):
     objects = {}
     for remaining in reversed(range(rounds)):
         if len(value) > 8192:
@@ -37,8 +40,9 @@ def expand(value, variables, *, make=False, rounds=12):
         def object_list(match):
             key = match[1] or match[2]
             if key not in objects:
-                # Allow plain aliases in the source list, never nested transforms.
-                sources = expand(replace(match), variables, rounds=remaining)
+                # Source lists may use wildcard, but not nested object transforms.
+                sources = expand(replace(match), variables, make_files=make_files,
+                                 object_lists=False, rounds=remaining)
                 objects[key] = " ".join(word[:-2] + ".o" if word.endswith(".c") else word
                                         for word in sources.split())
             return objects[key]
@@ -46,8 +50,16 @@ def expand(value, variables, *, make=False, rounds=12):
         # Bound expansion before concatenating repeated references.
         if value.count("$") > 64:
             raise ValueError("too many build variable references")
-        if make:
-            value = MAKE_OBJECTS.sub(object_list, value)
+        if make_files is not None:
+            def wildcard(match):
+                patterns = expand(match[1] or match[2], variables, rounds=remaining)
+                return make_glob(patterns.split(), make_files)
+
+            value = MAKE_WILDCARD.sub(wildcard, value)
+            if object_lists:
+                value = MAKE_OBJECTS.sub(object_list, value)
+            if "$" in VAR.sub("", value):
+                raise ValueError("unsupported Make expression")
         value = VAR.sub(replace, value)
     raise ValueError("dynamic or cyclic build expression")
 
@@ -62,6 +74,35 @@ def relative(path):
     return path
 
 
+def glob_selector(pattern):
+    directory, slash, mask = pattern.rpartition("/")
+    if mask not in ("*.c", "*.h") or directory.endswith("/"):
+        raise ValueError(f"unsupported source pattern: {pattern!r}")
+    directory = relative(directory) if slash else "."
+    return ("" if directory == "." else directory, mask[1:])
+
+
+def make_glob(patterns, files):
+    # GNU Make sorts each group independently, in pattern order.
+    groups = {}
+    for path in sorted(files):
+        directory, _, name = path.rpartition("/")
+        if not name.startswith("."):
+            groups.setdefault((directory, name[-2:]), []).append(path)
+    result = []
+    size = 0
+    for pattern in patterns:
+        for path in groups.get(glob_selector(pattern), ()):
+            size += len(path) + bool(result)
+            if size > 8192:
+                raise ValueError("Make wildcard result too large")
+            result.append(path)
+    if not result:
+        # Never let an unmatched explicit list trigger implicit NAME.c.
+        raise ValueError("no matching Make wildcard sources")
+    return " ".join(result)
+
+
 def make_target(text, name, library, automake, files):
     variables, rules = {}, {}
     simple = set()
@@ -70,7 +111,7 @@ def make_target(text, name, library, automake, files):
         # An unselected rule may use unsupported syntax. Keep it unresolved
         # instead of letting later assignments change what it refers to.
         try:
-            return expand(value, variables, make=True)
+            return expand(value, variables, make_files=files)
         except ValueError:
             return None
 
@@ -111,7 +152,7 @@ def make_target(text, name, library, automake, files):
                 raise ValueError("missing Make rule separator")
             target, prereqs = line[:separator], line[separator + 1:]
             deps = immediate(prereqs.strip())
-            for t in expand(target, variables, make=True).split():
+            for t in expand(target, variables, make_files=files).split():
                 assign(rules, t, deps, True)
         else:
             raise ValueError("unsupported Make directive or conditional")
@@ -120,7 +161,7 @@ def make_target(text, name, library, automake, files):
         value = table.get(key, "")
         if value is None:
             raise ValueError(f"unresolved Make expression: {key}")
-        return expand(value, variables, make=True).split()
+        return expand(value, variables, make_files=files).split()
 
     def flag_words(key):
         # Resolve operands within this variable only. A trailing -I must
@@ -197,13 +238,7 @@ def cmake_glob(patterns, files):
         patterns = patterns[1:]
     if not patterns:
         raise ValueError("expected CMake source patterns")
-    selectors = set()
-    for pattern in patterns:
-        directory, slash, mask = pattern.rpartition("/")
-        if mask not in ("*.c", "*.h") or directory.endswith("/"):
-            raise ValueError(f"unsupported CMake source pattern: {pattern!r}")
-        directory = relative(directory) if slash else "."
-        selectors.add(("" if directory == "." else directory, mask[1:]))
+    selectors = {glob_selector(pattern) for pattern in patterns}
     # Select exact parent directories from verified input names only.
     names = sorted(p for p in files if (p.rpartition("/")[0], p[-2:]) in selectors)
     result = " ".join(names)
