@@ -113,6 +113,31 @@ class Projects(unittest.TestCase):
                 target = targets.select({**files, "Makefile": text}, "app")
                 self.assertEqual(target.units, ["src/real.c", "extra.c"])
 
+    def test_make_rule_aliases(self):
+        files = {"src/a.c": b"#error wrong implicit source\n", "lib/real.c": b"",
+                 "extra.c": b"", "api.h": b""}
+        for text in (b"app: src/a.o\n./src/a.o: lib/real.c\n",
+                     b"app: ./src/a.o\nsrc/a.o: lib/real.c\n",
+                     b"all: ./tool\ntool: src/a.o\n././src/a.o: lib/real.c\n",
+                     b"SRC:=$(wildcard ./src/*.c)\n./app: $(SRC:.c=.o)\n"
+                     b"src/a.o: api.h\n./src/a.o: lib/real.c\n"):
+            with self.subTest(text=text):
+                self.assertEqual(targets.select({**files, "Makefile": text}, "app").units, ["lib/real.c"])
+        text = b"app: src/a.o\n./app: extra.c\n./src/a.o: lib/real.c\n"
+        self.assertEqual(targets.select({**files, "Makefile": text}, "app").units,
+                         ["lib/real.c", "extra.c"])
+        archive = b"./libcalc.a: ./src/a.o\nsrc/a.o: lib/real.c\n"
+        self.assertEqual(targets.select({**files, "Makefile": archive}, "calc", True).units, ["lib/real.c"])
+        for rule in (b"src/a.o: extra.c", b"src/a.o: $(UNSET)"):
+            with self.subTest(rule=rule), self.assertRaises(ValueError):
+                targets.select({**files, "Makefile": text + rule}, "app")
+        for path in (b"./../alias.o", b"/alias.o", b"src/../alias.o"):
+            text = b"app: " + path + b"\n" + path + b": lib/real.c\n"
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                targets.select({**files, "Makefile": text}, "app")
+        with self.assertRaises(ValueError):
+            targets.select({**files, "Makefile": b"all: ./tool/\ntool: extra.c\n"}, "app")
+
     def test_make_snapshot_wildcard(self):
         files = {p: b"" for p in ("a.c", "src/z.c", "src/b.c", "src/.hidden.c", "src/sub/c.c",
                                   "lib/x.c", "inc/api.h", "src/k.h", "other/real.c")}

@@ -17,6 +17,9 @@ still contains the package's C code and should only be run if trusted.
   lists and prerequisites. Each word ending in `.c` becomes an object
   name. Other words stay unchanged. An explicit object rule can select
   a different C source. The source list can reference plain variables.
+  Leading `./` prefixes do not change a Make rule's identity. For example,
+  `app: src/a.o` and `./src/a.o: lib/real.c` select `lib/real.c` even if
+  `src/a.c` also exists. Conflicting C sources for one object are rejected.
 - Make and Automake accept `SRC := $(wildcard src/*.c lib/*.c)` and
   `OBJ = $(SRC:.c=.o)`. Each pattern matches only immediate, non-hidden
   files in the verified snapshot. Matches are sorted per pattern and

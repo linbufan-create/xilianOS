@@ -107,6 +107,11 @@ def make_target(text, name, library, automake, files):
     variables, rules = {}, {}
     simple = set()
 
+    def rule_name(path):
+        # Make merges ./ aliases before it decides whether to infer NAME.c.
+        # Keep the rest of the snapshot path intact, including its case.
+        return re.sub(r"^(?:\./)+", "", path)
+
     def immediate(value):
         # An unselected rule may use unsupported syntax. Keep it unresolved
         # instead of letting later assignments change what it refers to.
@@ -153,7 +158,7 @@ def make_target(text, name, library, automake, files):
             target, prereqs = line[:separator], line[separator + 1:]
             deps = immediate(prereqs.strip())
             for t in expand(target, variables, make_files=files).split():
-                assign(rules, t, deps, True)
+                assign(rules, rule_name(t), deps, True)
         else:
             raise ValueError("unsupported Make directive or conditional")
 
@@ -200,15 +205,16 @@ def make_target(text, name, library, automake, files):
         possible = [t for t in options if t in rules]
         if not possible and "all" in rules:
             possible = words("all", rules)
-        if len(possible) != 1:
+        if len(possible) != 1 or possible[0].endswith("/"):
             raise ValueError("no unambiguous Make target")
-        target = possible[0]
+        target = relative(rule_name(possible[0]))
         sources = words(target, rules)
         if not sources and target + ".c" in files and not library:
             sources = [target + ".c"]
         selected = []
         for src in sources:
             if src.endswith(".o"):
+                src = relative(rule_name(src))
                 deps = words(src, rules)
                 candidates = [p for p in deps if p.endswith(".c")]
                 if len(candidates) > 1 or any(not p.endswith((".c", ".h")) for p in deps):
