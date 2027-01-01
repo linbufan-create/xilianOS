@@ -149,6 +149,13 @@ backups are valid and A when B also fails CRC. These two cases use
 distinct synthetic XOS1 payloads. The test verifies the copied bytes and
 executes their entry HLT without accessing the simulated SD card.
 
+In `retry-A`, the first read of A stalls for 1024 polls with one byte
+still missing. The test checks that a marker in that byte survives the
+failed C load. The second pair read must replace it and restore all of A.
+When B also fails CRC, the test compares the full backup and the rejected
+B in SDRAM before the handoff code takes over the backup area. It then
+checks that A reaches its entry point without an SD read.
+
 The `partial-B` case models an interrupted C installation. Only the first
 256-byte page is present, including the intact length and CRC fields.
 All later bytes read as `0xff`. The test checks that the stage reads the

@@ -115,7 +115,8 @@ def exercise(stage, slot, image, source, trace=None):
     expected = image
     all_bad = source == "auto-all-bad"
     partial = source == "partial-B"
-    nor_fallback = source in ("fallback-A", "fallback-B")
+    retry_a = source == "retry-A"
+    nor_fallback = retry_a or source in ("fallback-A", "fallback-B")
     bad_inner_crc = nor_fallback or all_bad
     bad_choice = source in ("bad-A", "bad-B")
     forced = bad_choice or source in ("force-A", "force-B")
@@ -129,7 +130,7 @@ def exercise(stage, slot, image, source, trace=None):
             expected = a if source.endswith("-A") else b
         if source == "bad-A" or all_bad:
             a = a[:-1] + bytes([a[-1] ^ 1])
-        if source in ("fallback-A", "bad-B") or all_bad:
+        if retry_a or source in ("fallback-A", "bad-B") or all_bad:
             b = b[:-1] + bytes([b[-1] ^ 1])
         pair = a + b.ljust(SLOT, b"\xff")
     if source == "fallback":
@@ -185,9 +186,13 @@ def exercise(stage, slot, image, source, trace=None):
     def read_port(cpu, port, size, _):
         assert size == 1
         if port in (0x9c, 0x9d):
-            # Delay only the final stored byte of a valid C image. The
-            # remaining stream includes erased padding, even for XLC1.
-            if busy and commands == [1, 2, 3] and SLOT - len(stream) == len(slot) - 1:
+            if retry_a and commands == [1, 2] and len(pair) - len(stream) == SLOT - 1:
+                # Time out the last byte of the first A read only.
+                assert port == 0x9c and len(last_status) < 1024
+                value = 0xa2
+                last_status.append(value)
+            elif busy and commands == [1, 2, 3] and SLOT - len(stream) == len(slot) - 1:
+                # Delay the last stored byte of C, before any erased padding.
                 if port == 0x9c:
                     value = 0xa2 if len(last_status) < busy else 0xa3
                     last_status.append(value)
@@ -226,6 +231,11 @@ def exercise(stage, slot, image, source, trace=None):
                 id_reads.append(len(jedec) - len(stream))
             if commands[-1:] == [2] and not value:
                 pair_reads.append(len(pair) - len(stream))
+                if retry_a and commands == [1, 2, 3, 2]:
+                    # Inspect the repaired backup before the handoff stub
+                    # replaces it, while the rejected B is still in staging.
+                    assert cpu.mem_read(HANDOFF, SLOT) == a
+                    assert cpu.mem_read(0x40000, len(b)) == b
             if commands == [1, 2, 3] and not value:
                 c_reads.append(SLOT - len(stream))
             stream.clear()
@@ -233,7 +243,8 @@ def exercise(stage, slot, image, source, trace=None):
                 commands.append(value)
                 if (bad_inner_crc or partial) and commands == [1, 2, 3, 2]:
                     # Check rejected C and saved A before advancing to B.
-                    assert cpu.mem_read(HANDOFF, SLOT) == pair[:SLOT]
+                    backup = a[:-1] + b"\xa5" if retry_a else pair[:SLOT]
+                    assert cpu.mem_read(HANDOFF, SLOT) == backup
                     if bad_inner_crc:
                         damaged = image[:-1] + bytes([image[-1] ^ 1])
                         assert cpu.mem_read(0x40000, len(image)) == damaged
@@ -267,6 +278,8 @@ def exercise(stage, slot, image, source, trace=None):
     cpu.mem_write(ENTRY, stage)
     if partial:
         cpu.mem_write(0x40000, b"\xa5" * len(image))
+    if retry_a:
+        cpu.mem_write(HANDOFF + SLOT - 1, b"\xa5")
     cpu.reg_write(x86.UC_X86_REG_ESP, RAM_END)
     cpu.hook_add(uc.UC_HOOK_INSN, read_port, None, 1, 0, x86.UC_X86_INS_IN)
     cpu.hook_add(uc.UC_HOOK_INSN, write_port, None, 1, 0, x86.UC_X86_INS_OUT)
@@ -283,6 +296,9 @@ def exercise(stage, slot, image, source, trace=None):
         assert [lba for lba in card.reads if lba > ROOT] == card._locate("XOSHD.BIN")[1]
     if partial:
         assert c_reads == [len(slot)] and pair_reads == [SLOT, SLOT + len(expected)]
+    if retry_a:
+        assert last_status == b"\xa2" * 1024
+        assert c_reads == [len(slot)] and pair_reads == [SLOT - 1, SLOT + len(b)]
     if busy:
         # nor_byte has 1024 polls per byte. The final poll can still succeed.
         if source == "wait-C":
@@ -328,6 +344,8 @@ def exercise(stage, slot, image, source, trace=None):
     assert tx.endswith(path + verified), tx
     if partial:
         assert tx == BOOT_BANNER + b"SPI B " + verified, tx
+    if retry_a:
+        assert tx == BOOT_BANNER + b"SPI A " + verified, tx
 
     def handoff():
         cpu.emu_start(HANDOFF, ENTRY, timeout=10_000_000)
@@ -415,8 +433,8 @@ def main():
     trace = bytearray() if args.rtl else None
     expected = exercise(stage, slot, image, "C", trace)
     for source in ("S", "legacy", "sd-retry", "sd-both-bad", "wrong-capacity", "fallback",
-                   "fallback-B", "fallback-A", "partial-B", "wait-C", "timeout-B", "force-A", "force-B",
-                   "bad-A", "bad-B", "auto-all-bad", "U"):
+                   "fallback-B", "fallback-A", "retry-A", "partial-B", "wait-C", "timeout-B",
+                   "force-A", "force-B", "bad-A", "bad-B", "auto-all-bad", "U"):
         exercise(stage, slot, image, source)
     check_desktop(image)
     if args.rtl:
