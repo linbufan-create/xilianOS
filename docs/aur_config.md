@@ -86,6 +86,12 @@ still contains the package's C code and should only be run if trusted.
   attached to its name. Bare `-D`, repeated prefixes and reserved
   `XOS_` or `XLC_` names are rejected. The older `add_definitions`
   declaration still requires an attached `-D` on every argument.
+- `target_compile_options(app PRIVATE -Wall -DLEVEL=2)` adds `LEVEL=2`
+  only to `app`. Declare the target first. Joined `-D` options follow
+  ordinary definitions, with exact repeats removed from the option list.
+  The parser accepts `-Wall`, `-Wextra`, `-Wpedantic` and `-pedantic`
+  as advisory flags and keeps the SDK's own diagnostics. It rejects
+  other flags and scopes instead of passing them to the compiler.
 - CMake targets can add C sources, include directories, simple compile
   definitions, and C90, C99 or C11 feature requirements. The compiler always
   uses the project's C11 flags. A narrow gzip rule for a numbered manual page

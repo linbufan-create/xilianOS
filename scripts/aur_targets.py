@@ -274,6 +274,7 @@ def cmake_project_version(variables, name, args):
 def cmake_target(text, name, library, files):
     variables = {"CMAKE_CURRENT_SOURCE_DIR": ".", "CMAKE_SOURCE_DIR": "."}
     targets, settings = {}, []
+    option_defs = {}
     generated_docs, global_defs, global_includes = set(), [], []
     text = re.sub(r"#[^\n]*", "", text)
     pos = 0
@@ -306,7 +307,7 @@ def cmake_target(text, name, library, files):
                 raise ValueError("unsupported custom CMake target")
             continue
         if op not in ("file", "include_directories", "add_compile_definitions", "add_definitions",
-                      "target_sources", "target_compile_features",
+                      "target_sources", "target_compile_features", "target_compile_options",
                       "project", "set", "list", "add_executable", "add_library", "target_include_directories",
                       "target_compile_definitions", "target_link_libraries"):
             raise ValueError(f"unsupported CMake directive: {op}")
@@ -361,6 +362,20 @@ def cmake_target(text, name, library, files):
             if key in targets:
                 raise ValueError("duplicate CMake target")
             targets[key] = (op, args)
+        elif op == "target_compile_options":
+            if key not in targets:
+                raise ValueError(f"unknown CMake target: {key}")
+            kind, sources = targets[key]
+            if kind == "add_library" and sources[:1] == ["INTERFACE"]:
+                raise ValueError("interface libraries cannot take private compile options")
+            if len(args) < 2 or args[0] != "PRIVATE":
+                raise ValueError("expected private CMake compile options")
+            # Never forward raw flags. Keep the toolchain's diagnostic policy.
+            for flag in args[1:]:
+                if flag.startswith("-D") and len(flag) > 2:
+                    option_defs.setdefault(key, []).append(flag[2:])
+                elif flag not in ("-Wall", "-Wextra", "-Wpedantic", "-pedantic"):
+                    raise ValueError(f"unsupported CMake compile option: {flag}")
         else:
             settings.append((op, key, args))
     kind = "add_library" if library else "add_executable"
@@ -389,6 +404,8 @@ def cmake_target(text, name, library, files):
                     "target_compile_definitions": result.defines,
                     "target_link_libraries": result.links}[op]
             dest.extend(values)
+    # Options follow ordinary definitions. Keep the first copy of each flag.
+    result.defines.extend(dict.fromkeys(option_defs.get(key, ())))
     return result
 
 

@@ -37,7 +37,7 @@ def tree(root):
                           "set(ENTRY ${PROJECT_SOURCE_DIR}/main.c)\n"
                           "list(APPEND UNITS ${ENTRY})\nadd_executable(${CMAKE_PROJECT_NAME} ${UNITS})\n"
                           "list(PREPEND UNITS duplicate.c)\n"
-                          "target_compile_definitions(depcheck PRIVATE -DEXTRA=${PROJECT_VERSION_MAJOR})\n"
+                          "target_compile_options(depcheck PRIVATE -Wall -DEXTRA=${PROJECT_VERSION_MAJOR})\n"
                           "target_link_libraries(depcheck PRIVATE calc)\n"
                           "add_executable(other duplicate.c)\n",
         "main.c": '#include <stdio.h>\n#include <calc.h>\n#ifdef INTERNAL\n#error leak\n#endif\n'
@@ -287,6 +287,42 @@ class Projects(unittest.TestCase):
                 with self.subTest(command=command, value=value), self.assertRaisesRegex(
                         ValueError, "unsupported compile definition"):
                     targets.select({**files, "CMakeLists.txt": bad}, "app")
+
+    def test_cmake_private_options(self):
+        config = (b"add_executable(app main.c)\nadd_executable(other other.c)\n"
+                  b"set(OPTS -Wall;-Wextra -DCOUNT=-2 -DPRIVATE)\n"
+                  b"target_compile_options(other PRIVATE -DOTHER)\n"
+                  b"target_compile_options(app PRIVATE ${OPTS})\nset(OPTS -DSTALE)\n"
+                  b"target_compile_definitions(app PRIVATE BASIC=9)\n"
+                  b"target_compile_options(app PRIVATE -Wpedantic -pedantic -DCOUNT=-2 -DLOCAL)\n")
+        files = {"CMakeLists.txt": config, "main.c": b"", "other.c": b""}
+        self.assertEqual(targets.select(files, "app"), targets.Target(
+            "cmake", ["main.c"], [], ["BASIC=9", "COUNT=-2", "PRIVATE", "LOCAL"], []))
+        self.assertEqual(targets.select(files, "other").defines, ["OTHER"])
+        lib = b"add_library(calc STATIC calc.c)\ntarget_compile_options(calc PRIVATE -DBUILDING_CALC)"
+        self.assertEqual(targets.select({"CMakeLists.txt": lib, "calc.c": b""}, "libcalc", True).defines,
+                         ["BUILDING_CALC"])
+
+    def test_cmake_private_option_limits(self):
+        exe = b"add_executable(app main.c)\n"
+        for args in (b"PRIVATE", b"PUBLIC -DGLOBAL", b"INTERFACE -DAPI", b"-DNO_SCOPE",
+                     b"BEFORE PRIVATE -DBEGIN", b"PRIVATE -DOK PUBLIC -DEXPORT"):
+            config = exe + b"target_compile_options(app " + args + b")"
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                targets.select({"CMakeLists.txt": config, "main.c": b""}, "app")
+        for option in (b"-D", b"-D NAME", b"-D1BAD", b"-DXOS_TEST", b"-DXLC_TEST", b"-DTEST=",
+                       b"-Werror", b"-Wl,flag", b"-Xclang", b"-Iinc", b"-UOLD", b"-m64",
+                       b"@args", b"SHELL:-DTEST", b"$<CONFIG:Debug>"):
+            config = exe + b"target_compile_options(app PRIVATE -Wall " + option + b")"
+            with self.subTest(option=option), self.assertRaises(ValueError):
+                targets.select({"CMakeLists.txt": config, "main.c": b""}, "app")
+        for config in (exe + b"target_compile_options(missing PRIVATE -Wall)",
+                       b"target_compile_options(app PRIVATE -Wall)\n" + exe):
+            with self.assertRaisesRegex(ValueError, "unknown CMake target"):
+                targets.select({"CMakeLists.txt": config, "main.c": b""}, "app")
+        config = b"add_library(api INTERFACE)\ntarget_compile_options(api PRIVATE -DLOCAL)"
+        with self.assertRaisesRegex(ValueError, "interface libraries"):
+            targets.select({"CMakeLists.txt": config, "api.h": b""}, "api", True)
 
     def test_cmake_snapshot_glob(self):
         config = (b"project(app C)\nset(SRC stale.c)\n"
