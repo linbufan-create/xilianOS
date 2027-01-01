@@ -32,8 +32,11 @@ def malformed(path, link=False):
 
 
 def records():
+    # 507 data blocks, one answer.h block, two headers and two end blocks
+    # fill the guest's 256 KiB buffer. Keep enough entropy for multiple reads.
+    data = Random(42).randbytes(8192).ljust(507 * 512, b"\0")
     archive = source_archive({"headers/answer.h": b"#define ANSWER 42",
-                              "data.bin": Random(42).randbytes(8192)})
+                              "data.bin": data})
     if len(archive) <= 4096:
         raise AssertionError("expected multiple XilianOS reads")
     bad = bytearray(archive)

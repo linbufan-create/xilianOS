@@ -2,11 +2,13 @@
 """Offline policy tests and a multi-file, recipe-free i386 build."""
 import argparse
 import bz2
+from gzip import decompress
 from hashlib import sha256, sha512
 from io import BytesIO
 import json
 import lzma
 from pathlib import Path
+from random import Random
 import subprocess
 import sys
 import tarfile
@@ -137,6 +139,28 @@ class Policy(unittest.TestCase):
                 with self.subTest(items=items, suffix=suffix), self.assertRaises(ValueError):
                     auto.collect(["bits" + suffix], {"sha256": [sha256(data).hexdigest()]},
                                  lambda _: data, False)
+
+    def test_source_tar_padding_limit(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.client.aur_source import source_archive
+
+        # Preserve full records when possible. Count each header, rounded
+        # payload and both end blocks when the last record would overflow.
+        for files, blocks in (({"a.c": bytes(496 * 512)}, 500),
+                              ({"a.c": bytes(498 * 512)}, 501),
+                              ({"a.c": b"x" + bytes(509 * 512 - 1)}, 512),
+                              ({"a.c": b"x", "b.c": bytes(507 * 512)}, 512)):
+            with self.subTest(blocks=blocks, members=len(files)):
+                raw = decompress(source_archive(files))
+                self.assertEqual(len(raw), blocks * 512)
+                self.assertEqual(raw[-1024:], bytes(1024))
+                with tarfile.open(fileobj=BytesIO(raw), mode="r:") as tar:
+                    self.assertEqual({m.name: tar.extractfile(m).read() for m in tar}, files)
+        for files in ({"a.c": bytes(509 * 512 + 1)}, {"a.c": b"x", "b.c": bytes(507 * 512 + 1)}):
+            with self.assertRaisesRegex(ValueError, "source tar exceeds 256 KiB"):
+                source_archive(files)
+        with self.assertRaisesRegex(ValueError, "compressed sources exceed 96 KiB"):
+            source_archive({"a.c": Random(42).randbytes(100 * 1024)})
 
     def test_bzip2_mirror(self):
         with patch.object(sys, "path", [str(ROOT), *sys.path]):

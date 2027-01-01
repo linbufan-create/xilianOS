@@ -21,8 +21,13 @@ def source_archive(files: dict[str, bytes]) -> bytes:
             entry = tarfile.TarInfo(name)
             entry.size = len(contents)
             archive.addfile(entry, BytesIO(contents))
-    if raw.tell() > 256 * 1024:
+        # close() appends two end blocks, then pads to a 10 KiB record.
+        required = raw.tell() + 2 * tarfile.BLOCKSIZE
+    if required > 256 * 1024:
         raise ValueError("source tar exceeds 256 KiB")
+    # Preserve existing mirror hashes whenever the full record fits.
+    if raw.tell() > 256 * 1024:
+        raw.truncate(required)
     compressed = BytesIO()
     with GzipFile(mode="wb", fileobj=compressed, mtime=0) as stream:
         stream.write(raw.getvalue())

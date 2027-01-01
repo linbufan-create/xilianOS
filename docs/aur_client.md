@@ -87,6 +87,10 @@ its shared 64 nodes include directories. No SD or Flash writes are involved.
   `automake` are host build hints. These markers do not install any tools.
 * [Source archive helper](../ports/aur/client/aur_source.py) emits one
   gzip member up to 96 KiB, inflating to at most 256 KiB of POSIX ustar.
+  That limit includes a 512-byte header per file, each file rounded up to
+  512 bytes and two zero end blocks. A single file can occupy up to 260,608
+  bytes if it compresses enough. The helper drops optional trailing record
+  padding only when needed, keeping existing mirror hashes stable.
   The guest accepts up to 24 regular files and directories in total,
   requiring at least one file. Relative paths fit 80 ASCII bytes with
   components of 1-63 letters, digits or `+_.-`. Dot and parent components,
