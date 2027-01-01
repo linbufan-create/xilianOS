@@ -429,7 +429,8 @@ def configure(content, files):
     header, variables = [], {}
     substitutions = {"CFLAGS": "", "CPPFLAGS": "", "LDFLAGS": "", "LIBS": ""}
     configured = False
-    for line in content.decode("utf-8").splitlines():
+    lines = iter(content.decode("utf-8").splitlines())
+    for line in lines:
         line = line.strip()
         if not line or line.startswith(("#", "dnl ")) or line in (
                 "AC_OUTPUT", "AC_PROG_CC", "AC_PROG_INSTALL", "dnl"):
@@ -446,10 +447,22 @@ def configure(content, files):
                 raise ValueError("Autoconf literal too long")
             variables[assignment[1]] = assignment[2]
             continue
+        if line.startswith(("AC_CHECK_HEADERS(", "AC_CHECK_FUNCS(")):
+            # Only literal probe lists can span lines. Keep every token for
+            # validation, including comments or directives inside the list.
+            parts = [line]
+            while ")" not in parts[-1]:
+                continuation = next(lines, None)
+                if continuation is None:
+                    raise ValueError("unterminated Autoconf probe list")
+                parts.append(continuation.strip())
+            line = " ".join(parts)
         call = re.fullmatch(r"(\w+)\(([^()]*)\)", line, re.ASCII)
         if not call:
             raise ValueError("unsupported Autoconf expression")
         op, value = call.groups()
+        if op in ("AC_CHECK_HEADERS", "AC_CHECK_FUNCS"):
+            value = value.strip(" \t")
         plain = value[1:-1] if value.startswith("[") and value.endswith("]") else value
         if op in ("AC_PREREQ", "AM_INIT_AUTOMAKE", "AC_PREFIX_DEFAULT"):
             continue
@@ -484,7 +497,9 @@ def configure(content, files):
                 raise ValueError("unsupported size probe")
             key = re.sub("[^A-Z0-9]", "_", plain.upper())
             header.append(f"#define SIZEOF_{key} {size}")
-        elif op in ("AC_CHECK_HEADERS", "AC_CHECK_FUNCS") and re.fullmatch(r"[\w./ ]+", plain):
+        elif op in ("AC_CHECK_HEADERS", "AC_CHECK_FUNCS"):
+            if not plain.strip() or not re.fullmatch(r"[\w./ \t]+", plain, re.ASCII):
+                raise ValueError("expected a literal Autoconf probe list")
             known = HEADERS if op == "AC_CHECK_HEADERS" else FUNCTIONS
             for symbol in plain.split():
                 if symbol == "strings.h" and op == "AC_CHECK_HEADERS":

@@ -425,6 +425,31 @@ class Projects(unittest.TestCase):
             with self.assertRaises(ValueError):
                 targets.select({**files, "configure.ac": value}, "app")
 
+    def test_multiline_autoconf_probes(self):
+        checks = (b"AC_CHECK_HEADERS(\r\n  [stdio.h\tstrings.h\r\n   sys/time.h]\r\n)\r\n"
+                  b"AC_CHECK_FUNCS(getopt\n\n  gmtime_r\tstrdup\n)\n")
+        single = (b"AC_CHECK_HEADERS([stdio.h strings.h sys/time.h])\n"
+                  b"AC_CHECK_FUNCS([getopt gmtime_r strdup])\n")
+        files = {"app.c": b"", "Makefile.in": b"app: app.o\n"}
+        base = b"AC_INIT(app.c)\nAC_CONFIG_HEADERS([config.h])\n"
+        for name in ("configure.ac", "configure.in"):
+            with self.subTest(name=name):
+                target = targets.select({**files, name: base + checks + b"AC_OUTPUT\n"}, "app")
+                self.assertEqual(target, targets.select({**files, name: base + single}, "app"))
+                self.assertEqual(target.config, "#define HAVE_STDIO_H 1\n#define HAVE_SYS_TIME_H 1\n"
+                                 "#define HAVE_GETOPT 1\n#define HAVE_GMTIME_R 1\n#define HAVE_STRDUP 1\n")
+
+    def test_autoconf_probe_limits(self):
+        for body in (b"[stdio.h\nunknown.h]", b"[stdio.h\n", b"[stdio.h\n[stdint.h]]",
+                     b"[stdio.h],\n[yes]", b"[stdio.h\n$(false)]", b"[stdio.h\n`false`]",
+                     b"[stdio.h\ndnl stdint.h]", b"[stdio.h]\n) AC_OUTPUT(", b"[\n \t]", b"\n"):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                targets.configure(b"AC_CHECK_HEADERS(" + body + b")", {})
+        for config in (b"AC_CHECK_FUNCS([getopt\nfork])", b"AC_CHECK_FUNCS([\ngetopt\n]",
+                       b"AC_CHECK_FUNCS([getopt\nAC_PROG_CC\n])", b"AC_INIT(\n[app],[1])"):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                targets.configure(config, {})
+
     def test_configure_in(self):
         files = {"app.c": b"", "configure.in": b'AC_INIT(app.c)\nAC_CONFIG_HEADER(config.h)\n'
                  b'PRODUCT=app\nAC_DEFINE_UNQUOTED(PRODUCT, "$PRODUCT")\nAC_SUBST(PRODUCT)\n'

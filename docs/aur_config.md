@@ -51,7 +51,11 @@ still contains the package's C code and should only be run if trusted.
   references to those assignments. The generated header uses the i386 profile,
   independent of the host's installed headers and word size.
 - `AC_CHECK_HEADERS`, `AC_CHECK_FUNCS` and `AC_CHECK_SIZEOF` are limited to
-  known declarations in `scripts/aur_targets.py`. A listed function denotes
+  known declarations in `scripts/aur_targets.py`. Header and function lists
+  may span lines and use spaces or tabs between names. For example,
+  `AC_CHECK_HEADERS([stdio.h sys/time.h])` can put each header on a
+  separate line. The parser rejects empty lists, nested macros and
+  action arguments. A listed function denotes
   link availability only. For instance `mmap` has restricted mapping modes.
   `AC_FUNC_MMAP`, arbitrary run tests and unknown probes fail. The optional
   `strings.h` probe is recognized as absent. A generated configuration header
