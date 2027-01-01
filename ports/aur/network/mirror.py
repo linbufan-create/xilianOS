@@ -21,6 +21,8 @@ MAX_SYNC_ARGS = 16
 MAX_SYNC_UNITS = MAX_SYNC_ARGS - 2
 # kernel/ramfs.c includes the mount root in this limit.
 MAX_RAMFS_NODES = 64
+RAMFS_BLOCK_BYTES = 4096
+MAX_RAMFS_BLOCKS = (640 * 1024) // RAMFS_BLOCK_BYTES
 sys.path[:0] = [str(ROOT / "scripts"), str(HERE.parent / "client")]
 from aur_source import project_archive
 import aur_auto
@@ -52,6 +54,10 @@ def _plan(base, info):
     for spec in deps:
         aur_auto.requirement(spec)
     return version, entries, hashes, port
+
+
+def ramfs_blocks(size):
+    return (size + RAMFS_BLOCK_BYTES - 1) // RAMFS_BLOCK_BYTES
 
 
 def fetch(base, snapshot=None, *, library=None):
@@ -89,6 +95,10 @@ def fetch(base, snapshot=None, *, library=None):
         archive = project_archive(base, sources, target)
         with tarfile.open(fileobj=BytesIO(archive), mode="r:gz") as packed:
             members = packed.getnames()
+            # .SRCINFO and src.tar.gz remain cached while the entire final
+            # archive is extracted, including generated config.h and plans.
+            blocks = ramfs_blocks(len(info)) + ramfs_blocks(len(archive))
+            blocks += sum(ramfs_blocks(item.size) for item in packed.getmembers() if item.isfile())
             plan = []
             if target is not None and ".xaur-plan" in members:
                 plan = packed.extractfile(".xaur-plan").read().splitlines()
@@ -96,7 +106,7 @@ def fetch(base, snapshot=None, *, library=None):
         manifest = dict(base=base, version=version, revision=rev, metadata_bytes=len(info),
                         archive_bytes=len(archive), sha256=sha256(body).hexdigest(),
                         upstream={p: sha256(v).hexdigest() for p, v in inputs.items()},
-                        members=members)
+                        members=members, source_blocks=blocks)
         if target is not None:
             manifest["links"] = target.links
             manifest["units"] = target.units
@@ -193,6 +203,11 @@ def write_snapshot(result, server, manifest, body):
     (result / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="ascii")
 
 
+def sync_objects(packages, units):
+    # Only a single package with one unit skips the intermediate objects.
+    return 0 if packages == 1 and units == 1 else units
+
+
 def sync_link_nodes(members, units):
     """Lower bound at link time, before sync.c removes objects and sources."""
     # Paths are relative to /ram. The common parent '.' is node zero.
@@ -202,9 +217,7 @@ def sync_link_nodes(members, units):
         paths.update((cache / ".SRCINFO", cache / "src.tar.gz"))
         paths.update(PurePosixPath("src", base, member) for member in files)
     directories = {parent for path in paths for parent in path.parents}
-    # Only a single package with one unit skips the intermediate objects.
-    objects = 0 if len(members) == 1 and units == 1 else units
-    return len(paths | directories) + objects
+    return len(paths | directories) + sync_objects(len(members), units)
 
 
 def check_sync_limits(root, graph):
@@ -233,6 +246,13 @@ def check_sync_limits(root, graph):
         raise ValueError(f"{root}: linking requires at least {nodes} RAMFS nodes, "
                          f"limit is {MAX_RAMFS_NODES}")
 
+    # xtcc, xlib.o, pacman, xprogram and every object are nonempty at
+    # link time. Their exact sizes depend on the installed SDK and inputs.
+    blocks = 4 + sync_objects(len(graph), count) + sum(pkg.source_blocks for pkg in graph.values())
+    if blocks > MAX_RAMFS_BLOCKS:
+        raise ValueError(f"{root}: linking requires at least {blocks} RAMFS blocks, "
+                         f"limit is {MAX_RAMFS_BLOCKS}")
+
 
 def prepare_tree(work, roots, host, port, repo=None):
     """Build only source pins. Guest resolution starts afresh on each -S."""
@@ -257,7 +277,7 @@ def prepare_tree(work, roots, host, port, repo=None):
         deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
         target = SimpleNamespace(links=manifest["links"], units=manifest["units"])
         project = SimpleNamespace(version=manifest["version"], dependencies=deps, target=target,
-                                  members=manifest["members"],
+                                  members=manifest["members"], source_blocks=manifest["source_blocks"],
                                   include_count=manifest["include_count"],
                                   define_count=manifest["define_count"])
         projects[base] = (library, project)

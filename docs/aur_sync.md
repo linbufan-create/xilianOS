@@ -87,10 +87,17 @@ that needs more than 64 RAMFS nodes at link time. It counts the root,
 compiler, runtime object, pacman, source caches, extracted files and
 directories, build workspace and output ELF. Only a single package
 with one C unit skips intermediate object files. Shared dependencies
-and parent directories count once per executable. This is a lower
-bound. The client itself, existing files, extra caches and the later
-installation can require more space. The check does not predict byte
-usage or guarantee a successful build.
+and parent directories count once per executable.
+
+RAMFS also has 160 data blocks of 4 KiB each. Each pin's `source_blocks`
+counts the cached `.SRCINFO`, `src.tar.gz` and extracted files, including
+generated build plans and headers. Each file rounds up independently.
+Empty files and directories use nodes but no data blocks. The builder
+sums these counts once per dependency and reserves at least one block
+each for `xtcc`, `xlib.o`, `pacman`, the output ELF and each object file.
+It rejects any graph whose minimum exceeds capacity before writing pins.
+Both checks are lower bounds. Actual binaries, the client, other cached
+files and package installation can require additional space.
 
 Review each `pins/BASE/manifest.json`, its upstream sources, licenses and
 the selected C files listed in `units`. The courier contains an endpoint

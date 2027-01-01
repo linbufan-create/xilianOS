@@ -471,6 +471,32 @@ class Projects(unittest.TestCase):
         graph = {"app": files, "headers": [".xaur-plan", "inc/sub/lib.h"]}
         self.assertEqual(mirror.sync_link_nodes(graph, 1), 9 + 8 + 6 + 4 + 1)
 
+    def test_sync_block_budget(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from ports.aur.network import mirror
+        with tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp, \
+                patch.object(xaur, "inspect", side_effect=AssertionError("network")):
+            root = Path(tmp).resolve()
+            # Each header-only package needs 51 data blocks, a generated
+            # plan and two cache files. The empty file costs no blocks.
+            headers = {"api.h": " " * (51 * 4096), "empty.h": ""}
+            snapshot(root / "shared", "shared", headers)
+            snapshot(root / "part", "part", headers, ["shared"])
+            for name, extra in (("fit", 0), ("over", 1)):
+                snapshot(root / name, name, {name + ".c": " " * (45 * 4096 + extra)},
+                         ["part", "shared"])
+            # 54 + 54 + 47 source/cache blocks plus four required binaries
+            # and one intermediate object. This is a lower bound only.
+            pins = root / "pins"
+            pins.mkdir()
+            args = ("192.168.1.8", 8080, root)
+            with self.assertRaisesRegex(ValueError, "over: .*161 RAMFS blocks.*160"):
+                mirror.prepare_tree(pins, ["fit", "over"], *args)
+            self.assertEqual(list(pins.iterdir()), [])
+            dirs = mirror.prepare_tree(pins, ["fit"], *args)
+            self.assertEqual({d.name: mirror.checked_pin(d)["source_blocks"] for d in dirs},
+                             {"fit": 47, "part": 54, "shared": 54})
+
     def test_sync_argument_budget(self):
         with patch.object(sys, "path", [str(ROOT), *sys.path]):
             from ports.aur.network import mirror
