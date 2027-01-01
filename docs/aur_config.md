@@ -62,6 +62,12 @@ still contains the package's C code and should only be run if trusted.
   relative to the snapshot root. The project-specific variable is
   case-sensitive and requires a simple identifier. The parser does not
   provide binary directory variables or follow parent-directory paths.
+- `project(Demo VERSION 2.10.4 LANGUAGES C)` sets `PROJECT_VERSION`,
+  `CMAKE_PROJECT_VERSION` and `Demo_VERSION` to `2.10.4`. Each also has
+  `_MAJOR`, `_MINOR`, `_PATCH` and `_TWEAK` components. Use a single
+  `VERSION` keyword with one to four decimal components in the named
+  argument form. Leading zeros are preserved and missing components expand
+  to empty strings. Package versions still come from `.SRCINFO`.
 - CMake accepts `list(APPEND SRC a.c b.c)` and `list(PREPEND SRC main.c)`.
   A new list starts empty. Elements expand when added, in the order
   given. Later edits leave earlier target declarations unchanged.

@@ -253,6 +253,24 @@ def cmake_glob(patterns, files):
     return result
 
 
+def cmake_project_version(variables, name, args):
+    version = ""
+    if "VERSION" in args:
+        keywords = {"VERSION", "LANGUAGES", "DESCRIPTION", "HOMEPAGE_URL"}
+        tail = args[args.index("VERSION") + 1:]
+        if (args[0] not in keywords or args.count("VERSION") != 1 or not tail or
+                not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,3}", tail[0]) or
+                (len(tail) > 1 and tail[1] not in keywords)):
+            raise ValueError("unsupported CMake project version")
+        version = tail[0]
+    # Preserve leading zeros. Missing components clear previous values.
+    parts = version.split(".")
+    for prefix in ("PROJECT_VERSION", "CMAKE_PROJECT_VERSION", name + "_VERSION"):
+        variables[prefix] = version
+        for i, component in enumerate(("MAJOR", "MINOR", "PATCH", "TWEAK")):
+            variables[prefix + "_" + component] = parts[i] if i < len(parts) else ""
+
+
 def cmake_target(text, name, library, files):
     variables = {"CMAKE_CURRENT_SOURCE_DIR": ".", "CMAKE_SOURCE_DIR": "."}
     targets, settings = {}, []
@@ -303,6 +321,7 @@ def cmake_target(text, name, library, files):
             variables["CMAKE_PROJECT_NAME"] = key
             variables["PROJECT_SOURCE_DIR"] = "."
             variables[key + "_SOURCE_DIR"] = "."
+            cmake_project_version(variables, key, args)
         elif op == "set":
             if key == "CMAKE_C_STANDARD" and args in (["90"], ["99"], ["11"]):
                 continue

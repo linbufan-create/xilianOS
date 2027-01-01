@@ -33,10 +33,11 @@ def snapshot(directory, name, content, deps=(), tools=(), licenses=("MIT",)):
 
 def tree(root):
     snapshot(root / "depcheck", "depcheck", {
-        "CMakeLists.txt": "project(depcheck C)\nset(ENTRY ${PROJECT_SOURCE_DIR}/main.c)\n"
+        "CMakeLists.txt": "project(depcheck VERSION 2.4 LANGUAGES C)\n"
+                          "set(ENTRY ${PROJECT_SOURCE_DIR}/main.c)\n"
                           "list(APPEND UNITS ${ENTRY})\nadd_executable(${CMAKE_PROJECT_NAME} ${UNITS})\n"
                           "list(PREPEND UNITS duplicate.c)\n"
-                          "target_compile_definitions(depcheck PRIVATE -DEXTRA=2)\n"
+                          "target_compile_definitions(depcheck PRIVATE -DEXTRA=${PROJECT_VERSION_MAJOR})\n"
                           "target_link_libraries(depcheck PRIVATE calc)\n"
                           "add_executable(other duplicate.c)\n",
         "main.c": '#include <stdio.h>\n#include <calc.h>\n#ifdef INTERNAL\n#error leak\n#endif\n'
@@ -238,6 +239,35 @@ class Projects(unittest.TestCase):
         for var in (b"${PROJECT_SOURCE_DIR}", b"${Demo_SOURCE_DIR}", b"${CMAKE_PROJECT_NAME}"):
             config = b"set(EARLY " + var + b")\nproject(Demo C)\nadd_executable(Demo main.c)\n"
             with self.subTest(var=var), self.assertRaisesRegex(ValueError, "unknown build variable"):
+                targets.select({"CMakeLists.txt": config, "main.c": b""}, "demo")
+
+    def test_cmake_project_versions(self):
+        config = (b"set(RELEASE 02.10.4.0)\nproject(Demo VERSION ${RELEASE} LANGUAGES C)\n"
+                  b"add_executable(Demo v${PROJECT_VERSION_MAJOR}/main.c)\n"
+                  b"target_compile_definitions(Demo PRIVATE FULL=${Demo_VERSION} "
+                  b"MINOR=${CMAKE_PROJECT_VERSION_MINOR} PATCH=${Demo_VERSION_PATCH} "
+                  b"TWEAK=${PROJECT_VERSION_TWEAK})\n"
+                  b"project(Other LANGUAGES C VERSION 0)\n"
+                  b"target_compile_definitions(Demo PRIVATE OLD=${Demo_VERSION_MAJOR} "
+                  b"NEXT=${CMAKE_PROJECT_VERSION} NEW=X${PROJECT_VERSION_PATCH}X)\n")
+        target = targets.select({"CMakeLists.txt": config, "v02/main.c": b""}, "demo-git")
+        self.assertEqual(target.units, ["v02/main.c"])
+        self.assertEqual(target.defines, ["FULL=02.10.4.0", "MINOR=10", "PATCH=4", "TWEAK=0",
+                                          "OLD=02", "NEXT=0", "NEW=XX"])
+        reset = (b"set(Demo_VERSION 9)\nset(PROJECT_VERSION_PATCH 8)\nproject(Demo C)\n"
+                 b"add_executable(Demo main${Demo_VERSION}${PROJECT_VERSION_PATCH}.c)\n")
+        self.assertEqual(targets.select({"CMakeLists.txt": reset, "main.c": b""}, "demo").units, ["main.c"])
+
+    def test_cmake_version_limits(self):
+        for version in (b"", b"v1", b"1..0", b"1.", b"1.2.3.4.5", b"2 VERSION 3", b"1 2",
+                        b"-1", b"${UNKNOWN}"):
+            config = b"project(Demo VERSION " + version + b" LANGUAGES C)\nadd_executable(Demo main.c)"
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                targets.select({"CMakeLists.txt": config, "main.c": b""}, "demo")
+        for prefix in (b"set(V ${PROJECT_VERSION})\nproject(Demo VERSION 1)",
+                       b"project(Demo VERSION 1)\nset(V ${demo_VERSION})"):
+            config = prefix + b"\nadd_executable(Demo main.c)"
+            with self.subTest(prefix=prefix), self.assertRaisesRegex(ValueError, "unknown build variable"):
                 targets.select({"CMakeLists.txt": config, "main.c": b""}, "demo")
 
     def test_cmake_definition_prefix(self):
@@ -481,6 +511,7 @@ class Projects(unittest.TestCase):
             dirs = mirror.prepare_tree(pins, ["depcheck", "limit"], *args)
             self.assertEqual([d.name for d in dirs], ["depcheck", "libcalc", "libseed", "limit", "headers"])
             records = {d.name: mirror.checked_pin(d) for d in dirs}
+            self.assertEqual(records["depcheck"]["version"], "2.10-1")
             self.assertEqual(records["libcalc"]["units"], ["calc.c"])
             self.assertIn("ignore.c", records["libcalc"]["members"])
             self.assertEqual(records["headers"]["units"], [])
