@@ -13,7 +13,7 @@ ROOT = HERE.parents[2]
 BUILD = ROOT / "build"
 sys.path.insert(0, str(ROOT / "scripts"))
 import aur_auto
-from aur_source import project_archive
+from aur_source import guest_dependencies, project_archive
 import prepare_tinf
 import xaur
 
@@ -65,6 +65,7 @@ def checked_packages(directory):
 
         metadata = read(".SRCINFO")
         fields = xaur.metadata(name, metadata)
+        guest_dependencies(fields)
         pin = None
         port = xaur.PORTS.get(name)
         if (port and not port.git_commit and fields.get("source") == [port.source]

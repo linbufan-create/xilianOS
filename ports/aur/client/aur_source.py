@@ -6,6 +6,14 @@ import re
 import tarfile
 
 
+def guest_dependencies(fields):
+    # client.c consumes one EDGES slot per line, even for repeated constraints.
+    deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
+    if len(deps) > 12:
+        raise ValueError("too many xaur dependencies")
+    return deps
+
+
 def source_archive(files: dict[str, bytes]) -> bytes:
     """Produce a deterministic single-member gzip of prefix-free ustar records."""
     if not 1 <= len(files) <= 24 or sum(map(len, files.values())) > 256 * 1024:

@@ -549,6 +549,41 @@ class Projects(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ordered dependencies"):
                 xaur.automatic("demo", root / "demo", root)
 
+    def test_guest_dependency_slots(self):
+        with patch.object(sys, "path", [str(ROOT), str(ROOT / "ports/aur/client"), *sys.path]):
+            from ports.aur.client import build as client
+            from ports.aur.network import mirror
+
+        def edges(dep, count):
+            return ["glibc", "gcc-libs"] + [dep + ">=1"] * count
+
+        for app, lib in ((12, 12), (13, 12), (12, 13)):
+            with self.subTest(app=app, lib=lib), tempfile.TemporaryDirectory(dir=auto.cc.BUILD) as tmp:
+                root = Path(tmp).resolve()
+                inputs = root / "inputs"
+                snapshot(inputs, "demo", {"demo.c": "int main(void){return 0;}\n"}, edges("api", app))
+                snapshot(inputs / "deps/api", "api", {"api.h": "#define API 1\n"}, edges("seed", lib))
+                snapshot(inputs / "deps/seed", "seed", {"seed.h": "#define SEED 1\n"})
+                hashes = {p.relative_to(root).as_posix(): sha256(p.read_bytes()).hexdigest()
+                          for p in inputs.rglob("*") if p.is_file()}
+                names = ["seed", "api", "demo"]
+                manifest = dict(name="demo", projects=[{"name": n} for n in names], sha256=hashes)
+                (root / "manifest.json").write_text(json.dumps(manifest), encoding="ascii")
+                if max(app, lib) == 12:
+                    staged = list(client.checked_packages(root))
+                    self.assertEqual([name for name, _, _ in staged], names)
+                    for name, info, archive in staged:
+                        source = inputs if name == "demo" else inputs / "deps" / name
+                        self.assertEqual(mirror.fetch(name, source)[1], info + archive)
+                else:
+                    with self.assertRaisesRegex(ValueError, "too many xaur dependencies"):
+                        list(client.checked_packages(root))
+                    with self.assertRaisesRegex(ValueError, "too many xaur dependencies"):
+                        if app == 13:
+                            mirror.fetch("demo", inputs)
+                        else:
+                            mirror.fetch("api", inputs / "deps/api")
+
     def test_graph(self):
         graph = {"app": ["a", "b"], "a": ["c"], "b": ["c"], "c": []}
         seen = []

@@ -77,7 +77,10 @@ its shared 64 nodes include directories. No SD or Flash writes are involved.
   one decimal `pkgrel` and one description of up to 127 bytes. The complete
   version fits 23 bytes. Split packages and unknown fields are rejected.
 * Up to 12 packages, 6 active recursion levels and 12 dependency edges
-  per package. The planner checks every edge, including shared dependencies,
+  per package. `--stage`, `--fetch` and `--sync` count each `depends` line
+  separately, even if several constraints reference the same package.
+  Only the unversioned `glibc` and `gcc-libs` markers take no slots.
+  The planner checks every edge, including shared dependencies,
   and rejects missing entries, cycles and version conflicts. It supports
   exact `=` string matches and `<`, `<=`, `>`, `>=` for dotted numeric
   versions. A release is compared only if requested. The host checks

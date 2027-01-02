@@ -26,7 +26,7 @@ MAX_RAMFS_NODES = 64
 RAMFS_BLOCK_BYTES = 4096
 MAX_RAMFS_BLOCKS = (640 * 1024) // RAMFS_BLOCK_BYTES
 sys.path[:0] = [str(ROOT / "scripts"), str(HERE.parent / "client")]
-from aur_source import project_archive
+from aur_source import guest_dependencies, project_archive
 import aur_auto
 import aur_targets
 import xaur
@@ -50,9 +50,7 @@ def _plan(base, info):
     else:
         port = None
     version, _, entries, hashes = aur_auto.plan(base, fields, resolve=True)
-    deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
-    if len(deps) > 12:
-        raise ValueError("too many xaur dependencies")
+    guest_dependencies(fields)
     return version, entries, hashes, port, fields.get("makedepends", ())
 
 
@@ -280,7 +278,7 @@ def prepare_tree(work, roots, host, port, repo=None):
                 raise ValueError("snapshot outside local repository")
         manifest, body = fetch(base, source, library=library)
         fields = xaur.metadata(base, body[:manifest["metadata_bytes"]])
-        deps = [d for d in fields.get("depends", []) if d not in ("glibc", "gcc-libs")]
+        deps = guest_dependencies(fields)
         target = SimpleNamespace(links=manifest["links"], units=manifest["units"])
         project = SimpleNamespace(version=manifest["version"], dependencies=deps, target=target,
                                   licenses=fields["license"],
