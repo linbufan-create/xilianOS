@@ -216,10 +216,11 @@ def make_target(text, name, library, automake, files):
             if src.endswith(".o"):
                 src = relative(rule_name(src))
                 deps = words(src, rules)
-                candidates = [p for p in deps if p.endswith(".c")]
+                # A separate dependency rule can repeat the same source.
+                candidates = {relative(rule_name(p)) for p in deps if p.endswith(".c")}
                 if len(candidates) > 1 or any(not p.endswith((".c", ".h")) for p in deps):
                     raise ValueError(f"unsupported object rule: {src}")
-                src = candidates[0] if candidates else src[:-2] + ".c"
+                src = next(iter(candidates), src[:-2] + ".c")
             selected.append(src)
         sources = selected
     inc, defs, libs = [], [], []

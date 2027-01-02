@@ -48,6 +48,7 @@ def tree(root):
         "Makefile": "SRC = calc.c\nOBJ = $(SRC:.c=.o)\nFACTOR = 4\n"
                     "CPPFLAGS := -I .\nCPPFLAGS += -D INTERNAL=$(FACTOR)\n"
                     "LDLIBS = -l seed\nlibcalc.a: $(OBJ)\n\tfalse\ncalc.o: calc.c calc.h\n"
+                    "./calc.o: ./$(SRC)\n"
                     "OBJ = ignore.o\nFACTOR = 0\n",
         "calc.c": '#include <seed.h>\n#ifdef EXTRA\n#error leak\n#endif\n'
                   'int calc(void){return INTERNAL*seed();}\n',
@@ -138,6 +139,20 @@ class Projects(unittest.TestCase):
                 targets.select({**files, "Makefile": text}, "app")
         with self.assertRaises(ValueError):
             targets.select({**files, "Makefile": b"all: ./tool/\ntool: extra.c\n"}, "app")
+
+    def test_make_repeated_object_sources(self):
+        files = {"proxy.c": b"#error wrong implicit source\n", "src/real.c": b"",
+                 "src/other.c": b"", "api.h": b""}
+        base = b"app: proxy.o\nSRC=src/real.c\nproxy.o: $(SRC) api.h\n"
+        for more in (b"proxy.o: src/real.c", b"./proxy.o: ././src/real.c api.h",
+                     b"proxy.o: $(SRC) ./$(SRC)\nSRC=proxy.c"):
+            with self.subTest(more=more):
+                target = targets.select({**files, "Makefile": base + more}, "app")
+                self.assertEqual(target.units, ["src/real.c"])
+        for other in (b"src/other.c", b"src/Real.c", b"../src/real.c", b"/src/real.c",
+                      b"src/../real.c", b"$(UNSET)", b"generated.inc"):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                targets.select({**files, "Makefile": base + b"./proxy.o: ./src/real.c " + other}, "app")
 
     def test_make_snapshot_wildcard(self):
         files = {p: b"" for p in ("a.c", "src/z.c", "src/b.c", "src/.hidden.c", "src/sub/c.c",
